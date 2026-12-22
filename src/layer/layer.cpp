@@ -1,0 +1,617 @@
+// VK_LAYER_AMDNR_neural: libamdnr_vk.so at vkQueuePresentKHR, every frame, plus the menu.
+//   vkNegotiateLoaderLayerInterfaceVersion declines in every process not asked for (AMDNR=1, or enabled in its profile)
+//   vkCreateDevice adds what the network needs; a device that cannot have it is created as asked and left alone
+//   vkCreateSwapchainKHR adds TRANSFER_SRC / DST and COLOR_ATTACHMENT usage
+//   vkQueuePresentKHR: [game's frame] -> network -> compare split -> menu -> next layer (frame generation, HUD, driver)
+// Networks are built on a worker thread; its submits and the game's take one lock (queue_mutex). Until one is ready the
+// previous one, or the game's own picture, is shown.
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <cstring>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <unordered_map>
+#include <vector>
+
+typedef struct _XDisplay Display;
+typedef unsigned long XWindow;
+#include <vulkan/vulkan.h>
+#include <vulkan/vk_layer.h>
+#include "amdnr_vk.h"
+#include "menu.hpp"
+
+using namespace amdnr;
+
+// vulkan_xlib.h without Xlib's headers and macros
+typedef struct { VkStructureType sType; const void* pNext; VkFlags flags; Display* dpy; XWindow window; } XlibSurfaceInfo;
+typedef VkResult (VKAPI_PTR* PFN_XlibSurface)(VkInstance, const XlibSurfaceInfo*, const VkAllocationCallbacks*, VkSurfaceKHR*);
+
+namespace {
+#define LOG(...) (std::fprintf(stderr, "[amdnr] " __VA_ARGS__), std::fputc('\n', stderr))
+
+void* key(const void* h) { return *reinterpret_cast<void* const*>(h); }
+
+struct Instance { VkInstance handle; PFN_vkGetInstanceProcAddr gipa; };
+
+#define DEVICE_FUNCTIONS(X) X(DestroyDevice) X(GetDeviceQueue) X(GetDeviceQueue2) X(DeviceWaitIdle) X(QueueWaitIdle) X(QueueSubmit) \
+    X(QueueSubmit2) X(QueueSubmit2KHR) X(QueueBindSparse) X(CreateSwapchainKHR) X(DestroySwapchainKHR) X(GetSwapchainImagesKHR) X(QueuePresentKHR) \
+    X(CreateCommandPool) X(DestroyCommandPool) X(AllocateCommandBuffers) X(BeginCommandBuffer) X(EndCommandBuffer) X(ResetCommandPool) \
+    X(CreateFence) X(DestroyFence) X(WaitForFences) X(ResetFences) X(GetFenceStatus) X(CreateSemaphore) X(DestroySemaphore) X(CreateImageView) \
+    X(DestroyImageView) X(CreateImage) X(DestroyImage) X(GetImageMemoryRequirements) X(AllocateMemory) X(FreeMemory) X(BindImageMemory) \
+    X(CmdPipelineBarrier) X(CmdCopyImage) X(CmdBeginRendering) X(CmdEndRendering) X(CmdClearAttachments)
+
+struct Slot {   // one swapchain image's
+    VkImage image; VkImageView view = VK_NULL_HANDLE; VkCommandPool pool = VK_NULL_HANDLE; VkCommandBuffer cmd = VK_NULL_HANDLE;
+    VkFence fence = VK_NULL_HANDLE; VkSemaphore done = VK_NULL_HANDLE; bool pending = false;
+};
+struct Swapchain {
+    VkSwapchainKHR handle; VkSurfaceKHR surface; VkFormat format; VkColorSpaceKHR space; VkExtent2D extent; bool usable = false;
+    std::vector<Slot> slots; uint32_t family = UINT32_MAX;
+    VkImage kept = VK_NULL_HANDLE; VkDeviceMemory kept_memory = VK_NULL_HANDLE;   // the game's own picture, for Compare
+};
+struct Network { AmdnrContext ctx = nullptr; uint32_t w = 0, h = 0; int quality = -1; bool foveated = false; };
+
+struct Device {
+    VkDevice handle; VkPhysicalDevice physical; Instance instance; PFN_vkGetDeviceProcAddr gdpa; PFN_vkSetDeviceLoaderData set_loader_data = nullptr;
+#define X(f) PFN_vk##f f = nullptr;
+    DEVICE_FUNCTIONS(X)
+#undef X
+    bool ready = false; std::string problem;
+    std::vector<VkQueueFamilyProperties> families;
+    VkPhysicalDeviceMemoryProperties memory{};
+    std::recursive_mutex queue_mutex;   // every submit, present and wait of the game's, ours and the worker's
+    std::mutex lock;          // queues, swapchains
+    std::unordered_map<VkQueue, uint32_t> queues;
+    std::unordered_map<VkSwapchainKHR, std::unique_ptr<Swapchain>> swapchains;
+
+    Settings settings; Menu menu; VkSwapchainKHR menu_on = VK_NULL_HANDLE; uint32_t menu_family = UINT32_MAX;
+    Network now; std::vector<std::pair<Network, std::vector<VkFence>>> retired;
+    std::thread worker; std::atomic<bool> busy{false}, finished{false}; Network made; std::string made_problem;
+    Network failed;           // the request that did not work: not tried again until it changes
+    std::chrono::steady_clock::time_point last{};
+};
+
+std::mutex g_lock;
+std::unordered_map<void*, Instance> g_instances;
+std::unordered_map<void*, std::shared_ptr<Device>> g_devices;
+
+Instance instance_of(const void* h) { std::lock_guard g(g_lock); const auto i = g_instances.find(key(h)); return i == g_instances.end() ? Instance{} : i->second; }
+std::shared_ptr<Device> device_of(const void* h) { std::lock_guard g(g_lock); const auto i = g_devices.find(key(h)); return i == g_devices.end() ? nullptr : i->second; }
+
+template <class T> T* link_of(const void* chain, VkStructureType type, VkLayerFunction fn) {
+    for (auto* p = static_cast<const VkBaseInStructure*>(chain); p; p = p->pNext)
+        if (p->sType == type && reinterpret_cast<const T*>(p)->function == fn) return const_cast<T*>(reinterpret_cast<const T*>(p));
+    return nullptr;
+}
+
+// The next layer's vkGetInstanceProcAddr with its answers kept. Looking a function up takes the loader's own lock, which
+// vkDestroyDevice holds while it waits for the worker: the worker must find everything here (CreateDevice asks first).
+std::mutex g_names_lock;
+std::unordered_map<std::string, PFN_vkVoidFunction> g_names;   // "<instance> <function>"
+VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL kept_proc(VkInstance i, const char* n) {
+    const std::string k = std::to_string(reinterpret_cast<uintptr_t>(i)) + " " + n;
+    { std::lock_guard g(g_names_lock); if (const auto f = g_names.find(k); f != g_names.end()) return f->second; }
+    const Instance in = instance_of(i);
+    const PFN_vkVoidFunction f = in.gipa ? in.gipa(i, n) : nullptr;
+    std::lock_guard g(g_names_lock); g_names[k] = f;
+    return f;
+}
+const char* const kWorkerAsks[] = {"vkGetPhysicalDeviceProperties", "vkGetPhysicalDeviceProperties2", "vkGetPhysicalDeviceFeatures2", "vkGetPhysicalDeviceMemoryProperties",
+    "vkGetPhysicalDeviceQueueFamilyProperties", "vkGetPhysicalDeviceFormatProperties", "vkGetPhysicalDeviceFormatProperties2", "vkEnumerateDeviceExtensionProperties",
+    "vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR"};
+
+// ---- instance -----------------------------------------------------------------------------------------------------
+VKAPI_ATTR VkResult VKAPI_CALL CreateInstance(const VkInstanceCreateInfo* ci, const VkAllocationCallbacks* a, VkInstance* out) {
+    auto* link = link_of<VkLayerInstanceCreateInfo>(ci->pNext, VK_STRUCTURE_TYPE_LOADER_INSTANCE_CREATE_INFO, VK_LAYER_LINK_INFO);
+    if (!link || !link->u.pLayerInfo) return VK_ERROR_INITIALIZATION_FAILED;
+    const auto gipa = link->u.pLayerInfo->pfnNextGetInstanceProcAddr;
+    link->u.pLayerInfo = link->u.pLayerInfo->pNext;
+    VkInstanceCreateInfo mine = *ci;
+    VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
+    if (ci->pApplicationInfo) app = *ci->pApplicationInfo;
+    if (app.apiVersion < VK_API_VERSION_1_3) app.apiVersion = VK_API_VERSION_1_3;   // the network's own calls are 1.3
+    mine.pApplicationInfo = &app;
+    const VkResult r = reinterpret_cast<PFN_vkCreateInstance>(gipa(VK_NULL_HANDLE, "vkCreateInstance"))(&mine, a, out);
+    if (r == VK_SUCCESS) { std::lock_guard g(g_lock); g_instances[key(*out)] = {*out, gipa}; }
+    return r;
+}
+VKAPI_ATTR void VKAPI_CALL DestroyInstance(VkInstance i, const VkAllocationCallbacks* a) {
+    if (!i) return;
+    Instance in;
+    { std::lock_guard g(g_lock); const auto it = g_instances.find(key(i)); if (it == g_instances.end()) return; in = it->second; g_instances.erase(it); }
+    { std::lock_guard g(g_names_lock); const std::string mine = std::to_string(reinterpret_cast<uintptr_t>(i)) + " "; std::erase_if(g_names, [&](const auto& n) { return n.first.rfind(mine, 0) == 0; }); }
+    reinterpret_cast<PFN_vkDestroyInstance>(in.gipa(i, "vkDestroyInstance"))(i, a);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL CreateWaylandSurface(VkInstance i, const VkWaylandSurfaceCreateInfoKHR* ci, const VkAllocationCallbacks* a, VkSurfaceKHR* out) {
+    const auto f = reinterpret_cast<PFN_vkCreateWaylandSurfaceKHR>(instance_of(i).gipa(i, "vkCreateWaylandSurfaceKHR"));
+    if (!f) return VK_ERROR_EXTENSION_NOT_PRESENT;
+    const VkResult r = f(i, ci, a, out);
+    if (r == VK_SUCCESS) input().attach_wayland(*out, ci->display);
+    return r;
+}
+VKAPI_ATTR VkResult VKAPI_CALL CreateXcbSurface(VkInstance i, const VkXcbSurfaceCreateInfoKHR* ci, const VkAllocationCallbacks* a, VkSurfaceKHR* out) {
+    const auto f = reinterpret_cast<PFN_vkCreateXcbSurfaceKHR>(instance_of(i).gipa(i, "vkCreateXcbSurfaceKHR"));
+    if (!f) return VK_ERROR_EXTENSION_NOT_PRESENT;
+    const VkResult r = f(i, ci, a, out);
+    if (r == VK_SUCCESS) input().attach_x11(*out, ci->window);
+    return r;
+}
+VKAPI_ATTR VkResult VKAPI_CALL CreateXlibSurface(VkInstance i, const XlibSurfaceInfo* ci, const VkAllocationCallbacks* a, VkSurfaceKHR* out) {
+    const auto f = reinterpret_cast<PFN_XlibSurface>(instance_of(i).gipa(i, "vkCreateXlibSurfaceKHR"));
+    if (!f) return VK_ERROR_EXTENSION_NOT_PRESENT;
+    const VkResult r = f(i, ci, a, out);
+    if (r == VK_SUCCESS) input().attach_x11(*out, uint32_t(ci->window));
+    return r;
+}
+VKAPI_ATTR void VKAPI_CALL DestroySurface(VkInstance i, VkSurfaceKHR s, const VkAllocationCallbacks* a) {
+    input().detach(s);
+    reinterpret_cast<PFN_vkDestroySurfaceKHR>(instance_of(i).gipa(i, "vkDestroySurfaceKHR"))(i, s, a);
+}
+
+// ---- device --------------------------------------------------------------------------------------------------------
+// The features the network needs, set in the game's own structures where it has them (put back after the call), else in
+// structures of ours in front of its chain.
+class Needs {
+public:
+    explicit Needs(const VkDeviceCreateInfo& ci) : ci_(ci), head_(static_cast<const VkBaseOutStructure*>(ci.pNext)) {}
+    ~Needs() { for (auto i = undo_.rbegin(); i != undo_.rend(); ++i) *i->first = i->second; }
+    template <class T> T* find(VkStructureType t) {
+        for (auto* p = head_; p; p = p->pNext) if (p->sType == t) return const_cast<T*>(reinterpret_cast<const T*>(p));
+        return nullptr;
+    }
+    template <class T> T* own(VkStructureType t) {
+        if (T* p = find<T>(t)) return p;
+        auto mem = std::make_unique<char[]>(sizeof(T)); std::memset(mem.get(), 0, sizeof(T));
+        T* p = reinterpret_cast<T*>(mem.get()); mem_.push_back(std::move(mem));
+        p->sType = t; p->pNext = const_cast<VkBaseOutStructure*>(head_); head_ = reinterpret_cast<const VkBaseOutStructure*>(p);
+        return p;
+    }
+    void on(VkBool32& f) { if (!f) { undo_.push_back({&f, f}); f = VK_TRUE; } }
+    void extension(const char* n) { for (const char* e : ext_) if (!std::strcmp(e, n)) return; ext_.push_back(n); }
+    const VkDeviceCreateInfo* finish() {
+        for (uint32_t i = 0; i < ci_.enabledExtensionCount; ++i) extension(ci_.ppEnabledExtensionNames[i]);
+        ci_.pNext = head_; ci_.enabledExtensionCount = uint32_t(ext_.size()); ci_.ppEnabledExtensionNames = ext_.data();
+        return &ci_;
+    }
+    VkDeviceCreateInfo ci_; VkPhysicalDeviceFeatures basic_{};
+private:
+    const VkBaseOutStructure* head_; std::vector<std::unique_ptr<char[]>> mem_; std::vector<const char*> ext_;
+    std::vector<std::pair<VkBool32*, VkBool32>> undo_;
+};
+
+// "" when `n` now asks for all of it, else what is missing
+std::string add_needs(Needs& n, const Instance& in, VkPhysicalDevice phys) {
+    const auto ask = reinterpret_cast<PFN_vkGetPhysicalDeviceFeatures2>(in.gipa(in.handle, "vkGetPhysicalDeviceFeatures2"));
+    const auto list = reinterpret_cast<PFN_vkEnumerateDeviceExtensionProperties>(in.gipa(in.handle, "vkEnumerateDeviceExtensionProperties"));
+    const auto props = reinterpret_cast<PFN_vkGetPhysicalDeviceProperties>(in.gipa(in.handle, "vkGetPhysicalDeviceProperties"));
+    VkPhysicalDeviceProperties pp; props(phys, &pp);
+    if (pp.vendorID != 0x1002) return "not an AMD GPU";
+    if (pp.apiVersion < VK_API_VERSION_1_3) return "the driver has no Vulkan 1.3";
+    uint32_t c = 0; list(phys, nullptr, &c, nullptr); std::vector<VkExtensionProperties> have(c); list(phys, nullptr, &c, have.data());
+    const auto has = [&](const char* e) { for (const auto& h : have) if (!std::strcmp(h.extensionName, e)) return true; return false; };
+    if (!has(VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME)) return "the driver has no cooperative matrices";
+
+    VkPhysicalDeviceVulkan11Features h11{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES};
+    VkPhysicalDeviceVulkan12Features h12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES, &h11};
+    VkPhysicalDeviceVulkan13Features h13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES, &h12};
+    VkPhysicalDeviceCooperativeMatrixFeaturesKHR hc{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR, &h13};
+    VkPhysicalDeviceWorkgroupMemoryExplicitLayoutFeaturesKHR hw{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_WORKGROUP_MEMORY_EXPLICIT_LAYOUT_FEATURES_KHR, &hc};
+    VkPhysicalDevicePipelineRobustnessFeaturesEXT hr{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_ROBUSTNESS_FEATURES_EXT, &hw};
+    VkPhysicalDevicePipelineBinaryFeaturesKHR hb{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_BINARY_FEATURES_KHR, &hr};
+    VkPhysicalDeviceMaintenance5FeaturesKHR h5{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_5_FEATURES_KHR, &hb};
+    VkPhysicalDeviceFeatures2 h2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &h5};
+    ask(phys, &h2);
+    if (!(h2.features.shaderInt16 && h11.storageBuffer16BitAccess && h12.storageBuffer8BitAccess && h12.shaderFloat16 && h12.shaderInt8 &&
+          h12.vulkanMemoryModel && h12.vulkanMemoryModelDeviceScope && h13.subgroupSizeControl && h13.synchronization2 && h13.dynamicRendering && hc.cooperativeMatrix))
+        return "a device feature the network needs is missing";
+
+    if (auto* f = n.find<VkPhysicalDeviceFeatures2>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2)) n.on(f->features.shaderInt16);
+    else { if (n.ci_.pEnabledFeatures) n.basic_ = *n.ci_.pEnabledFeatures; n.basic_.shaderInt16 = VK_TRUE; n.ci_.pEnabledFeatures = &n.basic_; }
+    if (auto* f = n.find<VkPhysicalDeviceVulkan11Features>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES)) n.on(f->storageBuffer16BitAccess);
+    else n.on(n.own<VkPhysicalDevice16BitStorageFeatures>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_16BIT_STORAGE_FEATURES)->storageBuffer16BitAccess);
+    if (auto* f = n.find<VkPhysicalDeviceVulkan12Features>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES)) {
+        for (VkBool32* b : {&f->storageBuffer8BitAccess, &f->shaderFloat16, &f->shaderInt8, &f->vulkanMemoryModel, &f->vulkanMemoryModelDeviceScope}) n.on(*b);
+    } else {
+        n.on(n.own<VkPhysicalDevice8BitStorageFeatures>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_8BIT_STORAGE_FEATURES)->storageBuffer8BitAccess);
+        auto* t = n.own<VkPhysicalDeviceShaderFloat16Int8Features>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES); n.on(t->shaderFloat16); n.on(t->shaderInt8);
+        auto* m = n.own<VkPhysicalDeviceVulkanMemoryModelFeatures>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_MEMORY_MODEL_FEATURES); n.on(m->vulkanMemoryModel); n.on(m->vulkanMemoryModelDeviceScope);
+    }
+    if (auto* f = n.find<VkPhysicalDeviceVulkan13Features>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES)) { n.on(f->subgroupSizeControl); n.on(f->synchronization2); n.on(f->dynamicRendering); }
+    else {
+        n.on(n.own<VkPhysicalDeviceSubgroupSizeControlFeatures>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_FEATURES)->subgroupSizeControl);
+        n.on(n.own<VkPhysicalDeviceSynchronization2Features>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES)->synchronization2);
+        n.on(n.own<VkPhysicalDeviceDynamicRenderingFeatures>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES)->dynamicRendering);
+    }
+    n.extension(VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME);
+    n.on(n.own<VkPhysicalDeviceCooperativeMatrixFeaturesKHR>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR)->cooperativeMatrix);
+    if (has(VK_KHR_WORKGROUP_MEMORY_EXPLICIT_LAYOUT_EXTENSION_NAME) && hw.workgroupMemoryExplicitLayout && hw.workgroupMemoryExplicitLayout8BitAccess && hw.workgroupMemoryExplicitLayout16BitAccess) {
+        n.extension(VK_KHR_WORKGROUP_MEMORY_EXPLICIT_LAYOUT_EXTENSION_NAME);
+        auto* f = n.own<VkPhysicalDeviceWorkgroupMemoryExplicitLayoutFeaturesKHR>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_WORKGROUP_MEMORY_EXPLICIT_LAYOUT_FEATURES_KHR);
+        n.on(f->workgroupMemoryExplicitLayout); n.on(f->workgroupMemoryExplicitLayout8BitAccess); n.on(f->workgroupMemoryExplicitLayout16BitAccess);
+    }
+    auto* v14 = n.find<VkPhysicalDeviceVulkan14Features>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_4_FEATURES);
+    if (has(VK_EXT_PIPELINE_ROBUSTNESS_EXTENSION_NAME) && hr.pipelineRobustness) {
+        n.extension(VK_EXT_PIPELINE_ROBUSTNESS_EXTENSION_NAME);
+        n.on(v14 ? v14->pipelineRobustness : n.own<VkPhysicalDevicePipelineRobustnessFeaturesEXT>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_ROBUSTNESS_FEATURES_EXT)->pipelineRobustness);
+    }
+    if (has(VK_KHR_PIPELINE_BINARY_EXTENSION_NAME) && has(VK_KHR_MAINTENANCE_5_EXTENSION_NAME) && hb.pipelineBinaries && h5.maintenance5) {
+        n.extension(VK_KHR_PIPELINE_BINARY_EXTENSION_NAME); n.extension(VK_KHR_MAINTENANCE_5_EXTENSION_NAME);
+        n.on(n.own<VkPhysicalDevicePipelineBinaryFeaturesKHR>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_BINARY_FEATURES_KHR)->pipelineBinaries);
+        n.on(v14 ? v14->maintenance5 : n.own<VkPhysicalDeviceMaintenance5FeaturesKHR>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_5_FEATURES_KHR)->maintenance5);
+    }
+    return "";
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice phys, const VkDeviceCreateInfo* ci, const VkAllocationCallbacks* a, VkDevice* out) {
+    auto* link = link_of<VkLayerDeviceCreateInfo>(ci->pNext, VK_STRUCTURE_TYPE_LOADER_DEVICE_CREATE_INFO, VK_LAYER_LINK_INFO);
+    auto* data = link_of<VkLayerDeviceCreateInfo>(ci->pNext, VK_STRUCTURE_TYPE_LOADER_DEVICE_CREATE_INFO, VK_LOADER_DATA_CALLBACK);
+    if (!link || !link->u.pLayerInfo) return VK_ERROR_INITIALIZATION_FAILED;
+    VkLayerDeviceLink* const chain = link->u.pLayerInfo;
+    const Instance in = instance_of(phys);
+    const auto create = reinterpret_cast<PFN_vkCreateDevice>(chain->pfnNextGetInstanceProcAddr(in.handle, "vkCreateDevice"));
+    const Instance next{in.handle, chain->pfnNextGetInstanceProcAddr};
+    std::string problem; VkResult r = VK_ERROR_UNKNOWN;
+    {
+        Needs n(*ci);
+        problem = add_needs(n, next, phys);
+        if (problem.empty()) {
+            link->u.pLayerInfo = chain->pNext;
+            r = create(phys, n.finish(), a, out);
+            if (r != VK_SUCCESS) problem = "the driver refused the features the network needs (" + std::to_string(int(r)) + ")";
+        }
+    }
+    if (r != VK_SUCCESS) { link->u.pLayerInfo = chain->pNext; r = create(phys, ci, a, out); }
+    if (r != VK_SUCCESS) return r;
+
+    auto d = std::make_shared<Device>();
+    d->handle = *out; d->physical = phys; d->instance = next; d->gdpa = chain->pfnNextGetDeviceProcAddr;
+    if (data) d->set_loader_data = data->u.pfnSetDeviceLoaderData;
+#define X(f) d->f = reinterpret_cast<PFN_vk##f>(d->gdpa(*out, "vk" #f));
+    DEVICE_FUNCTIONS(X)
+#undef X
+    uint32_t c = 0;
+    const auto families = reinterpret_cast<PFN_vkGetPhysicalDeviceQueueFamilyProperties>(next.gipa(next.handle, "vkGetPhysicalDeviceQueueFamilyProperties"));
+    families(phys, &c, nullptr); d->families.resize(c); families(phys, &c, d->families.data());
+    reinterpret_cast<PFN_vkGetPhysicalDeviceMemoryProperties>(next.gipa(next.handle, "vkGetPhysicalDeviceMemoryProperties"))(phys, &d->memory);
+    for (const char* n : kWorkerAsks) kept_proc(next.handle, n);
+    d->ready = problem.empty() && d->set_loader_data; d->problem = problem;
+    lsfg().load(d->settings);
+    if (d->ready) LOG("on in %s: quality %s, %s", game_name().c_str(), kQuality[d->settings.quality], d->settings.on ? "on" : "off");
+    else LOG("not running in %s: %s", game_name().c_str(), problem.c_str());
+    std::lock_guard g(g_lock); g_devices[key(*out)] = d;
+    return r;
+}
+
+void free_swapchain(Device& d, Swapchain& s) {
+    for (Slot& x : s.slots) {
+        if (x.pending) d.WaitForFences(d.handle, 1, &x.fence, VK_TRUE, UINT64_MAX);
+        if (x.view) d.DestroyImageView(d.handle, x.view, nullptr);
+        if (x.pool) d.DestroyCommandPool(d.handle, x.pool, nullptr);
+        if (x.fence) d.DestroyFence(d.handle, x.fence, nullptr);
+        if (x.done) d.DestroySemaphore(d.handle, x.done, nullptr);
+        x = Slot{x.image};
+    }
+    if (s.kept) d.DestroyImage(d.handle, s.kept, nullptr);
+    if (s.kept_memory) d.FreeMemory(d.handle, s.kept_memory, nullptr);
+    s.kept = VK_NULL_HANDLE; s.kept_memory = VK_NULL_HANDLE; s.family = UINT32_MAX;
+}
+
+VKAPI_ATTR void VKAPI_CALL DestroyDevice(VkDevice h, const VkAllocationCallbacks* a) {
+    if (!h) return;
+    std::shared_ptr<Device> d;
+    { std::lock_guard g(g_lock); const auto i = g_devices.find(key(h)); if (i == g_devices.end()) return; d = i->second; }
+    if (d->worker.joinable()) d->worker.join();
+    d->DeviceWaitIdle(h);
+    for (auto& [k, s] : d->swapchains) free_swapchain(*d, *s);
+    d->swapchains.clear();
+    d->menu.flush(d->settings); d->menu.shutdown();
+    if (d->finished && d->made.ctx) amdnr_destroy(d->made.ctx);
+    for (auto& [n, f] : d->retired) amdnr_destroy(n.ctx);
+    if (d->now.ctx) amdnr_destroy(d->now.ctx);
+    { std::lock_guard g(g_lock); g_devices.erase(key(h)); }   // after amdnr_destroy: its calls come through the loader
+    d->DestroyDevice(h, a);
+}
+
+// ---- queues: one lock for all of them -----------------------------------------------------------------------------
+VKAPI_ATTR void VKAPI_CALL GetDeviceQueue(VkDevice h, uint32_t family, uint32_t index, VkQueue* q) {
+    auto d = device_of(h); d->GetDeviceQueue(h, family, index, q);
+    if (*q) { std::lock_guard g(d->lock); d->queues[*q] = family; }
+}
+VKAPI_ATTR void VKAPI_CALL GetDeviceQueue2(VkDevice h, const VkDeviceQueueInfo2* i, VkQueue* q) {
+    auto d = device_of(h); d->GetDeviceQueue2(h, i, q);
+    if (*q) { std::lock_guard g(d->lock); d->queues[*q] = i->queueFamilyIndex; }
+}
+VKAPI_ATTR VkResult VKAPI_CALL QueueSubmit(VkQueue q, uint32_t n, const VkSubmitInfo* s, VkFence f) { auto d = device_of(q); std::lock_guard<std::recursive_mutex> g(d->queue_mutex); return d->QueueSubmit(q, n, s, f); }
+VKAPI_ATTR VkResult VKAPI_CALL QueueSubmit2(VkQueue q, uint32_t n, const VkSubmitInfo2* s, VkFence f) { auto d = device_of(q); std::lock_guard<std::recursive_mutex> g(d->queue_mutex); return d->QueueSubmit2(q, n, s, f); }
+VKAPI_ATTR VkResult VKAPI_CALL QueueSubmit2KHR(VkQueue q, uint32_t n, const VkSubmitInfo2* s, VkFence f) { auto d = device_of(q); std::lock_guard<std::recursive_mutex> g(d->queue_mutex); return d->QueueSubmit2KHR(q, n, s, f); }
+VKAPI_ATTR VkResult VKAPI_CALL QueueBindSparse(VkQueue q, uint32_t n, const VkBindSparseInfo* s, VkFence f) { auto d = device_of(q); std::lock_guard<std::recursive_mutex> g(d->queue_mutex); return d->QueueBindSparse(q, n, s, f); }
+VKAPI_ATTR VkResult VKAPI_CALL QueueWaitIdle(VkQueue q) { auto d = device_of(q); std::lock_guard<std::recursive_mutex> g(d->queue_mutex); return d->QueueWaitIdle(q); }
+VKAPI_ATTR VkResult VKAPI_CALL DeviceWaitIdle(VkDevice h) { auto d = device_of(h); std::lock_guard<std::recursive_mutex> g(d->queue_mutex); return d->DeviceWaitIdle(h); }
+
+// The library's submits arrive through the loader, so through QueueSubmit above, which takes the lock itself. The menu
+// and the present path use the next layer's functions with the lock held.
+
+// ---- swapchain ----------------------------------------------------------------------------------------------------
+VKAPI_ATTR VkResult VKAPI_CALL CreateSwapchain(VkDevice h, const VkSwapchainCreateInfoKHR* ci, const VkAllocationCallbacks* a, VkSwapchainKHR* out) {
+    auto d = device_of(h);
+    if (!d->ready) return d->CreateSwapchainKHR(h, ci, a, out);
+    const auto caps_of = reinterpret_cast<PFN_vkGetPhysicalDeviceSurfaceCapabilitiesKHR>(d->instance.gipa(d->instance.handle, "vkGetPhysicalDeviceSurfaceCapabilitiesKHR"));
+    VkSurfaceCapabilitiesKHR caps{};
+    const VkImageUsageFlags need = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+    VkSwapchainCreateInfoKHR mine = *ci;
+    const bool can = caps_of && caps_of(d->physical, ci->surface, &caps) == VK_SUCCESS && (caps.supportedUsageFlags & need) == need && ci->imageArrayLayers == 1;
+    if (can) mine.imageUsage |= need;
+    VkResult r = d->CreateSwapchainKHR(h, &mine, a, out);
+    bool usable = can && r == VK_SUCCESS;
+    if (can && r != VK_SUCCESS && r != VK_ERROR_NATIVE_WINDOW_IN_USE_KHR) r = d->CreateSwapchainKHR(h, ci, a, out);
+    if (r != VK_SUCCESS) return r;
+    auto s = std::make_unique<Swapchain>();
+    s->handle = *out; s->surface = ci->surface; s->format = ci->imageFormat; s->space = ci->imageColorSpace; s->extent = ci->imageExtent; s->usable = usable;
+    // Wine's Wayland driver asks for "pass through" in place of scRGB and HDR10, and only of those: it tells the compositor
+    // the real space itself (winewayland.so, wayland_vulkan_map_colorspace). The format says which of the two it was.
+    if (s->space == VK_COLOR_SPACE_PASS_THROUGH_EXT) {
+        if (s->format == VK_FORMAT_R16G16B16A16_SFLOAT) s->space = VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT;
+        else if (s->format == VK_FORMAT_A2B10G10R10_UNORM_PACK32 || s->format == VK_FORMAT_A2R10G10B10_UNORM_PACK32) s->space = VK_COLOR_SPACE_HDR10_ST2084_EXT;
+    }
+    uint32_t n = 0; d->GetSwapchainImagesKHR(h, *out, &n, nullptr); std::vector<VkImage> im(n); d->GetSwapchainImagesKHR(h, *out, &n, im.data());
+    for (VkImage i : im) s->slots.push_back(Slot{i});
+    LOG("swapchain %ux%u, format %d, colour space %d (%s)%s", s->extent.width, s->extent.height, int(s->format), int(ci->imageColorSpace),
+        s->space == VK_COLOR_SPACE_HDR10_ST2084_EXT ? "HDR10" : s->space == VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT ? "scRGB" : "SDR", usable ? "" : ": cannot be processed");
+    std::lock_guard g(d->lock); d->menu_on = *out; d->swapchains[*out] = std::move(s);
+    return r;
+}
+VKAPI_ATTR void VKAPI_CALL DestroySwapchain(VkDevice h, VkSwapchainKHR s, const VkAllocationCallbacks* a) {
+    auto d = device_of(h);
+    { std::lock_guard g(d->lock); if (const auto i = d->swapchains.find(s); i != d->swapchains.end()) { free_swapchain(*d, *i->second); d->swapchains.erase(i); } }
+    d->DestroySwapchainKHR(h, s, a);
+}
+
+// ---- present ------------------------------------------------------------------------------------------------------
+void barrier(Device& d, VkCommandBuffer c, VkImage im, VkImageLayout from, VkImageLayout to) {
+    VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+    b.srcAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT; b.dstAccessMask = b.srcAccessMask;
+    b.oldLayout = from; b.newLayout = to; b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    b.image = im; b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    d.CmdPipelineBarrier(c, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
+}
+void copy(Device& d, VkCommandBuffer c, VkImage from, VkImage to, uint32_t w, uint32_t h) {
+    VkImageCopy r{}; r.srcSubresource = r.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}; r.extent = {w, h, 1};
+    d.CmdCopyImage(c, from, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, to, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &r);
+}
+
+bool make_slots(Device& d, Swapchain& s, uint32_t family) {
+    if (s.family == family) return true;
+    free_swapchain(d, s);
+    for (Slot& x : s.slots) {
+        VkCommandPoolCreateInfo pi{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO}; pi.queueFamilyIndex = family;
+        if (d.CreateCommandPool(d.handle, &pi, nullptr, &x.pool)) return false;
+        VkCommandBufferAllocateInfo ai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO}; ai.commandPool = x.pool; ai.commandBufferCount = 1;
+        if (d.AllocateCommandBuffers(d.handle, &ai, &x.cmd) || d.set_loader_data(d.handle, x.cmd)) return false;
+        VkFenceCreateInfo fi{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO}; VkSemaphoreCreateInfo si{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+        if (d.CreateFence(d.handle, &fi, nullptr, &x.fence) || d.CreateSemaphore(d.handle, &si, nullptr, &x.done)) return false;
+        VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+        vi.image = x.image; vi.viewType = VK_IMAGE_VIEW_TYPE_2D; vi.format = s.format; vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        VkImageViewUsageCreateInfo vu{VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO, nullptr, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT}; vi.pNext = &vu;
+        if (d.CreateImageView(d.handle, &vi, nullptr, &x.view)) return false;
+    }
+    s.family = family;
+    return true;
+}
+bool make_kept(Device& d, Swapchain& s) {
+    if (s.kept) return true;
+    VkImageCreateInfo ii{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+    ii.imageType = VK_IMAGE_TYPE_2D; ii.format = s.format; ii.extent = {s.extent.width, s.extent.height, 1}; ii.mipLevels = ii.arrayLayers = 1;
+    ii.samples = VK_SAMPLE_COUNT_1_BIT; ii.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    if (d.CreateImage(d.handle, &ii, nullptr, &s.kept)) { s.kept = VK_NULL_HANDLE; return false; }
+    VkMemoryRequirements q; d.GetImageMemoryRequirements(d.handle, s.kept, &q);
+    VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO}; ai.allocationSize = q.size; ai.memoryTypeIndex = UINT32_MAX;
+    for (uint32_t i = 0; i < d.memory.memoryTypeCount && ai.memoryTypeIndex == UINT32_MAX; ++i)
+        if ((q.memoryTypeBits >> i & 1) && (d.memory.memoryTypes[i].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)) ai.memoryTypeIndex = i;
+    if (ai.memoryTypeIndex != UINT32_MAX && !d.AllocateMemory(d.handle, &ai, nullptr, &s.kept_memory) && !d.BindImageMemory(d.handle, s.kept, s.kept_memory, 0)) return true;
+    d.DestroyImage(d.handle, s.kept, nullptr); s.kept = VK_NULL_HANDLE;
+    return false;
+}
+
+void retire(Device& d) {
+    std::vector<VkFence> f; for (auto& [k, c] : d.swapchains) for (Slot& x : c->slots) if (x.pending) f.push_back(x.fence);
+    d.retired.push_back({d.now, f});
+}
+
+// Swaps in a finished network, drops old ones the GPU is done with, starts a build when the settings ask for another.
+void networks(Device& d, const Swapchain& s, VkQueue q, uint32_t family) {
+    if (d.finished) {
+        d.worker.join(); d.finished = false; d.busy = false;
+        if (d.made.ctx) {
+            if (d.now.ctx) {
+                retire(d);
+            }
+            d.now = d.made; d.failed = {}; d.problem.clear();
+            uint32_t w, h; amdnr_get_work_extent(d.now.ctx, &w, &h);
+            LOG("%s%s ready: %ux%u works at %ux%u", kQuality[d.now.quality], d.now.foveated ? ", foveated," : "", d.now.w, d.now.h, w, h);
+        } else { d.failed = d.made; d.problem = d.made_problem; LOG("cannot run: %s", d.problem.c_str()); }
+        d.made = {};
+    }
+    // A retired one goes once every frame submitted since has come round: its slots' fences were waited for or are signalled
+    for (size_t i = 0; i < d.retired.size();) {
+        bool idle = true;
+        for (auto& [k, c] : d.swapchains) for (Slot& x : c->slots)
+            if (x.pending && std::find(d.retired[i].second.begin(), d.retired[i].second.end(), x.fence) != d.retired[i].second.end())
+                idle &= d.GetFenceStatus(d.handle, x.fence) == VK_SUCCESS;
+        if (idle) { amdnr_destroy(d.retired[i].first.ctx); d.retired.erase(d.retired.begin() + long(i)); } else ++i;
+    }
+    const Settings& t = d.settings;
+    const auto is = [&](const Network& n) { return n.w == s.extent.width && n.h == s.extent.height && n.quality == t.quality && n.foveated == t.foveated; };
+    if (!t.on || d.busy || (d.now.ctx && is(d.now)) || is(d.failed)) return;
+    d.busy = true; d.made = {nullptr, s.extent.width, s.extent.height, t.quality, t.foveated};
+    d.worker = std::thread([&d, q, family] {
+        static const AmdnrPreset preset[5] = {AMDNR_PRESET_FASTEST, AMDNR_PRESET_FAST, AMDNR_PRESET_BALANCED, AMDNR_PRESET_HIGH, AMDNR_PRESET_NATIVE};
+        const std::string root = (data_dir() / "root").string(), weights = (data_dir() / "weights/310.9.16").string();
+        AmdnrDevice v{}; v.instance = d.instance.handle; v.physical_device = d.physical; v.device = d.handle; v.queue = q; v.queue_family = family;
+        v.get_instance_proc_addr = kept_proc;
+        AmdnrConfig c{}; c.weights_dir = weights.c_str(); c.shaders_dir = root.c_str(); c.temporal_cadence = 1; c.preset = preset[d.made.quality]; c.foveated = d.made.foveated;
+        if (amdnr_create(&v, &c, d.made.w, d.made.h, &d.made.ctx) != AMDNR_OK) { d.made.ctx = nullptr; d.made_problem = amdnr_last_error(nullptr); }
+        d.finished = true;
+    });
+}
+
+// Records and submits our work for image `index`. False: nothing was submitted, present the frame as it is.
+bool process(Device& d, Swapchain& s, uint32_t index, VkQueue q, uint32_t family, const VkPresentInfoKHR& pi) {
+    const VkQueueFlags flags = d.families[family].queueFlags;
+    if (!s.usable || !(flags & VK_QUEUE_COMPUTE_BIT) || index >= s.slots.size() || s.extent.width < 640 || s.extent.height < 360) return false;
+    if (!make_slots(d, s, family)) return false;
+    networks(d, s, q, family);
+
+    const bool pq = s.space == VK_COLOR_SPACE_HDR10_ST2084_EXT, scrgb = s.space == VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT;
+    const bool srgb = s.format == VK_FORMAT_B8G8R8A8_SRGB || s.format == VK_FORMAT_R8G8B8A8_SRGB;
+    const bool known = pq || scrgb || s.space == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR || s.space == VK_COLOR_SPACE_PASS_THROUGH_EXT;
+    const bool run = d.settings.on && known && d.now.ctx && d.now.w == s.extent.width && d.now.h == s.extent.height;
+
+    bool menu = false;
+    if (s.handle == d.menu_on && (flags & VK_QUEUE_GRAPHICS_BIT)) {
+        const int space = pq ? 2 : scrgb ? 3 : srgb ? 1 : 0;
+        if (!d.menu.same(s.format, space) || d.menu_family != family) {
+            for (auto& [k, c] : d.swapchains) for (Slot& x : c->slots) if (x.pending) d.WaitForFences(d.handle, 1, &x.fence, VK_TRUE, UINT64_MAX);
+            if (d.menu_family != family) d.menu.shutdown();
+            if (!d.menu.prepare({d.instance.handle, d.physical, d.handle, q, family, d.instance.gipa, d.gdpa, d.set_loader_data}, s.format, space)) LOG("the menu could not start");
+            d.menu_family = family;
+        }
+        if (d.menu.same(s.format, space)) {
+            const auto t = std::chrono::steady_clock::now();
+            const float dt = d.last.time_since_epoch().count() ? std::chrono::duration<float>(t - d.last).count() : 0.016f; d.last = t;
+            InputFrame in; input().poll(s.surface, in);
+            MenuInfo i; i.extent = s.extent; i.space = space; i.signal = s.space; i.hdr = pq || scrgb; i.running = run; i.building = d.busy;
+            i.problem = !known ? "This game's colour format isn't supported." : d.problem;
+            if (run) { i.gpu_ms = amdnr_get_last_gpu_time_ms(d.now.ctx); amdnr_get_last_gpu_split_ms(d.now.ctx, i.split); amdnr_get_work_extent(d.now.ctx, &i.work_w, &i.work_h); }
+            menu = d.menu.frame(in, i, d.settings, dt);
+        }
+    }
+    if (!run && !menu) return false;
+
+    Slot& x = s.slots[index];
+    if (x.pending) { d.WaitForFences(d.handle, 1, &x.fence, VK_TRUE, UINT64_MAX); x.pending = false; }
+    d.ResetFences(d.handle, 1, &x.fence); d.ResetCommandPool(d.handle, x.pool, 0);
+    VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO}; bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    d.BeginCommandBuffer(x.cmd, &bi);
+    VkImageLayout at = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+    const auto to = [&](VkImageLayout l) { barrier(d, x.cmd, x.image, at, l); at = l; };
+    const uint32_t cut = run ? uint32_t(d.menu.compare * float(s.extent.width)) : 0;
+    const bool split = cut > 0 && make_kept(d, s);
+    if (split) {
+        to(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+        barrier(d, x.cmd, s.kept, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        copy(d, x.cmd, x.image, s.kept, cut, s.extent.height);
+        barrier(d, x.cmd, s.kept, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    }
+    if (run) {
+        const AmdnrControls k{d.settings.strength, d.settings.paper_white, d.settings.steady ? 1.0f : 0.0f, d.settings.spread ? 2u : 1u}; amdnr_set_controls(d.now.ctx, &k);
+        AmdnrFrame f{}; f.image = x.image; f.format = s.format; f.width = s.extent.width; f.height = s.extent.height;
+        f.layout_before = at; f.layout_after = VK_IMAGE_LAYOUT_GENERAL;
+        f.colour_space = pq ? AMDNR_COLOUR_HDR10 : scrgb ? AMDNR_COLOUR_SCRGB : AMDNR_COLOUR_SDR;
+        if (amdnr_record_dispatch(d.now.ctx, x.cmd, &f) == AMDNR_OK) at = VK_IMAGE_LAYOUT_GENERAL;
+        else {   // nothing of this recording can be trusted: throw it away and stop trying
+            d.problem = amdnr_last_error(d.now.ctx); LOG("cannot run: %s", d.problem.c_str());
+            d.EndCommandBuffer(x.cmd); d.failed = d.now; d.failed.ctx = nullptr;
+            retire(d); d.now = {};
+            return false;
+        }
+    }
+    if (split) { to(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL); copy(d, x.cmd, s.kept, x.image, cut, s.extent.height); }
+    if (menu || split) {
+        to(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+        VkRenderingAttachmentInfo ra{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+        ra.imageView = x.view; ra.imageLayout = at; ra.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD; ra.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        VkRenderingInfo ri{VK_STRUCTURE_TYPE_RENDERING_INFO}; ri.renderArea.extent = s.extent; ri.layerCount = 1; ri.colorAttachmentCount = 1; ri.pColorAttachments = &ra;
+        d.CmdBeginRendering(x.cmd, &ri);
+        if (split && cut < s.extent.width) {   // the line of the split
+            VkClearAttachment c{VK_IMAGE_ASPECT_COLOR_BIT, 0, {}}; const float o[4] = {pq ? 0.55f : 1.0f, pq ? 0.45f : scrgb || srgb ? 0.1f : 0.345f, pq ? 0.25f : 0.0f, 1.0f};
+            std::memcpy(c.clearValue.color.float32, o, sizeof o);
+            VkClearRect r{{{int32_t(cut), 0}, {std::min(2u, s.extent.width - cut), s.extent.height}}, 0, 1};
+            d.CmdClearAttachments(x.cmd, 1, &c, 1, &r);
+        }
+        if (menu) d.menu.draw(x.cmd);
+        d.CmdEndRendering(x.cmd);
+    }
+    to(VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+    // A recording that never runs may hold half of a network run: that network's counters are no longer true, so it goes
+    const auto lost = [&] { if (run) { LOG("a frame's work was not taken; the network starts again"); retire(d); d.now = {}; } return false; };
+    if (d.EndCommandBuffer(x.cmd) != VK_SUCCESS) return lost();
+    const std::vector<VkPipelineStageFlags> stages(pi.waitSemaphoreCount, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
+    VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+    si.waitSemaphoreCount = pi.waitSemaphoreCount; si.pWaitSemaphores = pi.pWaitSemaphores; si.pWaitDstStageMask = stages.data();
+    si.commandBufferCount = 1; si.pCommandBuffers = &x.cmd; si.signalSemaphoreCount = 1; si.pSignalSemaphores = &x.done;
+    if (d.QueueSubmit(q, 1, &si, x.fence) != VK_SUCCESS) return lost();
+    x.pending = true;
+    return true;
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL QueuePresent(VkQueue q, const VkPresentInfoKHR* pi) {
+    auto d = device_of(q);
+    std::unique_lock queue(d->queue_mutex);
+    if (!d->ready || pi->swapchainCount != 1) return d->QueuePresentKHR(q, pi);
+    VkPresentInfoKHR mine = *pi; VkSemaphore done = VK_NULL_HANDLE;
+    {
+        std::lock_guard g(d->lock);
+        const auto s = d->swapchains.find(pi->pSwapchains[0]); const auto f = d->queues.find(q);
+        if (s != d->swapchains.end() && f != d->queues.end() && process(*d, *s->second, pi->pImageIndices[0], q, f->second, *pi)) {
+            done = s->second->slots[pi->pImageIndices[0]].done;
+            mine.waitSemaphoreCount = 1; mine.pWaitSemaphores = &done;
+        }
+    }
+    const VkResult r = d->QueuePresentKHR(q, &mine);   // lsfg-vk takes changed settings in here
+    // a new swapchain gives it the present mode it paces with; "suboptimal" asks the game for one without failing anything
+    return r == VK_SUCCESS && d->menu.take_repace() ? VK_SUBOPTIMAL_KHR : r;
+}
+
+PFN_vkVoidFunction device_hook(const char* n) {
+#define H(name, f) if (!std::strcmp(n, name)) return reinterpret_cast<PFN_vkVoidFunction>(&f)
+    H("vkDestroyDevice", DestroyDevice); H("vkGetDeviceQueue", GetDeviceQueue); H("vkGetDeviceQueue2", GetDeviceQueue2);
+    H("vkQueueSubmit", QueueSubmit); H("vkQueueSubmit2", QueueSubmit2); H("vkQueueSubmit2KHR", QueueSubmit2KHR); H("vkQueueBindSparse", QueueBindSparse);
+    H("vkQueueWaitIdle", QueueWaitIdle); H("vkDeviceWaitIdle", DeviceWaitIdle); H("vkCreateSwapchainKHR", CreateSwapchain);
+    H("vkDestroySwapchainKHR", DestroySwapchain); H("vkQueuePresentKHR", QueuePresent);
+    return nullptr;
+}
+}  // namespace
+
+extern "C" {
+#define EXPORT __attribute__((visibility("default")))
+EXPORT VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL amdnr_layer_GetDeviceProcAddr(VkDevice h, const char* n) {
+    if (!std::strcmp(n, "vkGetDeviceProcAddr")) return reinterpret_cast<PFN_vkVoidFunction>(&amdnr_layer_GetDeviceProcAddr);
+    const auto d = device_of(h);
+    if (!d) return nullptr;
+    const PFN_vkVoidFunction next = d->gdpa(h, n);
+    if (!next) return nullptr;   // not enabled on this device: do not pretend it is
+    const PFN_vkVoidFunction f = device_hook(n);
+    return f ? f : next;
+}
+EXPORT VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL amdnr_layer_GetInstanceProcAddr(VkInstance i, const char* n) {
+    H("vkGetInstanceProcAddr", amdnr_layer_GetInstanceProcAddr); H("vkGetDeviceProcAddr", amdnr_layer_GetDeviceProcAddr);
+    H("vkCreateInstance", CreateInstance); H("vkDestroyInstance", DestroyInstance); H("vkCreateDevice", CreateDevice);
+    if (!i) return nullptr;
+    const Instance in = instance_of(i);
+    if (!in.gipa) return nullptr;
+    const PFN_vkVoidFunction next = in.gipa(i, n);
+    if (!next) return nullptr;
+    H("vkCreateWaylandSurfaceKHR", CreateWaylandSurface); H("vkCreateXcbSurfaceKHR", CreateXcbSurface); H("vkCreateXlibSurfaceKHR", CreateXlibSurface);
+    H("vkDestroySurfaceKHR", DestroySurface);
+    const PFN_vkVoidFunction f = device_hook(n);
+    return f ? f : next;
+}
+// Asked by games before vkCreateInstance, and so before lsfg-vk is loaded: the loader loads layers from the driver up, so
+// by our vkNegotiate... it has read its config already.
+EXPORT VKAPI_ATTR VkResult VKAPI_CALL amdnr_layer_EnumerateInstanceExtensionProperties(const VkEnumerateInstanceExtensionPropertiesChain* c, const char* layer, uint32_t* n, VkExtensionProperties* p) {
+    if (wanted_here()) lsfg().start();
+    return c->pfnNextLayer(c->pNextLink, layer, n, p);
+}
+EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkNegotiateLoaderLayerInterfaceVersion(VkNegotiateLayerInterface* v) {
+    if (!v || v->loaderLayerInterfaceVersion < 2 || !wanted_here()) return VK_ERROR_INITIALIZATION_FAILED;
+    v->loaderLayerInterfaceVersion = 2;
+    lsfg().start();
+    v->pfnGetInstanceProcAddr = amdnr_layer_GetInstanceProcAddr; v->pfnGetDeviceProcAddr = amdnr_layer_GetDeviceProcAddr; v->pfnGetPhysicalDeviceProcAddr = nullptr;
+    return VK_SUCCESS;
+}
+}

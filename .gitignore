@@ -1,0 +1,17 @@
+# Upstream checkout (pinned commit recorded in CLAUDE.md) and its toolchain/build output
+/upstream/
+# Our build output
+/build/
+/build-*/
+# NVIDIA files and anything made from them never go in git
+*.dll
+*.bin
+*.ppm
+/third_party/
+# Upstream's own comparison pictures, kept locally
+/docs/golden-upstream-z1e.5/
+__pycache__/
+*.so
+*.o
+*.raw
+*.rgba8

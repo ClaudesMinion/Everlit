@@ -1,0 +1,56 @@
+#version 460
+// PASS 2, any run: the frame -> `picture` at the network's detail, every pixel of it counted (one bilinear tap leaves some
+// out, and thin parallel lines then crawl as the view moves, which the network makes light of).
+// Foveated runs (libamdnr_vk.so): the network sees the middle of its picture as it is and the borders squeezed.
+//   PASS 0: the picture -> the squeezed one
+//   PASS 1: the network's change, answer minus squeezed picture, stretched back and added to the picture
+// A side that loses n pixels is squeezed over its outer 3n pixels into 2n: x = u + u*u / 4n, u pixels in from the middle's
+// edge. The density falls smoothly from 1 there to 1/2 at the border, and the middle maps pixel to pixel.
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0) uniform sampler2D picture;
+layout(set = 0, binding = 1) uniform sampler2D squeezed;
+layout(set = 0, binding = 2) uniform sampler2D answer;
+layout(set = 0, binding = 3, rgba16f) uniform writeonly image2D result;
+layout(push_constant) uniform C { int w; int h; int nw; int nh; } c;
+
+float widen(float p, float n, float size, float small, out float slope) {   // squeezed position -> the picture's
+    slope = 1.0;
+    if (n <= 0.0) return p;
+    const float a = 2.0 * n - p, b = p - (small - 2.0 * n), u = max(a, b);
+    if (u <= 0.0) return p + n;
+    slope = 1.0 + u / (2.0 * n);
+    const float x = u + u * u / (4.0 * n);
+    return a > b ? 3.0 * n - x : size - 3.0 * n + x;
+}
+float narrow(float p, float n, float size, float small) {
+    if (n <= 0.0) return p;
+    const float a = 3.0 * n - p, b = p - (size - 3.0 * n), x = max(a, b);
+    if (x <= 0.0) return p - n;
+    const float u = 2.0 * n * (sqrt(1.0 + x / n) - 1.0);
+    return a > b ? 2.0 * n - u : small - 2.0 * n + u;
+}
+void main() {
+    const ivec2 id = ivec2(gl_GlobalInvocationID.xy);
+    const vec2 size = vec2(c.w, c.h), small = vec2(c.nw, c.nh), n = (size - small) * 0.5, p = vec2(id) + 0.5;
+#if PASS == 2
+    if (id.x >= c.w || id.y >= c.h) return;
+    const vec2 big = vec2(c.nw, c.nh), r = big / size, at = p * r - 0.5; const ivec2 b = ivec2(floor(at)) - 1, top = ivec2(big) - 1;   // here nw x nh: the frame
+    vec4 v = vec4(0.0); float sum = 0.0;
+    for (int j = 0; j < 4; ++j) for (int i = 0; i < 4; ++i) {
+        const ivec2 q = b + ivec2(i, j); const vec2 k = max(1.0 - abs(vec2(q) - at) / r, 0.0); const float w = k.x * k.y;
+        v += w * texelFetch(picture, clamp(q, ivec2(0), top), 0); sum += w;
+    }
+    imageStore(result, id, v / sum);
+#elif PASS == 0
+    if (id.x >= c.nw || id.y >= c.nh) return;
+    vec2 s; const vec2 q = vec2(widen(p.x, n.x, size.x, small.x, s.x), widen(p.y, n.y, size.y, small.y, s.y)), d = (s - 1.0) * 0.5;
+    vec4 v = vec4(0.0);
+    for (int i = 0; i < 4; ++i) v += 0.25 * textureLod(picture, (q + d * vec2((i & 1) * 2 - 1, (i >> 1) * 2 - 1)) / size, 0.0);
+    imageStore(result, id, v);
+#else
+    if (id.x >= c.w || id.y >= c.h) return;
+    const vec2 q = vec2(narrow(p.x, n.x, size.x, small.x), narrow(p.y, n.y, size.y, small.y)) / small;
+    const vec4 v = texelFetch(picture, id, 0);
+    imageStore(result, id, vec4(clamp(v.rgb + textureLod(answer, q, 0.0).rgb - textureLod(squeezed, q, 0.0).rgb, 0.0, 1.0), v.a));
+#endif
+}

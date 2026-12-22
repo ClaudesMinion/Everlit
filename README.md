@@ -1,0 +1,136 @@
+# Linux AMD NR for RDNA 3
+
+Native Linux neural rendering for AMD's RDNA 3.5 graphics. It runs NVIDIA's DLSS Neural Rendering network
+on a **Radeon 8060S** (Strix Halo, `gfx1151`) with Mesa's RADV driver, as a Vulkan layer that works in games with
+one environment variable: `AMDNR=1`. It has its own in-game menu, supports HDR, and uses no Windows code at run time.
+
+![The same frame with NR off and on](docs/images/before-after.jpg)
+
+*The Witcher 3, 2560×1600. Right: this project at its default settings.*
+
+> **You need your own copy of NVIDIA's `nvngx_dlssnr.dll`, version 310.9.16.** It comes with games that use DLSS
+> Neural Rendering (Metro 2033 Redux has it). Setup reads the network's weights out of it once; the DLL is never
+> run and not needed afterwards. Neither the DLL nor any weights are in this repository, and please don't add them.
+
+> **Tested on one machine only:** Legion 7 15ASH11, Ryzen AI Max+ 388 / Radeon 8060S, CachyOS, Mesa 26.3.2,
+> KDE Plasma on Wayland. Other RDNA 3 and 3.5 cards may work but are untested. Not affiliated with or endorsed by NVIDIA or AMD.
+
+## What it does
+
+- Runs on the finished picture of a Vulkan game, or a DirectX game through Proton (DXVK, VKD3D-Proton).
+- Works out its own resolution from the game's, at any shape. Tested at 16:10 (1920×1200, 2560×1600) and 16:9 (1920×1080, 2560×1440).
+- SDR, HDR10 and scRGB. HDR is recognised by itself, also under Proton.
+- Settings are saved per game.
+
+![The in-game menu](docs/images/menu.png)
+
+| Setting | What it is for |
+|---|---|
+| **Quality** | The size the network works at: Fastest, Fast, Balanced, High, Native |
+| **Strength** | How much of the network's change is shown. Does not change the cost |
+| **Half per frame** | Runs half of the network each frame and carries its light along with the motion in between. Nearly halves the cost |
+| **Foveated** | Works a little coarser towards the edges of the screen, at full detail in the middle |
+| **Steady lighting** | Keeps the network's light from flickering, on still and moving surfaces |
+| **Compare** | A line across the screen: the game's own picture on its left |
+
+New games start with Fast, 100 % strength, and Half per frame, Foveated and Steady lighting on.
+
+## Speed
+
+GPU time per frame at 2560×1600, HDR, on the 8060S:
+
+| Quality | Every frame | Half per frame |
+|---|---|---|
+| Fastest | 10.9 ms | 6.3 ms |
+| Fast | 12.9 ms | 7.4 ms |
+| Balanced | 21.3 ms | 12.4 ms |
+| High | 27.2 ms | 15.6 ms |
+| Native | 36.2 ms | 20.8 ms |
+
+Foveated off, measured before the last round of flicker smoothing, which adds up to about 1 ms. The final default settings
+(Fast, Half per frame, Foveated) take about **7 ms**.
+
+What the defaults give up, measured in one scene (walking past a wall in Red Dead Redemption) against Native running every
+frame without smoothing: fine detail in the whole picture is about 98 %, where the game with NR off has 86 %. Of the lasting
+fine detail the network itself adds, about half is kept, and its overall change of light and colour matches Native 81 %.
+In motion that is hard to see; in still screenshots it can be noticed.
+
+## What you need
+
+- An RDNA 3.5 GPU with RADV (Mesa 26.3 is what was tested) and `VK_KHR_cooperative_matrix`
+- `nvngx_dlssnr.dll` 310.9.16, from your own game
+- Build tools. On Arch or CachyOS:
+
+```bash
+sudo pacman -S --needed git curl base-devel cmake ninja glslang vulkan-headers vulkan-icd-loader wayland wayland-protocols libxcb glfw python python-numpy
+```
+
+## Install
+
+```bash
+git clone https://github.com/ClaudesMinion/linux-amdnr-rdna3.git
+cd linux-amdnr-rdna3
+tools/setup.sh "/path/to/nvngx_dlssnr.dll"
+```
+
+This fetches the pinned sources it builds on, compiles the shaders, makes the weights from your DLL (each file checked
+against known checksums) and installs the layer for your user. No root. It downloads about 1 GB and took about 8 minutes here, most of it
+downloading. It can be run again; finished steps are skipped.
+
+To remove the layer: `tools/install_layer.sh --remove`. Weights and shaders stay in `~/.local/share/amdnr`, settings in `~/.config/amdnr`.
+
+## Use
+
+Add `AMDNR=1` to the game:
+
+- **Steam:** launch options `AMDNR=1 %command%`
+- **Faugus, Lutris, Heroic:** the environment variable `AMDNR` with the value `1`
+
+| Key | |
+|---|---|
+| Insert | Menu |
+| Delete | NR on or off |
+| `[` `]` | Menu pages |
+| Arrows, Enter | Move and change |
+
+The keys can be changed in the menu. **The very first start takes about a minute to show NR:** the driver compiles the
+network's shaders while you see the game's own picture. After that they are kept.
+
+`AMDNR=0` keeps the layer out of a game.
+
+### Frame generation (optional)
+
+The **LSFG** page controls [lsfg-vk](https://github.com/PancakeTAS/lsfg-vk) 2. It is not part of this project: install it
+yourself, together with Lossless Scaling from Steam, before or after this. Nothing needs linking. Each time a game starts,
+NR looks for both and takes over that game's lsfg-vk profile, on or off as you had it. Without a profile it starts off.
+Your own lsfg-vk configuration is only read, never changed.
+
+## If something is wrong
+
+- **Nothing happens:** give the first start a minute or two. Then check that the game is 64-bit and uses Vulkan or Proton, and that `AMDNR=1` reaches it.
+- **Flicker or shimmer:** keep Steady lighting on. Object outlines still flicker a little.
+- **The GPU stalls:** the network's waits are limited to about 13 ms and NR turns itself off if one runs out, so a driver
+  reset should not happen. If one does, please open an issue with the game's log and `journalctl -k -b`.
+- **Anti-cheat:** don't use this in online games. It is a layer inside the game and may be taken for a cheat.
+
+## How it works
+
+- `src/core/`: `libamdnr_vk`, the network with everything around it, C interface in [`include/amdnr_vk.h`](include/amdnr_vk.h)
+- `src/layer/`: the Vulkan layer and its menu
+- `src/shaders/`: HDR, steady lighting, motion and reuse, foveation
+- `tools/tune_shaders.py`, `patches/`: the network's shaders rewritten for the 8060S, with byte-identical results
+- [`docs/GATES.md`](docs/GATES.md): the working log, with every measurement on the way
+
+Tests: `cmake --build build && ctest --test-dir build` (needs the GPU and the weights).
+
+## Credits
+
+The network's engine and shaders are [DLSSNR-RDNA3](https://github.com/saaaaaaaaaaaaaaaaaas/DLSSNR-RDNA3) by mochizuki0323 (MIT), fetched at
+`v0.1.1-z1e.5` and patched at build time. The menu is [Dear ImGui](https://github.com/ocornut/imgui) (MIT) with the Roboto font.
+See [`THIRD_PARTY.md`](THIRD_PARTY.md). DLSS and the network's weights are NVIDIA's; the game picture belongs to its owner, CD PROJEKT RED.
+
+Written with [Claude Code](https://claude.com/claude-code).
+
+## Licence
+
+[GPL-3.0](LICENSE)

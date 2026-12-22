@@ -1,0 +1,404 @@
+# Verification gate log
+
+Each phase is done only when its gates pass. Newest entries last.
+
+## Phase 1 — Environment & RADV (2026-12-21)
+
+**T1a, driver: PASS.** `vulkaninfo`: AMD Radeon 8060S Graphics (RADV STRIX_HALO), Mesa 26.3.2,
+Vulkan 1.4.363. Present: `VK_KHR_cooperative_matrix` rev 2, `VK_KHR_shader_integer_dot_product` rev 1,
+`VK_KHR_timeline_semaphore` rev 2, `VK_KHR_dynamic_rendering` rev 1.
+
+Toolchain: all packages in the brief installed (cmake 4.5.2 and vulkan-validation-layers 1.4.370 added
+2026-12-21). `VK_LAYER_KHRONOS_validation` 1.4.370 is visible to the loader.
+
+## Phase 2 — Weights & RDNA3 shaders (2026-12-21)
+
+Upstream: saaaaaaaaaaaaaaaaaas/DLSSNR-RDNA3 at tag `v0.1.1-z1e.5` (`6eea0c9`). glslang 16.5.0
+(upstream's pinned build, sha256-checked) and Vulkan-Headers v1.4.357 in `upstream/toolchain/`.
+
+**T1b, shader build: PASS.**
+- `build_network.py rdna3` → `build/linux/rdna3/network`: 52 network + 8 temporal + 6 runtime
+  pipelines, 66 `.spv`, none empty, exit 0. `shader-constants.txt`: manifest v3, weight_layout 3.
+- `build_network.py rdna3 --experimental` → `network-experimental`: 53 network + 8 temporal,
+  61 `.spv`, none empty, exit 0 (runtime passes come from the default network).
+
+**T2, weight integrity: PASS.** Source: NVIDIA DLSSNR 310.9.16 from the Metro 2033 Redux install,
+sha256 `2bc19bc0…e28789f` = upstream's pinned 310.9.16 hash. `extract_model.sh` reads the
+resources only (no PE loading) and checks every entry against upstream's per-entry hashes.
+Output in `~/.local/share/amdnr/weights/310.9.16/` (SHA256SUMS beside them):
+
+| File | Size | Whole-file hash matches upstream pin |
+|---|---|---|
+| CC_SILVER_AARDWOLD.bin | 147.8 MB | yes (install.sh, validation records) |
+| CC_SMALL_FP8.bin | 113.9 MB, 255 entries | yes (`7e966e26…`) |
+| CC_SMALL_FP8_EXPERIMENTAL.bin | 113.9 MB | yes (`8bf68796…`, data/experimental) |
+| CC_SMALL_FP8_OPTIMIZED.bin | 114.0 MB | made by `import_small_model.py` (not in the brief) |
+
+Notes:
+- `CC_SMALL_FP8_EXPERIMENTAL` is not in the DLL. `import_small_model.py` derives it from
+  CC_SMALL_FP8 plus upstream's fitted entries. It runs on the `--experimental` shaders
+  (ReLU MLP, fixed attention tables), not on the default network.
+- "Matching shader-constants.txt" can only be checked by the runtime, which refuses mismatched
+  pairs at load. That check happens with the first GPU load in Phase 3 (T3/T4).
+
+## Phase 3 — Core library
+
+**Done**
+- Upstream's engine is native already: `nr_runtime.cpp` + `nr_native_plan.cpp` build with g++/clang and
+  `-lvulkan`, no PE code. `CMakeLists.txt` builds them as `nr_upstream_core` (static, 50 s) with the
+  rdna3 host defines read from `upstream/linux/build/arch/rdna3.sh`.
+- Brief features that already exist upstream: Model Resolution (= internal_scale), temporal cadence
+  (`Controls` 2..4), GPU timestamps (`Runtime::last_gpu_ms` / `average_gpu_ms`), resize via
+  `Runtime::share_for` + `RuntimeConfig::share`, model choice via `RuntimeConfig::network`
+  (0 SILVER, 1 SMALL_FP8, 2 SMALL_OPTIMIZED, 3 SILVER_OPTIMIZED; EXPERIMENTAL = value 4 via the ini path,
+  needs `dlssnr-amd/experimental/` with the --experimental shaders).
+- **GPU smoke test PASS (functional):** upstream `run_frame` on the 8060S, 1080p ngx-verification input,
+  CC_SMALL_FP8: exit 0, output finite, 99.9 % of pixels changed, mean 88.3 → 87.2.
+  Output: `build/out-1080.png`. Cold first run spends 64 s compiling pipelines; cached after (1.4 s).
+- Root layout the runtime wants: `<root>/dlssnr-amd/{shaders/, CC_*.bin}`. Shaders must be real files
+  inside the root (a symlink out of it is refused: "adapter shaders must be inside NR root").
+  Smoke root: `build/smoke-root/`.
+
+**Open: performance.** `frame_ms 95.0 over 20 passes` at 1080p (wall time per submitted+waited pass,
+generic shader profile, model resolution 100 %, network every frame, **laptop on battery**). The brief's T7
+target is 3–4 ms; the user has measured 10–15 ms on this chip before (upstream package), so 95 ms is a
+setup problem until shown otherwise. Re-measure on mains power first. Next steps:
+read `last_gpu_ms` instead of wall time; try `NR_SHADER_PROFILE=z1-extreme-turbo` shaders, the
+experimental model, and Model Resolution 50 %; compare with upstream's Z1E numbers
+(docs/RDNA3-Z1E-*.md). If it stays far over budget, the brief's real-time goal needs rethinking
+before Phase 4.
+
+**Resume here**
+1. Measure GPU time properly (above), then decide on the performance question with the user.
+2. `include/amdnr_vk.h` + `src/core/amdnr_vk.cpp`: C ABI over `nr::Runtime` (HostDevice from caller
+   handles; caller must enable the features in `nrvk::Context::create` / `nrvk.hpp:474`).
+3. `tests/headless_test.cpp` (own Vulkan setup, --dump-ppm, 5-frame temporal) + ctest, T3 under
+   `VK_LAYER_KHRONOS_validation` with sync validation.
+Shell gotcha: the shell is zsh, so expand define lists with `${=D}`.
+
+### Tuning guide → upstream mapping (from "AMDNR Tuning and Log Analysis Guide" PDF, 2026-12-21)
+
+| Guide knob | Upstream equivalent | Notes |
+|---|---|---|
+| `model_id` EXPERIMENTAL | `RuntimeConfig::network = 4` (RDNA3 only) | needs `dlssnr-amd/CC_SMALL_FP8_EXPERIMENTAL.bin` and `dlssnr-amd/experimental/shaders/` (the `--experimental` build, with `fixed-attention.txt` and `temporal/`) |
+| `internal_scale` | Model Resolution `scale` (`working_extent(model, scale, …)`) | find where Controls/config takes it before wrapping |
+| `temporal_cadence` | `Controls::temporal.interval` (default 2), 0/1 = every frame | needs `TemporalConfig::enable` (temporal path) |
+| `fp16_only_fastpath` | **build-time**: `NR_SHADER_PROFILE=z1-extreme-turbo` shader set | not a runtime toggle; the ABI flag picks a shader folder |
+| `use_async_compute` | not upstream | our own work, direct-link mode only |
+| PERF log `gpu_ms` / `infer` | `last_gpu_ms`, `average_gpu_ms`, `average_network_ms`; full vs reused from `temporal_counts()` | down/up split is the gpu_ms − network_ms remainder |
+| Red flag: no WMMA | `nrvk` refuses to start without cooperative matrix | can't silently fall back |
+
+**Measurement plan (mains power, `performance` platform profile, not `low-power`):** GPU ms for
+(a) SMALL_FP8 generic 1.00, (b) + turbo shaders, (c) EXPERIMENTAL turbo 1.00, (d) EXPERIMENTAL
+turbo 0.50, (e) (d) at cadence N=2, recording NR_FULL and NR_REUSE frames separately. Target from the guide:
+worst-case NR_FULL ≤ 4 ms. The user's earlier figure on this chip: 10–15 ms.
+Machine state at the 95 ms run: battery, platform_profile `low-power`.
+
+### Performance measurements (2026-12-21, mains power, platform_profile `performance`)
+
+Harness: `build/nr_bench` (tests/nr_bench.cpp), upstream runtime on the 1080p ngx-verification input,
+RGBA16F in place, 60–120 frames after 8 warm-up. GPU ms = runtime's own timestamp average; wall ms
+(submit + wait per frame) agrees within ~1 ms, so NR_FULL/NR_REUSE are split on per-frame wall times.
+
+| Run | Shaders | Model | Network input | Cadence | Result |
+|---|---|---|---|---|---|
+| a | generic | SMALL_FP8 | 1920×1080 | every frame | 24.3 ms |
+| b | turbo | SMALL_FP8 | 1920×1080 | every frame | 23.1 ms |
+| c | turbo | EXPERIMENTAL | 1920×1080 | every frame | 21.7 ms |
+| d | turbo | EXPERIMENTAL | 960×540 (0.50 of 1080p) | every frame | 6.2 ms |
+| e | turbo | EXPERIMENTAL | 960×540 | N=2 | FULL 7.0 / REUSE 0.9, avg 3.9 ms |
+| e3 | turbo | EXPERIMENTAL | 960×540 | N=3 | FULL 7.1 / REUSE 0.9, avg 2.8 ms |
+| f | turbo | EXPERIMENTAL | 1280×720 (0.50 of 1440p) | N=2 | FULL 11.3 / REUSE 1.5, avg 6.5 ms |
+
+- The 95 ms first run was battery + low-power; on mains it's 24 ms for the same setup.
+- Scale is the big lever (≈3.5× for 0.50); turbo shaders ≈5 %, EXPERIMENTAL ≈6 %.
+- f (NR_FULL 11 ms) matches the 10–15 ms the user saw earlier, so the engine performs as expected.
+- **The guide's target (worst-case NR_FULL ≤ 4 ms) is not met by any preset.** The averages at
+  N=2 look fine (3.9 ms at 1080p output), but the FULL/REUSE gap is ~6 ms at 1080p and ~10 ms at
+  1440p: exactly the guide's micro-stutter warning.
+- Cadence needs `RuntimeConfig::reuse = true` + `Controls::reuse_every = N` (not
+  `temporal.interval`); `Runtime::temporal_counts()` confirms it engaged.
+- Not yet measured: CC_SMALL_FP8_OPTIMIZED performance/ultra (int4 layers, need VK_KHR_pipeline_binary)
+  and scales below 0.50.
+
+### Model level × scale, every frame (2026-12-22, mains, platform_profile `performance`)
+
+No cadence: the user reports frame skipping crashes the GPU on Linux in games (CLAUDE.md rule).
+Turbo shaders, 60 frames, GPU ms = runtime timestamp average (p95 in brackets). Scale is of a 1080p
+frame. OPTIMIZED levels confirmed by the runtime log (quality / performance / ultra performance).
+
+| Scale (network input) | EXPERIMENTAL | OPTIMIZED Quality | OPTIMIZED Performance | OPTIMIZED Ultra (int4) |
+|---|---|---|---|---|
+| 1.00 (1920×1080) | 21.3 (21.5) | 21.0 (21.2) | 20.3 (21.0) | 20.1 (20.3) |
+| 0.75 (1440×810) | 12.7 (12.8) | 12.0 (12.2) | 11.5 (11.6) | 11.6 (12.1) |
+| 0.67 (1280×720) | 10.1 (10.4) | 10.1 (10.2) | 10.1 (10.2) | 9.4 (10.2) |
+| 0.50 (960×540) | 6.0 (6.2) | 6.2 (6.2) | 6.1 (6.3) | 5.5 (6.5) |
+| 0.40 (768×432) | 4.3 (4.4) | – | – | 4.0 (4.5) |
+
+- The OPTIMIZED levels save at most ~6–10 % over EXPERIMENTAL; cost follows pixel count almost
+  linearly (≈10 ms per megapixel).
+- Guide target ≤ 4 ms per frame, every frame: needs ~0.40 scale of 1080p (≈0.33 MP network input).
+  For a 1440p output, the same 0.33 MP is ≈0.30 scale.
+- Ultra setup: int4 weights from `import_small_model.py --int4 --int4-package build/int4-backend`
+  (generator built from upstream `nr_int4_weights.cpp`, dynamically linked), hashes = upstream pins;
+  needs the `NR_INT4=1` core build (`nr_upstream_core_int4`) and VK_KHR_pipeline_binary (RADV has it).
+
+### Where the time goes at 0.75 scale (1440×810), 2026-12-22
+
+Upstream `nr_graph --per-layer` (built into build/prof/), CC_SMALL_FP8 small plan, turbo shaders; Ultra
+differs only in the ViT's int4 layers and is within 10 % of this. Per-layer sum 13.25 ms (barriers
+between every layer; the runtime's own figure is ~11.5–12.7).
+
+| Group | Kernels | ms | Share | Bound by |
+|---|---|---|---|---|
+| Full-res C=3/32 | pre block, post block, fswin32nh×2, fswindsp32nh, fswinfusedup32 | 4.94 | 37 % | vector ALU: ~24 VALU per WMMA, est. ~4× above the memory floor |
+| Persistent Swin C=64/128/256 | fswinpds*/fswinpup* | 4.66 | 35 % | 256 VGPRs + 227–275 scratch spill instructions each |
+| ViT C=1024 | gemmproj, gemmvact, gemmvqkvnorms, vitattn, … | ~3.0 | 23 % | GEMMs; norm/activation kernels VALU-heavy (~50 VALU per WMMA) |
+| Rest | split-Swin attention/ffwd, decoder input | ~0.6 | 5 % | |
+
+- `--no-persist` (plain Swin kernels, no spills) is slower: 15.96 ms vs 13.25 ms. Persistence wins.
+- Full-res VALU mix: mostly operand shuffling for WMMA (v_mov_b16, v_pack_b32_f16, v_permlanex16),
+  f32→f16 conversion (v_fma_mix*, v_cvt), and clamps (v_pk_max/min, v_maxmin). Dual-issue ~7 %,
+  packed f16 ~17 % of VALU.
+- `--accumulation round-fp16` exists but is a reference-emulation mode, incompatible with the fast
+  layouts: not a quick win.
+
+### Tuning round 1: settings sweeps on gfx1151 (2026-12-22)
+
+Correctness gate: upstream `check_rdna3_small.py` on this GPU. Baseline was CLOSE to upstream's golden
+(65–71 dB, recorded on other RDNA3 hardware; every layer hash identical), so this machine's output
+is now the local golden (upstream's originals backed up in `docs/golden-upstream-z1e.5/`).
+Re-check: PASS (exact), deterministic.
+
+Tools: `tools/sweep.py` (nr_graph --per-layer, baseline interleaved, median of 3 rounds) and
+`tools/variant.py` (recompile chosen pipelines with changed defines). Generic shaders, 1440×810,
+small model. Run-to-run noise ≈0.1–0.3 ms on ~14 ms.
+
+| Variant | Change | Result |
+|---|---|---|
+| Persistent workgroups for 20 WGPs (caps assume 32) | NR_PERSIST_WG_64/128/256 = 320/160/80 | −0.2 % (noise) |
+| ×0.75 / ×1.5 caps, C=64 at 160 | same knobs | −0.8 … +0.2 % (noise) |
+| C=32 level persistent too | NR_PERSIST_LEVELS=32,64,128,256 | −0.1 % (noise) |
+| 1 wave per workgroup, full-res kernels | NR_FWAVES=1 | **+17.6 %** |
+| 4 waves, fswin32nh | NR_FWAVES=4 | +0.3 % (pre block allows ≤2 only) |
+| FP16 activations, full-res | NR_ACT_F32=0 | +0.2 % |
+| FP16 residuals, full-res | NR_RESIDUAL_F32=0 | +1.2 % |
+| FP16 norms | NR_NORM_F32=0 | doesn't compile with the Q/K settings |
+
+Conclusion: upstream's scheduling and precision choices already suit gfx1151; settings alone have
+nothing left to give. Merging the C=32 layers into a persistent run (fewer full-res memory round
+trips) is also neutral, which suggests the full-res kernels are limited by their own ALU work,
+not memory traffic. A static instruction count isn't proof of that: real per-instruction
+hardware timing (RADV thread trace + Radeon GPU Profiler) would be needed before a rewrite.
+
+### Picture quality per millisecond (2026-12-22)
+
+`tools/quality.py`: upstream's single-frame input per screen size, area-downscaled to the model
+resolution, the real network on the 8060S (build/nr_bench, GPU ms + one single-pass output), enlarged
+back offline in numpy, scored against NVIDIA's own 310.9.16 output of the same input. "Edit" = share
+of NVIDIA's change to the frame we reproduce (100 % = NVIDIA's picture, 0 % = frame untouched).
+`tools/pareto.py --file generic.json` prints the full front. Single test image (a portrait):
+indicative, not a perceptual study.
+
+**Turbo shaders are a bad trade.** SMALL native, generic vs turbo: 1080p edit 99.1 % vs 93.1 %
+(PSNR 49.4 vs 40.5), 1440p 99.3 % vs 78.9 % (PSNR 49.6 vs 35.0), for 2–5 % less time. Use the
+generic shaders. (At reduced scale the loss is hidden by the enlargement loss.)
+
+Generic shaders, residual-bilinear enlargement (best mode; bicubic within 0.3 %, classic direct
+enlargement 5–60 % worse). Edit % / GPU ms:
+
+| Screen | Scale | SMALL | EXP | OPT Performance | OPT Ultra |
+|---|---|---|---|---|---|
+| 1080p | 1.00 | **99.1 / 22.8** | 98.2 / 21.2 | 98.1 / 20.4 | 97.3 / 19.2 |
+| 1080p | 0.75 | 91.3 / 14.4 | 89.2 / 13.0 | 90.9 / 12.6 | 90.3 / 11.8 |
+| 1080p | 0.67 | 79.8 / 11.8 | 75.7 / 10.8 | 79.9 / 10.5 | 81.4 / 9.9 |
+| 1080p | 0.60 | 80.1 / 10.1 | 76.3 / 9.0 | 78.8 / 9.0 | 78.3 / 8.3 |
+| 1080p | 0.50 | 77.8 / 6.8 | 77.1 / 6.5 | 76.8 / 6.2 | 75.7 / 5.8 |
+| 1080p | 0.40 | 60.8 / 5.0 | 58.0 / 4.8 | 55.1 / 4.5 | 59.2 / 4.4 |
+| 1440p | 1.00 | **99.3 / 37.8** | 98.5 / 35.4 | 98.3 / 34.1 | 97.4 / 33.0 |
+| 1440p | 0.75 | 90.6 / 23.0 | 90.4 / 21.3 | 89.7 / 20.8 | 88.5 / 19.7 |
+| 1440p | 0.67 | 84.1 / 17.6 | 87.3 / 17.1 | **89.1 / 15.9** | 89.1 / 16.1 |
+| 1440p | 0.60 | 85.1 / 14.5 | 84.6 / 13.7 | 85.2 / 13.1 | 84.9 / 12.3 |
+| 1440p | 0.50 | 79.2 / 11.3 | 78.0 / 10.5 | 78.9 / 10.1 | 78.6 / 9.6 |
+| 1440p | 0.40 | 70.5 / 7.2 | 71.0 / 6.7 | 69.6 / 6.6 | 68.6 / 6.2 |
+
+Findings:
+- A quality cliff between native (97–99 %) and any reduced scale (≤91 %): the enlarged residual
+  can't carry the fine detail NVIDIA's full-resolution run produces.
+- At reduced scale the model barely matters (±1–2 %), so OPT Ultra (fastest) leads the front.
+- Quality is not monotonic in scale: at 1080p, 0.75 (1440×808) gives 90 % but 0.67 (1288×720) only
+  80 %; at 1440p, 0.67 (1712×968) matches 0.75. The network's response depends on the exact work
+  extent (likely its window grid / ViT raster alignment), so some extents are "sweet spots".
+- The offline enlargement doesn't model upstream's edge-aware mode; that's untested here.
+
+### Tuning item 1: in-engine enlargement modes (2026-12-22)
+
+`tests/nr_bench.cpp` BENCH_COMPOSE runs upstream's composition stage (`nr::wilsjo2::Stage`, real
+`wilsjo2_resolve.comp` / `wilsjo2_classic.comp`, shaders from `linux/build/build_wilsjo2.sh` into
+`build/wilsjo2-shaders`) on the network's answer, SDR passthrough as a game's SDR frame gets it.
+Validation layer clean. `tools/quality.py --engine` scores every mode; data `build/quality/engine.json`.
+
+- The offline numpy estimate holds: in-engine matched residual = offline residual-bilinear ±0.02 %.
+- Composition at native changes nothing measurable (composed vs raw within ±0.05 %).
+- **Edge-aware (ini Transfer 3) is the best mode everywhere**: +0.59 … +1.23 points over matched
+  residual (upstream's default), mean +0.9 at 1080p, +0.8 at 1440p, every model and scale.
+  Field (Transfer 2) and bilinear (0) are 0.5–2 points below matched; Classic (any scaler) is
+  20–80 points below — never use it.
+- It closes ~1 point of the 6–8 point gap between native and 0.75. Not the big win hoped for.
+- Resolve GPU cost not yet timed (one full-res pass, 16 taps; expected well under 0.5 ms).
+- Oddity: 1440p OPT Ultra 0.67 (1712×968) scores identically to OPT Performance — check whether the
+  int4 path falls back at that extent.
+
+Decision: default enlargement = edge-aware.
+
+### Tuning item 3: fine model-resolution sweep (2026-12-22)
+
+OPT Ultra, edge-aware, scale 0.60–0.80 in 0.01 steps, 1080p and 1440p screens (`build/quality/fine.json`,
+per-run logs `log_*.txt`), plus a second image without an NVIDIA reference (`tools/crosscheck.py`,
+Witcher 3 frame from upstream's docs, scored against our SMALL native output).
+
+**The network's output depends on how the work extent fills its ViT raster.** The runtime prints
+the raster's padding per run (`ViT raster …: padding rows E edge / Z zero, columns E / Z`):
+- Zero-padded rows or columns (1080p native's class): normal results, consistent across both images.
+- No padding at all (1208×680, 1264×712, 1688×952, 1768×992): 55–75 % on the portrait, 52–60 % on
+  Witcher, for every model including plain SMALL, so it's NVIDIA's network, not the port. The likely
+  cause: ViT heads that use padding tokens as attention sinks (upstream's comment in nr_graph.cpp).
+  The picture isn't broken, just a weak, off-target edit.
+- Edge padding only (1192×672, 1248×704; 2560×1440 native is this class): a different, warmer and
+  more saturated edit. On the portrait it was close to NVIDIA (81–83 %); on Witcher it was far from
+  our 1080p-native look (−9 %). Not broken, but unpredictable against a 1080p-class reference.
+- OPT Ultra turns its int4 layers off where only columns are edge-padded (1712×968), running as
+  Performance.
+
+Rule for presets and the wrapper: **only use work extents whose ViT raster has zero padding**
+(rows or columns). Best zero-padded sizes found, with the second image's score:
+
+| Screen | Work extent | ms | vs NVIDIA (portrait) | Witcher vs own native |
+|---|---|---|---|---|
+| 1080p | 1328×744 (0.69) | 9.7 | 89.1 % | 89.2 % |
+| 1080p | 1384×776 (0.72) | 11.5 | 91.7 % | 91.8 % |
+| 1080p | 1456×824 (0.76) | 11.9 | **92.8 %** | 92.4 % |
+| 1080p | 1440×808 (0.75, old preset) | 11.8 | 91.0 % | 92.5 % |
+| 1440p | 1536×864 (0.60) | 12.4 | 85.9 % | – |
+| 1440p | 1792×1008 (0.70) | 16.9 | 90.6 % | – |
+| 1440p | 1920×1080 (0.75, old preset) | 19.4 | 89.2 % | – |
+| 1440p | 2000×1120 (0.78) | 20.7 | **92.1 %** | – |
+
+1440p: 1792×1008 is faster *and* better than 0.75. 1080p: 1328×744 gives 89 % at 9.7 ms (−17 % time
+for −2 points versus 0.75); 1456×824 is +1.8 points for +0.1 ms.
+
+### 16:10 screens: 1920×1200 and 2560×1600 (2026-12-22)
+
+The laptop panel is 16:10. `tools/vitpad.py` gives a work extent's ViT padding class without the GPU
+(upstream's rule on mkplan's plan; it matched the runtime's log on all 8 sizes checked). Both natives
+are in the zero class (safe). Sizes to avoid: 1200p scale 0.61–0.63 and 0.76–0.80;
+1600p 0.46–0.47, 0.57–0.60, 0.76–0.77 and 0.89–0.90 (`--screen WxH` prints the full map).
+
+GPU check (`tools/crosscheck.py`, OPT Ultra, edge-aware, 120 frames): 16:10 crops of the portrait and
+of the Witcher frame, scored against our SMALL native output at the screen size (no NVIDIA reference
+at 16:10). Both sizes the calculator predicted as "none" collapsed (1192×744: 56 %; 1176×736: 48 % / 37 %).
+
+| Screen | Work extent | ms | Portrait | Witcher |
+|---|---|---|---|---|
+| 1200p | 1920×1200 native | 20.6 | 97.7 | 97.8 |
+| 1200p | 1632×1024 (0.85) | 15.2 | 92.1 | 95.4 |
+| 1200p | 1440×896 (0.75) | 12.2 | 90.8 | 91.7 |
+| 1200p | 1384×864 (0.72) | 11.8 | 90.2 | 92.4 |
+| 1200p | 1344×840 (0.70) | 11.3 | 89.8 | 91.5 |
+| 1200p | 1056×656 (0.55) | 7.7–8.1 | 82.5 | 88.0 |
+| 1200p | 960×600 (0.50) | 6.6 | 78.5 | 85.7 |
+| 1600p | 2560×1600 native | 36.9 | 97.0 | 98.2 |
+| 1600p | 2176×1360 (0.85) | 26.6 | 94.0 | 95.8 |
+| 1600p | 1920×1200 (0.75) | 20.8 | 90.9 | 93.5 |
+| 1600p | 1712×1072 (0.67) | 17.0 | 88.5 | 92.4 |
+| 1600p | 1408×880 (0.55) | 11.7 | 80.4 | 88.8 |
+| 1600p | 1280×800 (0.50) | 10.1 | 78.2 | 86.7 |
+
+Time jumps between 1440×896 (12.2 ms) and 1496×936 (15.2 ms) on 1200p; not yet explained (to check:
+int4 on/off at 1496×936).
+
+### Tuning item 4: downscale filter, detail strength, cost prediction (2026-12-22)
+
+`tools/item4.py` (16:10 preset sizes, both images, against SMALL native; `build/quality/run-item4.log`):
+- Downscale filter (area, triangle, bicubic, Lanczos, single-tap GPU bilinear): within 0.9 points;
+  single-tap averaged best by 0.2 (noise) and is the cheapest, so the wrapper uses it.
+- Detail strength (TransferStrength): keep 1.0. 0.9 gives +0.4 on average but depends on the image
+  (portrait Fast sizes +2 to +4, Witcher 1200p Balanced −2); 1.1 and above are worse everywhere.
+
+The 1200p time jump (1440×896 12.2 ms → 1496×936 15.2 ms) isn't int4 (stays on) or workgroup
+caps (NR_PERSIST_WG_128/64 change nothing); it's window tiling (+8.5 % pixels, +28 % Swin windows).
+**GPU time is predicted by the plan's token count**: ms = 3.644e-6 × tokens + 0.794, mean error
+0.2 ms, max 0.9, on 20 measured OPT Ultra extents. `tools/vitpad.py --best WxH` lists the largest
+zero-class extent per cost step; the GPU check matched its timing within 0.4 ms. Quality at those
+sizes was within ±0.6 of neighbouring presets: per-size quality still has to be measured.
+
+### 16:10 presets (OPT Ultra, generic shaders, edge-aware, every frame)
+
+Average of portrait and Witcher, vs SMALL native at the screen size:
+
+| Preset | 1920×1200 | 2560×1600 |
+|---|---|---|
+| Native | 1920×1200: 20.6 ms, 97.8 % | 2560×1600: 36.9 ms, 97.6 % |
+| High | 1648×1024: 15.0 ms, 93.8 % | 2168×1344: 26.3 ms, 94.4 % |
+| Balanced | 1408×888: 11.6 ms, 91.4 % | 1728×1088: 17.2 ms, 91.1 % |
+| Fast | 1136×704: 8.1 ms, 85.6 % | 1408×888: 11.7 ms, 84.5 % |
+| Fastest | 960×600: 6.6 ms, 82.1 % | 1280×800: 10.1 ms, 82.5 % |
+
+No-rewrite tuning is complete. Further gains need kernel work (fusion of the full-res chain,
+spill reduction; see "Where the time goes at 0.75").
+
+## Phase 3: libamdnr_vk.so (2026-12-22)
+
+- `include/amdnr_vk.h`: the brief's C ABI (create / resize / record_dispatch / get_last_gpu_time_ms / destroy)
+  plus amdnr_device_extensions, amdnr_get_work_extent, amdnr_last_error. AmdnrConfig keeps the brief's fields;
+  temporal_cadence must be 1 (refused otherwise), fp16_only_fastpath is refused (turbo fidelity loss), and
+  `preset` (NATIVE / HIGH 0.85 / BALANCED 0.73 / FAST 0.59 / FASTEST 0.50 / CUSTOM) is added.
+- `src/core/amdnr_vk.cpp` over the int4 core (OPT Ultra available): private RGBA16F frame (sRGB through a
+  UNORM twin by plain copy), shrink by blit (one bilinear tap), network in place, edge-aware resolve
+  (wilsjo2 Stage, SDR passthrough), copy back; timestamps around everything. Work extents snapped to the
+  zero-padding class at no more predicted cost (the vitpad.py rule in C++). Only the 8 `amdnr_*` symbols
+  are exported (`--exclude-libs,ALL`).
+- `tools/assemble_root.sh`: the shader tree (generic sets, wilsjo2, Ultra's tables) at
+  ~/.local/share/amdnr/root; weights are linked in from weights_dir by the library.
+- `tests/headless_test.cpp`, `tests/golden_check.py`; `ctest` runs 7 tests (5 preset/format cases, golden).
+
+**T3 PASS**: VK_LAYER_KHRONOS_validation with synchronization validation (layer loaded, "Synchronization"
+in its enabled checks), all 5 cases (f16, rgba8, srgb8, bgra8; every preset): 0 errors, 0 warnings.
+**T4 PASS**: 100 % output byte-identical to nr_bench_int4 on the same frame; Balanced deterministic; quality
+vs SMALL native: native 97.75, high 93.30, balanced 91.01, fast 88.45, fastest 84.42 (all above gates).
+Refusals checked: cadence 2, fp16 fastpath, scale 0.2.
+
+GPU time through the library (steady state, Witcher 16:10 crop, AC + performance):
+
+| Preset | Work | Total | in | shrink | network | resolve | out |
+|---|---|---|---|---|---|---|---|
+| Native | 1920×1200 | 20.2 | 0.09 | – | 20.0 | – | 0.09 |
+| Balanced | 1408×888 | 12.0 | 0.09 | 0.16 | 11.2–11.5 | 0.38 | 0.05 |
+
+(AMDNR_PROFILE=1 prints the split.) The first frames run ~1 ms slower while the clocks ramp up.
+Not done yet: resize via Runtime::share_for (amdnr_resize rebuilds, seconds), A2B10G10R10 untested,
+HDR frames out of scope (SDR passthrough only).
+
+## HDR in libamdnr_vk.so (2026-12-22)
+
+- `AmdnrFrame.colour_space`: SDR, HDR10 (PQ / BT.2020; A2B10G10R10, A2R10G10B10, float) or scRGB (float), chosen per
+  frame. `amdnr_set_controls`: strength 0..1, paper white 80..500 nits (default 203). ABI version 0.2.
+- `src/shaders/amdnr_hdr.comp`: frame -> linear + an SDR picture for the network (paper white, upstream's knee); the
+  composition works on the linear frame; back to the frame's encoding. Negative BT.709 components (colours outside
+  BT.709), which upstream's composition clips, go around it and return scaled by the luminance change.
+- `tests/hdr_test.cpp` (5 ctest cases). Strength 0 returns the frame (<= 1 PQ code; scRGB 0.07). Neutral patches of
+  300 .. 4000 nits keep 95-100 % of their luminance; BT.2020 primaries stay outside BT.709.
+- Validation with sync validation: 0 messages over 5 HDR and 5 SDR cases. It first caught a real layout error in the
+  HDR path (VUID-vkCmdDispatch-imageLayout-00344), fixed.
+- Cost: Balanced 12.5-12.8 ms in HDR10 against 11.8 in SDR; Native 21.1 against 21.0 (one run of each).
+
+**Upstream's ColourLimit is now off** (AMDNR_COLOUR_LIMIT=1 brings it back). It brightened pure blue x1.44 where the
+network's own answer is x0.80. Share of SMALL native, on -> off: Witcher high 93.30 -> 94.89, balanced 91.01 -> 92.44,
+fast 88.45 -> 89.72, fastest 84.42 -> 85.54; portrait unchanged. Red outliers on Witcher Balanced 128 -> 17 pixels.
+Upstream added it for red edges on dark skin in HL2 and KCD2: watch for those in real games.
+
+## Phase 4 menu decisions (user, 2026-12-22)
+
+- Hotkeys: Insert opens the menu, Delete turns NR on or off, Backspace steps to the next quality.
+- The menu always sits in the top-right corner of the screen, 10 px from the top and right edges.
+- Buttons are sized from their measured text, text centred, never clipped by the pill.

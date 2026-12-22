@@ -1,0 +1,282 @@
+diff --color -ru linux/shaders/rdna3/attn.comp ../shaders/rdna3/attn.comp
+--- a/attn.comp
++++ b/attn.comp
+@@ -1541,7 +1541,7 @@
+             const bool upper = lane >= 16u;
+             for (int n = 0; n < 4; ++n)
+                 for (int c = 0; c < 8; c += 2) {
+-                    const f16vec2 mine = nr_quant_pair(f16vec2(NR_F16(lg[n][c] * inv),
++                    const f16vec2 mine = nr_quant_pair_unit(f16vec2(NR_F16(lg[n][c] * inv),
+                                                                NR_F16(lg[n][c + 1] * inv)));
+                     const f16vec2 other = unpackFloat2x16(subgroupShuffleXor(packFloat2x16(mine), 16u));
+                     const f16vec2 even = upper ? other : mine;   // rows 2c, 2c+2
+diff --color -ru linux/shaders/rdna3/fswin_t.comp ../shaders/rdna3/fswin_t.comp
+--- a/fswin_t.comp
++++ b/fswin_t.comp
+@@ -1130,28 +1130,28 @@
+ #endif
+ fe4m3vec2 nr_qscale_fast(vec2 value, float norm, float16_t scale) {
+ #if NR_QK_SCALE_FAST == 5 && NR_QK_SAT
+-    return nr_quant_pair32(value * (norm * float(scale)));
++    return nr_quant_pair32_unit(value * (norm * float(scale)));
+ #elif NR_QK_SCALE_FAST == 1
+     return nr_quant_pair(f16vec2(value) * f16vec2(float16_t(norm) * scale));
+ #elif NR_QK_SCALE_FAST == 4
+     return nr_quant_pair((f16vec2(value) * f16vec2(float16_t(norm))) * f16vec2(scale));
+ #elif NR_QK_SCALE_FAST == 5
+-    return nr_quant_pair32(value * (norm * float(scale)));
++    return nr_quant_pair32_unit(value * (norm * float(scale)));
+ #else
+-    return nr_quant_pair32(value * (float(norm) * float(scale)));
++    return nr_quant_pair32_unit(value * (float(norm) * float(scale)));
+ #endif
+ }
+ fe4m3vec2 nr_kscale_fast(vec2 value, float norm) {
+ #if NR_QK_SCALE_FAST == 5 && NR_QK_SAT
+-    return nr_quant_pair32(value * norm);
++    return nr_quant_pair32_unit(value * norm);
+ #elif NR_QK_SCALE_FAST == 1
+     return nr_quant_pair(f16vec2(value) * f16vec2(norm));
+ #elif NR_QK_SCALE_FAST == 4
+     return nr_quant_pair(f16vec2(value) * f16vec2(float16_t(norm)));
+ #elif NR_QK_SCALE_FAST == 5
+-    return nr_quant_pair32(value * norm);
++    return nr_quant_pair32_unit(value * norm);
+ #else
+-    return nr_quant_pair32(value * float(norm));
++    return nr_quant_pair32_unit(value * float(norm));
+ #endif
+ }
+ #endif
+diff --color -ru linux/shaders/rdna3/include/coopmm.glsl ../shaders/rdna3/include/coopmm.glsl
+--- a/include/coopmm.glsl
++++ b/include/coopmm.glsl
+@@ -252,8 +252,30 @@
+ #include "e4m3_emul.glsl"
+ 
+ f16vec2 nr_quant_pair(f16vec2 v) { return nr_e4m3_round_pair(v); }
++#if NR_QUANT_MIXLO
++f16vec2 nr_quant_pair32(vec2 x) { const vec2 c = clamp(x, vec2(-448.0), vec2(448.0)); return f16vec2(nr_quant_limited_f16(c.x), nr_quant_limited_f16(c.y)); }
++#else
+ f16vec2 nr_quant_pair32(vec2 x)  { return f16vec2(nr_quant_e4m3(x.x), nr_quant_e4m3(x.y)); }
++#endif
++// For the MLP's activations, which are never below -0.35: only the upper limit can act.
++f16vec2 nr_quant_pair32_act(vec2 x) {
++#if NR_QUANT_MIXLO
++    const vec2 c = min(x, vec2(448.0)); return f16vec2(nr_quant_limited_f16(c.x), nr_quant_limited_f16(c.y));
++#elif NR_QUANT_FMA
++    const vec2 c = min(x, vec2(448.0)); return f16vec2(float16_t(nr_e4m3_round_limited(c.x)), float16_t(nr_e4m3_round_limited(c.y)));
++#else
++    return nr_quant_pair32(x);
++#endif
++}
+ f16vec2 nr_quant_pair_bare(f16vec2 v) { return nr_quant_pair(v); }
++f16vec2 nr_quant_pair_unit(f16vec2 v) { return nr_e4m3_round_pair_unit(v); }
++f16vec2 nr_quant_pair32_unit(vec2 x) {
++#if NR_QUANT_UNIT && NR_QUANT_MIXLO
++    return f16vec2(nr_quant_limited_f16(x.x), nr_quant_limited_f16(x.y));
++#else
++    return nr_quant_pair32(x);
++#endif
++}
+ #define NR_HAVE_QUANT_PAIR32 1
+ #define NR_QUANT_PAIRED (NR_ACC_F16 == 0)
+ 
+diff --color -ru linux/shaders/rdna3/include/e4m3_emul.glsl ../shaders/rdna3/include/e4m3_emul.glsl
+--- a/include/e4m3_emul.glsl
++++ b/include/e4m3_emul.glsl
+@@ -42,10 +42,27 @@
+ // Below 2^-6 the grid is the fixed step 2^-9 of e4m3's subnormals, so the exponent is clamped
+ // to -6. |x| is first limited to 448, the largest finite e4m3 value, which is the saturation.
+ // Infinity becomes 448. `precise` keeps the compiler from cancelling the pair.
++// NR_QUANT_FMA=1: the same rounding with M = e * 1.5 * 2^20 folded into two fused multiply-adds, e being the value's
++// own power of two. e * constant is exact, so sum and result are those of the form below for every input; it is one
++// instruction less, and and/max/fmamk can all be dual-issued where v_max_u32 cannot.
++#ifndef NR_QUANT_FMA
++#define NR_QUANT_FMA 0
++#endif
++#if NR_QUANT_FMA
++float nr_e4m3_round_limited(float c) {      // |c| <= 448 already
++    const float e = max(uintBitsToFloat(floatBitsToUint(c) & 0x7F800000u), 0.015625);
++    precise float sum = fma(e, 1572864.0, c);
++    precise float r = fma(e, -1572864.0, sum);
++    return r;
++}
++#endif
+ float nr_e4m3_round(float x) {
+ #if NR_QUANT_F16_ONLY
+     return float(float16_t(clamp(x, -448.0, 448.0)));
+ #endif
++#if NR_QUANT_FMA
++    return nr_e4m3_round_limited(clamp(x, -448.0, 448.0));
++#endif
+     precise float c = clamp(x, -448.0, 448.0);
+     const uint u = floatBitsToUint(c);
+     const uint magic = max(u & 0x7F800000u, 0x3C800000u) + 0x0A400000u;
+@@ -63,6 +80,12 @@
+     return clamp(x, f16vec2(-448.0hf), f16vec2(448.0hf));
+ #endif
+     precise f16vec2 c = clamp(x, f16vec2(-448.0hf), f16vec2(448.0hf));
++#if NR_QUANT_FMA & 2
++    const f16vec2 e = max(uint16BitsToFloat16(float16BitsToUint16(c) & u16vec2(0x7C00us)), f16vec2(0.015625hf));
++    precise f16vec2 sm = fma(e, f16vec2(192.0hf), c);
++    precise f16vec2 rr = fma(e, f16vec2(-192.0hf), sm);
++    return rr;
++#endif
+     const u16vec2 u = float16BitsToUint16(c);
+     const f16vec2 magic = uint16BitsToFloat16(max(u & u16vec2(0x7C00us), u16vec2(0x2400us)) + u16vec2(0x1E00us));
+     precise f16vec2 sum = c + magic;
+@@ -73,4 +96,34 @@
+ // An f16 input is already on f16's grid, so both entry points are the same direct rounding;
+ // an f32 input is rounded once, straight onto the e4m3 grid.
+ float16_t nr_quant_e4m3(float16_t v) { return nr_e4m3_round_pair(f16vec2(v)).x; }
++#ifndef NR_QUANT_MIXLO
++#define NR_QUANT_MIXLO 0
++#endif
++#if NR_QUANT_MIXLO
++// The last step without `precise`, so the compiler may fuse it with the narrowing (v_fma_mixlo/mixhi_f16). The result
++// is a value of f16's grid: one rounding or two give the same bits.
++float16_t nr_quant_limited_f16(float c) {
++    const float e = max(uintBitsToFloat(floatBitsToUint(c) & 0x7F800000u), 0.015625);
++    precise float sum = fma(e, 1572864.0, c);
++    return float16_t(fma(e, -1572864.0, sum));
++}
++float16_t nr_quant_e4m3(float v)     { return nr_quant_limited_f16(clamp(v, -448.0, 448.0)); }
++#else
+ float16_t nr_quant_e4m3(float v)     { return float16_t(nr_e4m3_round(v)); }
++#endif
++
++// The rounding alone, for values that cannot reach the limit (normalised Q/K, |scale| audited < 448; probabilities).
++// NR_QUANT_UNIT=0 keeps the limit there.
++#ifndef NR_QUANT_UNIT
++#define NR_QUANT_UNIT 0
++#endif
++f16vec2 nr_e4m3_round_pair_unit(f16vec2 c) {
++#if NR_QUANT_UNIT && !NR_QUANT_F16_ONLY
++    const f16vec2 e = max(uint16BitsToFloat16(float16BitsToUint16(c) & u16vec2(0x7C00us)), f16vec2(0.015625hf));
++    precise f16vec2 sm = fma(e, f16vec2(192.0hf), c);
++    precise f16vec2 rr = fma(e, f16vec2(-192.0hf), sm);
++    return rr;
++#else
++    return nr_e4m3_round_pair(c);
++#endif
++}
+diff --color -ru linux/shaders/rdna3/include/fswin_body.glsl ../shaders/rdna3/include/fswin_body.glsl
+--- a/include/fswin_body.glsl
++++ b/include/fswin_body.glsl
+@@ -1,3 +1,9 @@
++#ifndef NR_FIXP_ROT
++#define NR_FIXP_ROT 0
++#endif
++#ifndef NR_FIXP_LEAN
++#define NR_FIXP_LEAN 0
++#endif
+ // Fitted networks use a fixed probability table and a merged V/output projection.
+ #ifndef NR_VOMERGE
+ #define NR_VOMERGE 0
+@@ -892,7 +898,7 @@
+                 }
+ #elif NR_ACT_F32
+                 for (int c = 0; c < 8; c += 2) {
+-                    const fe4m3vec2 qp = nr_quant_pair32(vec2(
++                    const fe4m3vec2 qp = nr_quant_pair32_act(vec2(
+                         NR_ACTP(a[p][m][c], c), NR_ACTP_B(a[p][m][c + 1], c + 1)));
+                     NR_OPPUT(eqg[m][NR_EQ_IDX(h,p)], c, qp)
+                 }
+@@ -959,7 +965,7 @@
+                 // Same trade as the heads==1 expand: f32 throughout, one
+                 // conversion, a different rounding. See nr_quant_pair32.
+                 for (int c = 0; c < 8; c += 2) {
+-                    const fe4m3vec2 qp = nr_quant_pair32(vec2(
++                    const fe4m3vec2 qp = nr_quant_pair32_act(vec2(
+                         NR_ACTP(a[m][c], c), NR_ACTP_B(a[m][c + 1], c + 1)));
+                     NR_OPPUT(eqg[m][h], c, qp)
+                 }
+@@ -1154,7 +1160,7 @@
+             // FMA chain and rounds like one, so this changes the image. See
+             // nr_quant_pair32 for why the hop costs what it does.
+             for (int c = 0; c < 8; c += 2) {
+-                const fe4m3vec2 qp = nr_quant_pair32(vec2(
++                const fe4m3vec2 qp = nr_quant_pair32_act(vec2(
+                     NR_ACTP(a[m][c], c), NR_ACTP_B(a[m][c + 1], c + 1)));
+                 NR_OPPUT(NR_EQ(m,h), c, qp)
+             }
+@@ -1355,7 +1361,7 @@
+ #else
+             const float x=float(NR_OPK(NR_XB(m,n),c));
+ #endif
+-            a[m][c]=nr_round_f16(x*wgt_f32[pc.rs_off+uint(n)*16u+NR_ROW(c)]);
++            a[m][c]=nr_round_f16(x*wgt_f32[pc.rs_off+uint(n)*16u + NR_ROW(c)]);
+         }
+ #endif
+ #endif
+@@ -2133,7 +2139,9 @@
+                 // K wants [token][dim]: store ColumnMajor, the accumulator
+                 // being [dim][token]. V wants [dim][token], which is the
+                 // accumulator's own orientation - a plain RowMajor store.
+-#if !NR_K_REGS
++// Fixed attention (NR_FIXP) never reads K. The store is a side effect the compiler may not drop, and it alone
++// kept K's products, norm, scaling and rounding alive.
++#if !NR_K_REGS && !(defined(NR_FIXP) && NR_FIXP && NR_FIXP_LEAN)
+ #if NR_KV_LDS_SWAP
+                 // The same store component by component, with the dims of the odd tokens (the
+                 // rows the upper lane half reads as the logits' A operand) pair-swapped, so K
+@@ -2314,7 +2322,7 @@
+                     // split).
+                     // On an FP8 part NR_PROB_BOUNDED took the bare convert, which for these bounded
+                     // probabilities is the same rounding; here it is the quantiser either way.
+-                    fe4m3vec2 q = nr_quant_pair(NR_N2_P(x, y));
++                    fe4m3vec2 q = nr_quant_pair_unit(NR_N2_P(x, y));
+                     NR_OPPUT(pb[m][j], 2 * c, q)
+                 }
+         }
+@@ -2461,7 +2469,7 @@
+ #else
+                 float x=float(pq2[m][j][c].x)*inv;
+                 float y=float(pq2[m][j][c].y)*inv;
+-                NR_PV_QT q=NR_QP_P(NR_N2_P(x,y));
++                NR_PV_QT q=nr_quant_pair_unit(NR_N2_P(x,y));
+ #endif
+                 NR_OPPUT(pb[m][j], 2 * c, q)
+ #else
+@@ -2515,10 +2523,19 @@
+ #if NR_KV_LDS_SWAP
+             // V's odd rows use swapped key pairs; the upper lane's P operand
+             // must use the same key order, as the softmax-built operand does.
++#if NR_FIXP_ROT
++            // a rotate by 0 or 16 of each pair: one v_alignbit_b32, where the swap is two v_cndmask_b16
++            for (int c = 0; c < 16; c += 2) {
++                const uint pr = packFloat2x16(f16vec2(pb[m][j][c], pb[m][j][c + 1])), sh = lane & 16u;
++                const f16vec2 r = unpackFloat2x16((pr << sh) | (pr >> ((32u - sh) & 31u)));
++                pb[m][j][c] = r.x; pb[m][j][c + 1] = r.y;
++            }
++#else
+             if (nr_hi) for (int c = 0; c < 16; c += 2) {
+                 const NR_E4M3 t = pb[m][j][c]; pb[m][j][c] = pb[m][j][c + 1]; pb[m][j][c + 1] = t;
+             }
+ #endif
++#endif
+         }
+ #endif
+ #if !(NR_HWAVES && NR_EXP_NOHI_HEAD)
+@@ -2783,7 +2800,7 @@
+         }
+ #else
+         for(int m=0;m<NR_MF;++m) for(int c=0;c<8;++c)
+-            a[m][c]=nr_round_f16(wgt_f32[pc.ars_off+uint(n)*16u+NR_ROW(c)]*NR_Y(m,n,c));
++            a[m][c]=nr_round_f16(wgt_f32[pc.ars_off+uint(n)*16u + NR_ROW(c)]*NR_Y(m,n,c));
+ #endif
+ #endif
+ #if NR_VOMERGE
+diff --color -ru linux/shaders/rdna3/include/fswin_hw_attn.glsl ../shaders/rdna3/include/fswin_hw_attn.glsl
+--- a/include/fswin_hw_attn.glsl
++++ b/include/fswin_hw_attn.glsl
+@@ -78,7 +78,7 @@
+                     // they did not in r75 (the P column of its ledger is a
+                     // C=32 measurement and C=32 is the one width with no head
+                     // split).
+-                    fe4m3vec2 q = nr_quant_pair(NR_N2_P(x, y));
++                    fe4m3vec2 q = nr_quant_pair_unit(NR_N2_P(x, y));
+                     NR_OPPUT(pb[m][j], 2 * c, q)
+                 }
+         }

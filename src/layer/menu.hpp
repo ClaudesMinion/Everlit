@@ -1,0 +1,54 @@
+// The in-game menu (Dear ImGui): top right, 10 px from the edges. Draws into the swapchain image with dynamic rendering.
+#pragma once
+#include <functional>
+#include <string>
+#include <vulkan/vulkan.h>
+#include <vulkan/vk_layer.h>
+#include "input.hpp"
+#include "lsfg.hpp"
+
+namespace amdnr {
+struct MenuInfo {              // what the layer tells the menu each frame
+    VkExtent2D extent{};
+    int space = 0;             // ui.frag's SPACE
+    VkColorSpaceKHR signal{};
+    uint32_t work_w = 0, work_h = 0;
+    float gpu_ms = 0, split[5] = {};
+    bool running = false, building = false, hdr = false;
+    std::string problem;       // why it is not running
+};
+
+class Menu {
+public:
+    struct Device {
+        VkInstance instance; VkPhysicalDevice physical; VkDevice device; VkQueue queue; uint32_t family;
+        PFN_vkGetInstanceProcAddr gipa; PFN_vkGetDeviceProcAddr gdpa;
+        PFN_vkSetDeviceLoaderData set_loader_data;
+    };
+    ~Menu();
+    // Prepares for this format; the GPU must be done with earlier frames when it changes.
+    bool prepare(const Device& d, VkFormat format, int space);
+    bool same(VkFormat format, int space) const { return ready_ && format == format_ && space == space_; }
+    void shutdown();
+    void flush(const Settings& s);    // saves what is waiting to be saved
+    // One frame of input and layout. True: there is something to draw (draw()).
+    bool frame(const InputFrame& in, const MenuInfo& info, Settings& s, float dt);
+    void draw(VkCommandBuffer cmd);   // inside a rendering scope on the image
+    bool take_repace() { const bool r = repace_; repace_ = false; return r; }   // frame generation went on or off: the game should make a new swapchain
+    float compare = 0.0f;             // the split's place, 0 (off) .. 1
+private:
+    void style(float scale);
+    void window(const MenuInfo& i, Settings& s);
+    void toast(const Settings& s);
+    void changed(bool keys = false);
+    bool ready_ = false, open_ = false, context_ = false;
+    VkFormat format_ = VK_FORMAT_UNDEFINED; int space_ = 0; float scale_ = 0;
+    int page_ = 0, bind_ = 0;         // bind_: 1 menu key, 2 on/off key being chosen
+    float toast_ = 0, save_ = 0, saved_note_ = 0;
+    bool save_fg_ = false, repace_ = false, fg_was_ = false, fg_seen_ = false;
+    bool save_game_ = false, save_keys_ = false, failed_save_ = false;
+    float history_[120] = {}; int head_ = 0;
+    float cx_ = 0, cy_ = 0; bool cursor_ = false;
+    float fps_ = 0, fps_shown_ = 0, fps_age_ = 1;
+};
+}  // namespace amdnr

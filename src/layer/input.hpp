@@ -1,0 +1,29 @@
+// Keys and pointer of the game's own window: a second keyboard and pointer on its Wayland connection, or its own xcb
+// connection polled once a frame. Key codes are evdev's on both (X11's minus 8). Nothing is taken from the game.
+#pragma once
+#include <string>
+#include <strings.h>
+#include <vector>
+#include <vulkan/vulkan.h>
+struct wl_display;
+struct wl_surface;
+
+namespace amdnr {
+int key_code(const std::string& name);    // 0: unknown
+std::string key_name(int code);
+
+struct InputFrame {
+    std::vector<std::pair<int, bool>> keys;   // code, down; in order
+    float dx = 0, dy = 0, wheel = 0;
+    bool left = false;
+};
+
+class Input {
+public:
+    void attach_wayland(VkSurfaceKHR s, wl_display* d);
+    void attach_x11(VkSurfaceKHR s, uint32_t window);
+    void detach(VkSurfaceKHR s);
+    void poll(VkSurfaceKHR s, InputFrame& out);
+};
+Input& input();
+}  // namespace amdnr

@@ -1,0 +1,80 @@
+#!/usr/bin/env python3
+"""The Ultra network's shaders tuned for the Radeon 8060S (gfx1151, 20 WGPs).
+
+    python3 tools/tune_shaders.py SHIPPED_DIR OUT_DIR
+
+OUT_DIR becomes SHIPPED_DIR (upstream's network-CC_SMALL_FP8_OPTIMIZED-ultra) with the kernels of TUNED recompiled from
+upstream's sources plus patches/rdna3-8060s.patch. Every change keeps the output bit for bit (tests/tuned_check.py):
+  NR_FIXP_LEAN     fixed attention: no K products, norm, scaling, rounding or store (nothing reads them)
+  NR_STREAM_MLP=0, NR_QK_TOGETHER, NR_WAVE_UNIFORM, NR_PIPE, NR_ATTN_BPF, NR_ACT_PAT
+                   order of the same operations, chosen by timing on this GPU
+  NR_QUANT_FMA, NR_QUANT_MIXLO, NR_QUANT_UNIT, NR_FIXP_ROT
+                   the e4m3 rounding and the fixed table's pair swap in fewer instructions
+"""
+import json, shutil, subprocess, sys, tempfile
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+UP = ROOT / "upstream"
+SRC = UP / "linux/shaders/rdna3"
+Q = ["NR_QUANT_FMA=3", "NR_QUANT_MIXLO=1", "NR_QUANT_UNIT=1"]
+W = ["NR_WAVE_UNIFORM=1"]
+C32 = Q + W + ["NR_ACT_PAT=0", "-NR_STREAM_MLP"]
+TUNED = {
+    **{k: C32 + ["NR_FIXP_LEAN=1", "NR_FIXP_ROT=1"] for k in
+       ("fswinimagepreds32nh", "fswinimagepost32", "fswinfusedup32", "fswin32nhd")},
+    **{k: C32 for k in ("fswin32nh", "fswindsp32nh")},
+    # NR_MLP_STREAM=1 lowers these six's median further but not the mean, and makes 1 frame in 5 over 2 ms late: keep it off
+    **{k: Q + ["NR_QK_TOGETHER=0"] for k in ("fswinpds64", "fswinpup64")},
+    **{k: Q for k in ("fswinpds128", "fswinpup128", "fswinpds256", "fswinpup256")},
+    **{k: Q + W for k in ("gemmproj4s", "gemmvact4c", "gemmprojc", "gemmvact4", "gemmprojt")},
+    "gemmvqkvnorms4": Q + W + ["NR_PIPE=1"],
+    "gemmprojs": Q + W + ["NR_PIPE=2"],
+    "attn": Q + ["NR_ATTN_BPF=1"],
+    "vitattn": Q,
+    "ffwd3": Q,
+}
+
+
+def main():
+    if len(sys.argv) != 3:
+        sys.exit(__doc__)
+    shipped, out = Path(sys.argv[1]), Path(sys.argv[2])
+    base = json.loads((SRC / "pipelines.json").read_text())["pipelines"]
+    over = json.loads((SRC / "pipelines-CC_SMALL_FP8_OPTIMIZED-ultra.json").read_text())
+
+    def table(name):
+        if name in over["new"]:
+            e = over["new"][name]
+            source, defines = table(e["base"])
+        else:
+            e = over["change"].get(name, {})
+            source, defines = base[name]["source"], base[name]["defines"]
+        return source, [d for d in defines if d not in e.get("remove", [])] + e.get("add", [])
+
+    with tempfile.TemporaryDirectory() as t:
+        src = Path(t) / "rdna3"
+        shutil.copytree(SRC, src)
+        subprocess.run(["patch", "-s", "-p1", "-d", str(src), "-i", str(ROOT / "patches/rdna3-8060s.patch")], check=True)
+        shutil.rmtree(out, ignore_errors=True)
+        shutil.copytree(shipped, out)
+
+        def compile_one(name):
+            source, defines = table(name)
+            change = TUNED[name]
+            names = {c.lstrip("-").split("=")[0] for c in change}
+            defines = [d for d in defines if d.split("=")[0] not in names] + [c for c in change if c[0] != "-"]
+            r = subprocess.run([str(UP / "toolchain/glslang/bin/glslang"), "-V", "--target-env", "vulkan1.3",
+                                f"-I{src / 'include'}", *("-D" + d for d in defines), str(src / source),
+                                "-o", str(out / f"g_{name}.spv")], capture_output=True, text=True)
+            return f"{name}: {r.stdout}{r.stderr}" if r.returncode else None
+
+        failed = [e for e in ThreadPoolExecutor().map(compile_one, TUNED) if e]
+        if failed:
+            sys.exit("\n".join(failed))
+    print(f"{out}: {len(TUNED)} shaders tuned for the 8060S")
+
+
+if __name__ == "__main__":
+    main()

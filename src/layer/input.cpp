@@ -1,0 +1,195 @@
+#include "input.hpp"
+
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <poll.h>
+#include <unistd.h>
+#include <linux/input-event-codes.h>
+#include <wayland-client.h>
+#include <xcb/xcb.h>
+#include "relative-pointer-client.h"
+
+namespace amdnr {
+namespace {
+struct Key { int code; const char* name; };
+const Key kKeys[] = {
+    {KEY_INSERT, "Insert"}, {KEY_DELETE, "Delete"}, {KEY_BACKSPACE, "Backspace"}, {KEY_HOME, "Home"}, {KEY_END, "End"},
+    {KEY_PAGEUP, "Page Up"}, {KEY_PAGEDOWN, "Page Down"}, {KEY_TAB, "Tab"}, {KEY_CAPSLOCK, "Caps Lock"}, {KEY_SPACE, "Space"},
+    {KEY_F1, "F1"}, {KEY_F2, "F2"}, {KEY_F3, "F3"}, {KEY_F4, "F4"}, {KEY_F5, "F5"}, {KEY_F6, "F6"}, {KEY_F7, "F7"}, {KEY_F8, "F8"},
+    {KEY_F9, "F9"}, {KEY_F10, "F10"}, {KEY_F11, "F11"}, {KEY_F12, "F12"}, {KEY_SCROLLLOCK, "Scroll Lock"}, {KEY_PAUSE, "Pause"},
+    {KEY_NUMLOCK, "Num Lock"}, {KEY_SYSRQ, "Print"}, {KEY_MENU, "Menu"}, {KEY_COMPOSE, "Menu key"}, {KEY_GRAVE, "Grave"}, {KEY_MINUS, "Minus"}, {KEY_EQUAL, "Equal"},
+    {KEY_LEFTBRACE, "Left bracket"}, {KEY_RIGHTBRACE, "Right bracket"}, {KEY_BACKSLASH, "Backslash"}, {KEY_SEMICOLON, "Semicolon"},
+    {KEY_APOSTROPHE, "Apostrophe"}, {KEY_COMMA, "Comma"}, {KEY_DOT, "Period"}, {KEY_SLASH, "Slash"}, {KEY_LEFTSHIFT, "Left Shift"},
+    {KEY_RIGHTSHIFT, "Right Shift"}, {KEY_LEFTCTRL, "Left Ctrl"}, {KEY_RIGHTCTRL, "Right Ctrl"}, {KEY_LEFTALT, "Left Alt"}, {KEY_RIGHTALT, "Right Alt"},
+    {KEY_A, "A"}, {KEY_B, "B"}, {KEY_C, "C"}, {KEY_D, "D"}, {KEY_E, "E"}, {KEY_F, "F"}, {KEY_G, "G"}, {KEY_H, "H"}, {KEY_I, "I"}, {KEY_J, "J"},
+    {KEY_K, "K"}, {KEY_L, "L"}, {KEY_M, "M"}, {KEY_N, "N"}, {KEY_O, "O"}, {KEY_P, "P"}, {KEY_Q, "Q"}, {KEY_R, "R"}, {KEY_S, "S"}, {KEY_T, "T"},
+    {KEY_U, "U"}, {KEY_V, "V"}, {KEY_W, "W"}, {KEY_X, "X"}, {KEY_Y, "Y"}, {KEY_Z, "Z"},
+    {KEY_1, "1"}, {KEY_2, "2"}, {KEY_3, "3"}, {KEY_4, "4"}, {KEY_5, "5"}, {KEY_6, "6"}, {KEY_7, "7"}, {KEY_8, "8"}, {KEY_9, "9"}, {KEY_0, "0"},
+    {KEY_KP0, "Num 0"}, {KEY_KP1, "Num 1"}, {KEY_KP2, "Num 2"}, {KEY_KP3, "Num 3"}, {KEY_KP4, "Num 4"}, {KEY_KP5, "Num 5"}, {KEY_KP6, "Num 6"},
+    {KEY_KP7, "Num 7"}, {KEY_KP8, "Num 8"}, {KEY_KP9, "Num 9"}, {KEY_KPPLUS, "Num plus"}, {KEY_KPMINUS, "Num minus"}, {KEY_KPASTERISK, "Num star"}, {KEY_KPSLASH, "Num slash"},
+};
+
+struct Source {
+    virtual ~Source() = default;
+    virtual void poll(InputFrame& out) = 0;
+};
+
+struct Wayland : Source {
+    wl_display* display; wl_event_queue* queue = nullptr; wl_registry* registry = nullptr;
+    wl_seat* seat = nullptr; wl_keyboard* keyboard = nullptr; wl_pointer* pointer = nullptr;
+    zwp_relative_pointer_manager_v1* manager = nullptr; zwp_relative_pointer_v1* relative = nullptr;
+    InputFrame pending; bool left = false;
+
+    explicit Wayland(wl_display* d) : display(d) {
+        queue = wl_display_create_queue(d);
+        auto* wrap = static_cast<wl_display*>(wl_proxy_create_wrapper(d));
+        wl_proxy_set_queue(reinterpret_cast<wl_proxy*>(wrap), queue);
+        registry = wl_display_get_registry(wrap);
+        wl_proxy_wrapper_destroy(wrap);
+        static const wl_registry_listener rl = {
+            [](void* u, wl_registry* r, uint32_t name, const char* i, uint32_t v) {
+                auto& s = *static_cast<Wayland*>(u);
+                if (!std::strcmp(i, wl_seat_interface.name) && !s.seat) {
+                    s.seat = static_cast<wl_seat*>(wl_registry_bind(r, name, &wl_seat_interface, v < 5 ? v : 5));
+                    static const wl_seat_listener sl = {[](void* u2, wl_seat*, uint32_t caps) { static_cast<Wayland*>(u2)->caps(caps); }, [](void*, wl_seat*, const char*) {}};
+                    wl_seat_add_listener(s.seat, &sl, u);
+                } else if (!std::strcmp(i, zwp_relative_pointer_manager_v1_interface.name))
+                    s.manager = static_cast<zwp_relative_pointer_manager_v1*>(wl_registry_bind(r, name, &zwp_relative_pointer_manager_v1_interface, 1));
+            },
+            [](void*, wl_registry*, uint32_t) {}};
+        wl_registry_add_listener(registry, &rl, this);
+        wl_display_roundtrip_queue(d, queue);
+        wl_display_roundtrip_queue(d, queue);
+    }
+    void caps(uint32_t c) {
+        if ((c & WL_SEAT_CAPABILITY_KEYBOARD) && !keyboard) {
+            keyboard = wl_seat_get_keyboard(seat);
+            static const wl_keyboard_listener kl = {
+                [](void*, wl_keyboard*, uint32_t, int fd, uint32_t) { close(fd); },
+                [](void*, wl_keyboard*, uint32_t, wl_surface*, wl_array*) {}, [](void*, wl_keyboard*, uint32_t, wl_surface*) {},
+                [](void* u, wl_keyboard*, uint32_t, uint32_t, uint32_t key, uint32_t st) {
+                    if (st <= 1) static_cast<Wayland*>(u)->pending.keys.push_back({int(key), st == 1}); },
+                [](void*, wl_keyboard*, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t) {}, [](void*, wl_keyboard*, int32_t, int32_t) {}};
+            wl_keyboard_add_listener(keyboard, &kl, this);
+        }
+        if ((c & WL_SEAT_CAPABILITY_POINTER) && !pointer) {
+            pointer = wl_seat_get_pointer(seat);
+            static const wl_pointer_listener pl = {
+                [](void*, wl_pointer*, uint32_t, wl_surface*, wl_fixed_t, wl_fixed_t) {}, [](void* u, wl_pointer*, uint32_t, wl_surface*) { static_cast<Wayland*>(u)->left = false; },
+                [](void*, wl_pointer*, uint32_t, wl_fixed_t, wl_fixed_t) {},
+                [](void* u, wl_pointer*, uint32_t, uint32_t, uint32_t b, uint32_t st) { if (b == BTN_LEFT) static_cast<Wayland*>(u)->left = st == 1; },
+                [](void* u, wl_pointer*, uint32_t, uint32_t axis, wl_fixed_t v) { if (axis == 0) static_cast<Wayland*>(u)->pending.wheel -= float(wl_fixed_to_double(v)) / 15.0f; },
+                [](void*, wl_pointer*) {}, [](void*, wl_pointer*, uint32_t) {}, [](void*, wl_pointer*, uint32_t, uint32_t) {}, [](void*, wl_pointer*, uint32_t, int32_t) {}};
+            wl_pointer_add_listener(pointer, &pl, this);
+        }
+    }
+    void poll(InputFrame& out) override {
+        if (pointer && manager && !relative) {
+            relative = zwp_relative_pointer_manager_v1_get_relative_pointer(manager, pointer);
+            static const zwp_relative_pointer_v1_listener rl = {[](void* u, zwp_relative_pointer_v1*, uint32_t, uint32_t, wl_fixed_t dx, wl_fixed_t dy, wl_fixed_t, wl_fixed_t) {
+                auto& p = static_cast<Wayland*>(u)->pending; p.dx += float(wl_fixed_to_double(dx)); p.dy += float(wl_fixed_to_double(dy)); }};
+            zwp_relative_pointer_v1_add_listener(relative, &rl, this);
+        }
+        // Read what has arrived without waiting; the game's own reader may be doing the same
+        if (wl_display_prepare_read_queue(display, queue) == 0) {
+            wl_display_flush(display);
+            pollfd p{wl_display_get_fd(display), POLLIN, 0};
+            if (::poll(&p, 1, 0) > 0) wl_display_read_events(display); else wl_display_cancel_read(display);
+        }
+        wl_display_dispatch_queue_pending(display, queue);
+        out = pending; out.left = left;
+        pending = {};
+    }
+    ~Wayland() override {
+        if (relative) zwp_relative_pointer_v1_destroy(relative);
+        if (manager) zwp_relative_pointer_manager_v1_destroy(manager);
+        if (pointer) wl_pointer_destroy(pointer);
+        if (keyboard) wl_keyboard_destroy(keyboard);
+        if (seat) wl_seat_destroy(seat);
+        if (registry) wl_registry_destroy(registry);
+        if (queue) wl_event_queue_destroy(queue);
+    }
+};
+
+template <class T> struct Free { void operator()(T* p) const { std::free(p); } };
+template <class T> using Reply = std::unique_ptr<T, Free<T>>;
+
+struct X11 : Source {
+    xcb_connection_t* c; xcb_window_t window; std::vector<xcb_window_t> family; uint32_t age = 0;
+    uint8_t old[32] = {}; bool have = false, moved = false; int px = 0, py = 0;
+    explicit X11(xcb_window_t w) : c(xcb_connect(nullptr, nullptr)), window(w) {}
+    ~X11() override { xcb_disconnect(c); }
+    void refresh() {   // the window and those it sits in: Wine draws into a child of the focused one
+        family = {window};
+        for (xcb_window_t w = window; family.size() < 12;) {
+            Reply<xcb_query_tree_reply_t> t(xcb_query_tree_reply(c, xcb_query_tree(c, w), nullptr));
+            if (!t || !t->parent || t->parent == t->root) break;
+            family.push_back(w = t->parent);
+        }
+    }
+    void poll(InputFrame& out) override {
+        if (xcb_connection_has_error(c)) return;
+        if (age++ % 120 == 0) refresh();
+        const auto kc = xcb_query_keymap(c); const auto fc = xcb_get_input_focus(c); const auto pc = xcb_query_pointer(c, window);
+        Reply<xcb_query_keymap_reply_t> k(xcb_query_keymap_reply(c, kc, nullptr));
+        Reply<xcb_get_input_focus_reply_t> f(xcb_get_input_focus_reply(c, fc, nullptr));
+        Reply<xcb_query_pointer_reply_t> p(xcb_query_pointer_reply(c, pc, nullptr));
+        while (xcb_generic_event_t* e = xcb_poll_for_event(c)) std::free(e);
+        bool focus = false;
+        if (f) for (xcb_window_t w : family) focus |= w == f->focus;
+        if (!focus || !k) { have = moved = false; return; }
+        if (have) for (int i = 8; i < 256; ++i) {
+            const bool now = k->keys[i / 8] >> (i % 8) & 1, was = old[i / 8] >> (i % 8) & 1;
+            if (now != was) out.keys.push_back({i - 8, now});
+        }
+        std::memcpy(old, k->keys, 32); have = true;
+        if (p) {
+            if (moved) { out.dx = float(p->win_x - px); out.dy = float(p->win_y - py); }
+            px = p->win_x; py = p->win_y; moved = true; out.left = p->mask & XCB_BUTTON_MASK_1;
+        }
+    }
+};
+
+std::mutex g_lock;
+struct Attached { wl_display* display = nullptr; uint32_t window = 0; std::unique_ptr<Source> source; };
+std::map<VkSurfaceKHR, Attached> g_surfaces;
+
+// AMDNR_TEST_KEYS="Insert@30,Down@40": presses at those frames, for the tests
+void scripted(InputFrame& out) {
+    static const char* const script = std::getenv("AMDNR_TEST_KEYS");
+    if (!script) return;
+    static int frame = 0; ++frame;
+    std::string s = script;
+    for (size_t a = 0; a < s.size();) {
+        size_t e = s.find(',', a); if (e == std::string::npos) e = s.size();
+        const std::string one = s.substr(a, e - a); const size_t at = one.find('@'); a = e + 1;
+        if (at == std::string::npos) continue;
+        const std::string n = one.substr(0, at); const int when = std::atoi(one.c_str() + at + 1);
+        const int code = n == "Up" ? KEY_UP : n == "Down" ? KEY_DOWN : n == "Left" ? KEY_LEFT : n == "Right" ? KEY_RIGHT : n == "Enter" ? KEY_ENTER : key_code(n);
+        if (frame == when) out.keys.push_back({code, true});
+        if (frame == when + 2) out.keys.push_back({code, false});
+    }
+}
+}  // namespace
+
+int key_code(const std::string& n) { for (const Key& k : kKeys) if (!strcasecmp(k.name, n.c_str())) return k.code; return 0; }
+std::string key_name(int c) { for (const Key& k : kKeys) if (k.code == c) return k.name; return ""; }
+
+void Input::attach_wayland(VkSurfaceKHR s, wl_display* d) { std::lock_guard g(g_lock); g_surfaces[s] = Attached{d, 0, nullptr}; }
+void Input::attach_x11(VkSurfaceKHR s, uint32_t w) { std::lock_guard g(g_lock); g_surfaces[s] = Attached{nullptr, w, nullptr}; }
+void Input::detach(VkSurfaceKHR s) { std::lock_guard g(g_lock); g_surfaces.erase(s); }
+void Input::poll(VkSurfaceKHR s, InputFrame& out) {
+    std::lock_guard g(g_lock);
+    if (const auto i = g_surfaces.find(s); i != g_surfaces.end()) {
+        Attached& a = i->second;
+        if (!a.source) { if (a.display) a.source = std::make_unique<Wayland>(a.display); else a.source = std::make_unique<X11>(a.window); }
+        a.source->poll(out);
+    }
+    scripted(out);
+}
+Input& input() { static Input i; return i; }
+}  // namespace amdnr

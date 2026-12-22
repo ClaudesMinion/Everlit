@@ -1,0 +1,122 @@
+// Settings on disk, TOML with plain `key = value` lines:
+//   ~/.config/amdnr/config.toml          hotkeys (evdev key names)
+//   ~/.config/amdnr/games/<exe>.toml     enabled, nr, quality, strength, paper_white; frame_generation, fg_* once set in the menu
+#pragma once
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <string>
+#include "input.hpp"
+
+namespace amdnr {
+namespace fs = std::filesystem;
+
+inline std::string env(const char* n) { const char* v = std::getenv(n); return v ? v : ""; }
+inline fs::path config_dir() {
+    const std::string x = env("XDG_CONFIG_HOME");
+    return (x.empty() ? fs::path(env("HOME")) / ".config" : fs::path(x)) / "amdnr";
+}
+inline fs::path data_dir() {
+    const std::string x = env("AMDNR_DATA");
+    return x.empty() ? fs::path(env("HOME")) / ".local/share/amdnr" : fs::path(x);
+}
+
+// The game: under Wine the .exe of the command line, else the program itself.
+inline std::string game_name() {
+    static const std::string name = [] {
+        std::ifstream f("/proc/self/cmdline", std::ios::binary);
+        std::string arg, exe;
+        for (int i = 0; i < 4 && std::getline(f, arg, '\0'); ++i) {
+            const size_t cut = arg.find_last_of("/\\");
+            const std::string base = cut == std::string::npos ? arg : arg.substr(cut + 1);
+            if (base.size() > 4 && strcasecmp(base.c_str() + base.size() - 4, ".exe") == 0) { exe = base; break; }
+        }
+        std::error_code ec;
+        if (exe.empty()) exe = fs::read_symlink("/proc/self/exe", ec).filename().string();
+        return exe;
+    }();
+    return name;
+}
+
+using Toml = std::map<std::string, std::string>;
+inline Toml read_toml(const fs::path& p) {
+    Toml t; std::ifstream f(p); std::string line;
+    const auto trim = [](std::string s) {
+        const size_t a = s.find_first_not_of(" \t\r"), b = s.find_last_not_of(" \t\r");
+        return a == std::string::npos ? std::string() : s.substr(a, b - a + 1);
+    };
+    while (std::getline(f, line)) {
+        const size_t eq = line.find('=');
+        if (eq == std::string::npos || trim(line)[0] == '#') continue;
+        std::string v = trim(line.substr(eq + 1));
+        if (!v.empty() && v[0] == '"') { const size_t e = v.find('"', 1); v = v.substr(1, e == std::string::npos ? e : e - 1); }
+        else v = trim(v.substr(0, v.find('#')));
+        t[trim(line.substr(0, eq))] = v;
+    }
+    return t;
+}
+inline bool write_file(const fs::path& p, const std::string& text) {
+    std::error_code ec; fs::create_directories(p.parent_path(), ec);
+    const fs::path tmp = p.string() + ".tmp";
+    { std::ofstream f(tmp); f << text; if (!f.flush()) return false; }
+    fs::rename(tmp, p, ec);
+    return !ec;
+}
+
+inline const char* const kQuality[5] = {"fastest", "fast", "balanced", "high", "native"};
+
+struct Settings {
+    bool enabled = true, on = true, steady = true, spread = true, foveated = true;   // spread: the network over two frames
+    int quality = 1;
+    float strength = 1.0f, paper_white = 203.0f;
+    bool fg = false, fg_performance = true, fg_own = false;   // frame generation (lsfg.hpp); fg_own: set in our menu
+    int fg_multiplier = 2; float fg_flow = 0.8f;
+    int key_menu = 110, key_toggle = 111;   // Insert, Delete
+
+    static fs::path game_file() { return config_dir() / "games" / (game_name() + ".toml"); }
+    static float number(const Toml& t, const char* k, float d, float lo, float hi) {
+        const auto i = t.find(k); if (i == t.end()) return d;
+        char* e = nullptr; const float v = std::strtof(i->second.c_str(), &e);
+        return e != i->second.c_str() && v >= lo && v <= hi ? v : d;
+    }
+    void load() {
+        const Toml g = read_toml(game_file()), c = read_toml(config_dir() / "config.toml");
+        const auto flag = [&](const char* k, bool d) { const auto i = g.find(k); return i == g.end() ? d : i->second == "true"; };
+        enabled = flag("enabled", true); on = flag("nr", true); steady = flag("steady_light", true); spread = flag("two_frames", spread); foveated = flag("foveated", foveated);
+        if (const auto i = g.find("quality"); i != g.end()) for (int q = 0; q < 5; ++q) if (i->second == kQuality[q]) quality = q;
+        strength = number(g, "strength", 1.0f, 0.0f, 1.0f);
+        paper_white = number(g, "paper_white", 203.0f, 80.0f, 500.0f);
+        if ((fg_own = g.count("frame_generation"))) {
+            fg = flag("frame_generation", false); fg_performance = flag("fg_performance", true);
+            fg_multiplier = int(number(g, "fg_multiplier", 2, 2, 20)); fg_flow = number(g, "fg_flow_scale", 0.8f, 0.25f, 1.0f);
+        }
+        const auto key = [&](const char* k, int& code) { const auto i = c.find(k); if (i != c.end()) if (const int v = key_code(i->second)) code = v; };
+        key("menu", key_menu); key("toggle", key_toggle);
+    }
+    bool save_game() const {
+        char n[96]; std::snprintf(n, sizeof n, "strength = %.2f\npaper_white = %.0f\n", strength, paper_white);
+        char l[128] = "";
+        if (fg_own) std::snprintf(l, sizeof l, "frame_generation = %s\nfg_multiplier = %d\nfg_flow_scale = %.2f\nfg_performance = %s\n", fg ? "true" : "false", fg_multiplier, fg_flow, fg_performance ? "true" : "false");
+        return write_file(game_file(), "# Linux AMD NR, settings of this game (written by its menu)\nenabled = " + std::string(enabled ? "true" : "false") +
+                                           "\nnr = " + (on ? "true" : "false") + "\nquality = \"" + kQuality[quality] + "\"\nsteady_light = " + (steady ? "true" : "false") + "\ntwo_frames = " + (spread ? "true" : "false") + "\nfoveated = " + (foveated ? "true" : "false") + "\n" + n + l);
+    }
+    bool save_keys() const {
+        return write_file(config_dir() / "config.toml", "# Linux AMD NR, hotkeys of every game\nmenu = \"" + key_name(key_menu) +
+                                                             "\"\ntoggle = \"" + key_name(key_toggle) + "\"\n");
+    }
+};
+
+// Whether this process is one to run in. Everything else never sees the layer (vkNegotiate... declines).
+inline bool wanted_here() {
+    const std::string e = env("AMDNR"), g = game_name();
+    for (const char* no : {"kwin_wayland", "kwin_x11", "plasmashell", "Xwayland", "gamescope", "gamescope-wl", "steam", "steamwebhelper", "explorer.exe"})
+        if (g == no) return false;
+    if (g.rfind("python", 0) == 0) return false;   // launchers (Faugus, Lutris): their games inherit AMDNR=1
+    if (e == "0") return false;
+    if (e == "1") return true;
+    const Toml t = read_toml(Settings::game_file());
+    const auto i = t.find("enabled");
+    return i != t.end() && i->second == "true";
+}
+}  // namespace amdnr

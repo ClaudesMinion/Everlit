@@ -1,0 +1,109 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// HDR around the network (libamdnr_vk.so), one module per PASS over one set of bindings. The composition is upstream's
+// wilsjo2_resolve.comp with Transfer 5 (edge-aware), a colour strength of 1 and no debug views, skin step or replacement.
+//   PASS 0: frame (the game's pixels as they came, RGBA16F) -> enc, the SDR picture the network sees
+//           (/ paper white, upstream's soft knee above 0.75, sRGB)
+//   PASS 1: proxy, answer -> edit0, edit1: the network's change per pixel of its own size, so that PASS 2, which reads 16
+//           of them for every pixel of the frame, does not decode and divide them again each time
+//   PASS 2: frame, edit0, edit1 (100 %: proxy, answer) -> frame, in its own encoding
+// A colour outside BT.709 has negative components, which the composition cannot carry; PASS 2 puts them back scaled by
+// the change of luminance, so a pixel the network leaves alone comes back as it was.
+#define WILSJO2_RESOLVE 1
+#include "wilsjo2_common.glsl"   // t0 = proxy, t1 = answer, t2 = frame, u0 = frame; cb.Padding[3]: 0 linear, 1 PQ, 2 SDR as encoded
+layout(set = 0, binding = 6, rgba16f) uniform writeonly image2D enc;
+layout(set = 0, binding = 7, rgba16f) uniform image2D edit0;   // luminance gain (log2), chromaticity change
+layout(set = 0, binding = 8, rgba16f) uniform image2D edit1;   // residual, log2 of the proxy's luminance
+
+const float M1 = 2610.0 / 16384.0, M2 = 2523.0 / 32.0, C1 = 3424.0 / 4096.0, C2 = 2413.0 / 128.0, C3 = 2392.0 / 128.0;
+vec3 pq_decode(vec3 v) {   // 1.0 = 80 nits
+    const vec3 p = pow(clamp(v, 0.0, 1.0), vec3(1.0 / M2));
+    return pow(max(p - C1, vec3(0.0)) / max(C2 - C3 * p, vec3(1e-6)), vec3(1.0 / M1)) * 125.0;
+}
+vec3 pq_encode(vec3 v) {
+    const vec3 p = pow(clamp(v / 125.0, 0.0, 1.0), vec3(M1));
+    return pow((C1 + C2 * p) / (1.0 + C3 * p), vec3(M2));
+}
+vec3 to709(vec3 v) {
+    return vec3(dot(vec3(1.6604910, -0.5876411, -0.0728499), v), dot(vec3(-0.1245505, 1.1328999, -0.0083494), v),
+                dot(vec3(-0.0181508, -0.1005789, 1.1187297), v));
+}
+vec3 to2020(vec3 v) {
+    return vec3(dot(vec3(0.6274039, 0.3292830, 0.0433131), v), dot(vec3(0.0690973, 0.9195404, 0.0113623), v),
+                dot(vec3(0.0163914, 0.0880133, 0.8955953), v));
+}
+bool bad(vec3 v) { return any(isnan(v)) || any(isinf(v)); }
+vec3 linear_of(vec3 v) {
+    if (bad(v)) return vec3(0.0);
+    return cb.Padding[3] == 1u ? to709(pq_decode(v)) : v;
+}
+
+#if PASS == 2
+// lighting() of wilsjo2_common.glsl on the prepared pixels, its Gaussian of the distance split into rows and columns
+vec3 lit(uvec2 xy, vec3 P) {
+    const ivec2 wh = imageSize(edit0), hi = wh - 1;
+    const vec2 p = (vec2(xy) + 0.5) * (vec2(wh) / vec2(float(cb.Width), float(cb.Height))) - 0.5;
+    const ivec2 base = ivec2(floor(p));
+    const vec2 f = p - vec2(base);
+    const float yp = dot(P, kLuma), lp = log2(yp + kLightingEps), k = 1.0 / (2.0 * 0.36);
+    const vec4 at = vec4(-1.0, 0.0, 1.0, 2.0), dx = at - f.x, dy = at - f.y, wx = exp(-dx * dx * k), wy = exp(-dy * dy * k);
+    float wg = 0.0, ws_sum = 0.0;
+    vec4 a_g = vec4(0.0), a_s = vec4(0.0);
+    vec3 r_g = vec3(0.0), r_s = vec3(0.0);
+    for (int j = 0; j < 4; ++j) for (int i = 0; i < 4; ++i) {
+        const ivec2 q = clamp(base + ivec2(i, j) - 1, ivec2(0), hi);
+        const vec4 a = imageLoad(edit0, q), b = imageLoad(edit1, q);
+        const float ws = wx[i] * wy[j], dl = lp - b.w, w = ws * exp(-dl * dl * 8.0);
+        a_g += w * a; r_g += w * b.rgb; wg += w;
+        a_s += ws * a; r_s += ws * b.rgb; ws_sum += ws;
+    }
+    const bool near = wg > 1e-4 * ws_sum;
+    const vec4 A = near ? a_g / wg : a_s / ws_sum;
+    const vec3 R = near ? r_g / wg : r_s / ws_sum;
+    const vec3 rebuilt = max(P + A.yzw * (yp + kLightingEps), vec3(0.0)) * exp2(A.x);
+    return mix(P + R, rebuilt, smoothstep(kLightingEps, 8.0 * kLightingEps, yp));
+}
+#endif
+
+void main() {
+    const ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+#if PASS == 0
+    if (outside(uvec2(p))) return;
+    imageStore(enc, p, vec4(srgb_encode(knee(max(linear_of(texelFetch(t2, p, 0).rgb), vec3(0.0)) / cb.WhitePoint)), 1.0));
+#elif PASS == 1
+    if (any(greaterThanEqual(p, imageSize(edit0)))) return;
+    const vec3 m = model_value(texelFetch(t1, p, 0).rgb), s = model_value(texelFetch(t0, p, 0).rgb);
+    const float ym = dot(m, kLuma) + kLightingEps, ys = dot(s, kLuma) + kLightingEps;
+    imageStore(edit0, p, vec4(log2(ym / ys), m / ym - s / ys));
+    imageStore(edit1, p, vec4(m - s, log2(ys)));
+#else
+    if (outside(uvec2(p))) return;
+    const vec4 S = texelFetch(t2, p, 0);
+    const vec3 L = linear_of(S.rgb), K = max(L, vec3(0.0));
+    const float N = cb.Passthrough != 0u ? 1.0 : max(cb.WhitePoint, 1e-4), T = cb.TransferStrength;
+    const vec3 O = K / N;
+    const float YO = luma(O);
+    vec3 P, M;
+    if (cb.ModelWorkScale < 1.0) { P = full_proxy(O); M = cube_scale(P, lit(uvec2(p), P)); }
+    else { P = model_value(texelFetch(t0, p, 0).rgb); M = model_value(texelFetch(t1, p, 0).rgb); }
+    const float YP = luma(P);
+    if (cb.ColourLimit != 0u) {
+        const vec3 Pf = max(P, vec3(1.0 / 1024.0)), lr = log2(max(M, vec3(1.0 / 1024.0))) - log2(Pf);
+        const float l = dot(lr, vec3(0.212639, 0.715169, 0.072192));
+        const vec3 c = lr - l;
+        if (any(greaterThan(abs(c), vec3(1.0)))) M = Pf * exp2(l + clamp(c, vec3(-1.0), vec3(1.0)));
+    }
+    const float YM = luma(M);
+    vec3 U = O;
+    if (YM > 1e-5) U = lerp3(O, hue_oklab(M * (YO < YP ? YO / max(YP, 1e-6) : (YM + max(0.0, YO - YP)) / YM), M), saturate1(T));
+    const float YU = sum3_split(U, kLuma), q = (YU + 0.001953125) / (YO + 0.001953125), g = max(cb.MaxRatio, 1.0);
+    const float b = clamp(q, 1.0 / g, g), lift = b / max(q, 1e-6);
+    if (cb.ColourLimit != 0u && q < 1.0 / g && lift > 1.0 && YO > 1e-6) U += O * (max(YU, 0.0) * (lift - 1.0) / YO);
+    else U *= lift;
+    const vec3 R = max(U * N, vec3(0.0));
+    const float y0 = dot(K, kLuma), y1 = dot(R, kLuma);
+    vec3 o = R + (L - K) * (y0 > 1e-5 ? clamp(y1 / y0, 0.0, 4.0) : 1.0);
+    if (cb.Padding[3] == 1u) o = pq_encode(max(to2020(o), vec3(0.0)));
+    imageStore(u0, p, vec4(bad(o) ? S.rgb : o, S.a));
+#endif
+}

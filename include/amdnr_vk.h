@@ -1,0 +1,166 @@
+/* amdnr_vk.h - Linux AMD NR RDNA 3: DLSS Neural Rendering on RADV, as a C library.
+ *
+ * libamdnr_vk.so runs NVIDIA's 310.9.16 neural-rendering network (its weights extracted offline, never shipped)
+ * on an AMD RDNA 3 / 3.5 GPU through the DLSSNR-RDNA3 engine, on the caller's own VkDevice. It records into the
+ * caller's command buffer; it never submits or waits after amdnr_create.
+ *
+ * Every frame is processed; AmdnrConfig.temporal_cadence must be 1 (0 means 1). AmdnrControls.spread = 2 spreads each
+ * run of the network over two frames instead of leaving frames out: see there.
+ *
+ * Below 100 % internal scale the frame is shrunk (one bilinear tap per pixel), the network runs at the smaller
+ * "work extent", and its change is put back on the full frame with upstream's edge-aware enlargement. The work
+ * extent is snapped to a size whose ViT raster has zero padding: sizes without it make the network collapse
+ * (docs/GATES.md, tuning item 3). amdnr_get_work_extent reports the size chosen.
+ */
+#ifndef AMDNR_VK_H
+#define AMDNR_VK_H
+
+#include <stdint.h>
+#include <vulkan/vulkan.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define AMDNR_VERSION_MAJOR 0
+#define AMDNR_VERSION_MINOR 2
+
+typedef enum AmdnrResult {
+    AMDNR_OK = 0,
+    AMDNR_ERROR_INVALID_ARGUMENT = -1,   /* a null pointer, a zero extent, temporal_cadence > 1, ... */
+    AMDNR_ERROR_UNSUPPORTED = -2,        /* the device, a format or an option this build cannot run */
+    AMDNR_ERROR_FILES = -3,              /* weights or shaders missing or not matching */
+    AMDNR_ERROR_VULKAN = -4,             /* a Vulkan call failed */
+    AMDNR_ERROR_INTERNAL = -5
+} AmdnrResult;
+
+/* The network. OPT_ULTRA (CC_SMALL_FP8_OPTIMIZED, Ultra Performance level, int4 ViT layers) is the fastest and,
+ * below 100 % scale, as good as the others; SMALL (CC_SMALL_FP8) is the closest to NVIDIA's own output at 100 %. */
+typedef enum AmdnrModel {
+    AMDNR_MODEL_OPT_ULTRA = 0,       /* default */
+    AMDNR_MODEL_OPT_PERFORMANCE = 1,
+    AMDNR_MODEL_OPT_QUALITY = 2,
+    AMDNR_MODEL_EXPERIMENTAL = 3,    /* CC_SMALL_FP8_EXPERIMENTAL */
+    AMDNR_MODEL_SMALL = 4            /* CC_SMALL_FP8: the reference */
+} AmdnrModel;
+
+/* Internal-scale presets, measured on the Radeon 8060S (docs/GATES.md "16:10 presets"). CUSTOM uses
+ * AmdnrConfig.internal_scale. Each is snapped to a safe work extent. */
+typedef enum AmdnrPreset {
+    AMDNR_PRESET_CUSTOM = 0,
+    AMDNR_PRESET_NATIVE = 1,     /* 1.00: 1920x1200 ~20.6 ms */
+    AMDNR_PRESET_HIGH = 2,       /* 0.85: 1200p 1648x1024 ~15 ms */
+    AMDNR_PRESET_BALANCED = 3,   /* 0.73: 1200p 1408x888 ~11.6 ms */
+    AMDNR_PRESET_FAST = 4,       /* 0.59: 1200p 1136x704 ~8 ms */
+    AMDNR_PRESET_FASTEST = 5     /* 0.50: 1200p 960x600 ~6.6 ms */
+} AmdnrPreset;
+
+typedef struct AmdnrConfig {
+    /* Folder holding the extracted 310.9.16 weights (CC_SMALL_FP8.bin, CC_SMALL_FP8_OPTIMIZED*.bin, ...). */
+    const char* weights_dir;
+    /* The shader tree made by tools/assemble_root.sh (it holds dlssnr-amd/). Weights missing from it are linked
+     * in from weights_dir, so it has to be writable the first time. */
+    const char* shaders_dir;
+    AmdnrModel model_id;
+    /* 1 (or 0): every frame. Anything else is refused. */
+    uint32_t temporal_cadence;
+    AmdnrPreset preset;
+    /* CUSTOM only: the work extent's share of the frame's width and height, 0.40 .. 1.00. */
+    float internal_scale;
+    /* The z1-extreme-turbo shaders. Refused: on gfx1151 they cost 6-20 points of fidelity for 2-5 % of time. */
+    uint32_t fp16_only_fastpath;
+    /* 1: foveated. The network sees the middle of the picture at the preset's detail and the borders squeezed, down to half
+     * the detail at the very edge: about a quarter fewer pixels. amdnr_get_work_extent gives the squeezed size. */
+    uint32_t foveated;
+} AmdnrConfig;
+
+/* The caller's device, created on a queue family with compute and with:
+ *   extensions: those amdnr_device_extensions returns for its physical device;
+ *   features: shaderInt16; storageBuffer16BitAccess (1.1); storageBuffer8BitAccess, shaderFloat16, shaderInt8,
+ *   vulkanMemoryModel, vulkanMemoryModelDeviceScope (1.2); subgroupSizeControl, synchronization2 (1.3);
+ *   cooperativeMatrix; and where present workgroupMemoryExplicitLayout (+8/16BitAccess), pipelineRobustness,
+ *   pipelineBinaries + maintenance5 (OPT_ULTRA needs these last two; without them it runs as OPT_PERFORMANCE).
+ * amdnr_create names the first one missing. */
+typedef struct AmdnrDevice {
+    VkInstance instance;
+    VkPhysicalDevice physical_device;
+    VkDevice device;
+    VkQueue queue;              /* used by amdnr_create / amdnr_resize only (weight upload), never by record */
+    uint32_t queue_family;
+    PFN_vkGetInstanceProcAddr get_instance_proc_addr;   /* null: the loader's; a layer passes the next one's */
+    /* Called around each submit amdnr_create / amdnr_resize makes, so they can run on another thread than the one
+     * using the queue. Null: the caller keeps the queue to itself for the whole call. */
+    void (*queue_lock)(void* user);
+    void (*queue_unlock)(void* user);
+    void* queue_user;
+} AmdnrDevice;
+
+/* The frame to process, in place. Formats: R8G8B8A8 / B8G8R8A8 UNORM or SRGB (the encoded values are used, not
+ * decoded), R16G16B16A16_SFLOAT, R32G32B32A32_SFLOAT, A2B10G10R10_UNORM, A2R10G10B10_UNORM. Usage must include
+ * TRANSFER_SRC and TRANSFER_DST; one mip, one layer, one sample; owned by the queue family above. */
+typedef enum AmdnrColourSpace {
+    AMDNR_COLOUR_SDR = 0,     /* display-encoded, 0..1 */
+    AMDNR_COLOUR_HDR10 = 1,   /* PQ, BT.2020 (VK_COLOR_SPACE_HDR10_ST2084_EXT) */
+    AMDNR_COLOUR_SCRGB = 2    /* linear BT.709, 1.0 = 80 nits (VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT); a float format */
+} AmdnrColourSpace;
+
+typedef struct AmdnrFrame {
+    VkImage image;
+    VkFormat format;
+    uint32_t width, height;
+    VkImageLayout layout_before;   /* the layout it is in when the recorded work starts */
+    VkImageLayout layout_after;    /* the layout to leave it in */
+    AmdnrColourSpace colour_space; /* may change from frame to frame */
+} AmdnrFrame;
+
+typedef struct AmdnrContext_T* AmdnrContext;
+
+/* The device extensions to enable for amdnr_create: the required one and the optional ones this physical device
+ * has (a static list, valid until the next call; *count gets its length). */
+const char* const* amdnr_device_extensions(VkPhysicalDevice physical_device, uint32_t* count);
+
+/* Builds the network for frames of width x height. Blocks for the weight upload and pipeline creation (seconds the
+ * first time; the pipeline caches in shaders_dir make later starts faster). */
+AmdnrResult amdnr_create(const AmdnrDevice* device, const AmdnrConfig* config, uint32_t width, uint32_t height,
+                         AmdnrContext* out);
+
+/* A new frame size: rebuilds what depends on it (blocks like amdnr_create). The GPU must be done with the context. */
+AmdnrResult amdnr_resize(AmdnrContext ctx, uint32_t width, uint32_t height);
+
+/* Live controls, used from the next recorded frame on. Defaults: strength 1, paper white 203 nits, steady 0. */
+typedef struct AmdnrControls {
+    float strength;           /* 0 (the game's picture) .. 1 (the network's whole change) */
+    float paper_white_nits;   /* HDR only, 80 .. 500: the level the game shows diffuse white at */
+    float steady;             /* 1: hold the light the network adds steady where the game's picture is still; 0: off */
+    uint32_t spread;          /* 2: each run of the network takes two frames, half of it in each, and its change follows the
+                               * picture's motion on every frame. About half the time a frame; the change is one or two frames
+                               * old. 0 or 1: a whole run every frame. The command buffers given to amdnr_record_dispatch have
+                               * to be primary ones and to run in the order they were recorded in, each of them. */
+} AmdnrControls;
+AmdnrResult amdnr_set_controls(AmdnrContext ctx, const AmdnrControls* controls);
+
+/* Records the whole processing of one frame into cmd (recording, on the context's queue family). Submits from one
+ * context must go to one queue, in order; the recorded work waits for earlier work on the frame and on the
+ * context's own images. */
+AmdnrResult amdnr_record_dispatch(AmdnrContext ctx, VkCommandBuffer cmd, const AmdnrFrame* frame);
+
+/* GPU time of the latest recorded dispatch that has finished (all of it: shrink, network, enlargement), in
+ * milliseconds; 0 until one has. Never waits. */
+float amdnr_get_last_gpu_time_ms(AmdnrContext ctx);
+
+/* The same dispatch's parts in ms: copy in, preparation (HDR, shrink), network, enlargement, copy out. */
+void amdnr_get_last_gpu_split_ms(AmdnrContext ctx, float out[5]);
+
+/* The work extent the network runs at (the frame's own extent at 100 %). */
+void amdnr_get_work_extent(AmdnrContext ctx, uint32_t* width, uint32_t* height);
+
+/* The last error's description, for logs. Never null. */
+const char* amdnr_last_error(AmdnrContext ctx);
+
+/* The GPU must be done with everything recorded for the context. */
+void amdnr_destroy(AmdnrContext ctx);
+
+#ifdef __cplusplus
+}
+#endif
+#endif

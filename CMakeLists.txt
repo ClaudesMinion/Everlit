@@ -1,0 +1,224 @@
+cmake_minimum_required(VERSION 3.24)
+project(linux_amdnr_rdna3 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+if(NOT CMAKE_BUILD_TYPE)
+  set(CMAKE_BUILD_TYPE RelWithDebInfo)
+endif()
+
+set(UPSTREAM ${CMAKE_SOURCE_DIR}/upstream)
+if(NOT EXISTS ${UPSTREAM}/linux/src/core/nr_runtime.cpp)
+  message(FATAL_ERROR "upstream/ is missing: clone DLSSNR-RDNA3 at v0.1.1-z1e.5 there (tools/setup.sh does it)")
+endif()
+
+# The host must be compiled with exactly the defines the shaders were built with
+# (upstream/linux/build/arch/rdna3.sh); the runtime refuses a shader folder that disagrees.
+execute_process(
+  COMMAND bash -c "source linux/build/arch/rdna3.sh; printf '%s;' \"\${NR_PRODUCT_DEFINES[@]}\""
+  WORKING_DIRECTORY ${UPSTREAM}
+  OUTPUT_VARIABLE NR_RDNA3_DEFINES
+  RESULT_VARIABLE rc)
+if(rc)
+  message(FATAL_ERROR "cannot read upstream/linux/build/arch/rdna3.sh")
+endif()
+string(REGEX REPLACE ";$" "" NR_RDNA3_DEFINES "${NR_RDNA3_DEFINES}")
+message(STATUS "rdna3 host defines: ${NR_RDNA3_DEFINES}")
+
+find_package(Vulkan REQUIRED)
+find_package(Threads REQUIRED)
+
+# A wait inside the network's shaders gives up after this many polls. Upstream's 4194304 lasts 0.41 s on the 8060S (98 ns a
+# poll) and the one-workgroup-per-window runs spend it many times over, while amdgpu resets the GPU after 2 s. 131072 is 13 ms.
+set(AMDNR_WAIT_POLLS 131072)
+set(CORE ${CMAKE_BINARY_DIR}/gen/core)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${UPSTREAM}/linux/src/core/nr_graph.cpp)
+file(READ ${UPSTREAM}/linux/src/core/nr_graph.cpp graph)
+string(REPLACE "\"--persist-spin\", \"4194304\"" "\"--persist-spin\", \"${AMDNR_WAIT_POLLS}\"" bounded "${graph}")
+if(bounded STREQUAL graph)
+  message(FATAL_ERROR "nr_graph.cpp: the poll limit is not where it was")
+endif()
+file(WRITE ${CORE}/nr_graph.cpp "${bounded}")
+# Runtime gains the network in two parts for a plain frame (upstream offers it with a game's motion vectors only)
+file(GLOB CORE_HEADERS ${UPSTREAM}/linux/src/core/*.hpp ${UPSTREAM}/linux/src/core/*.h)
+foreach(f ${CORE_HEADERS})
+  get_filename_component(n ${f} NAME)
+  configure_file(${f} ${CORE}/${n} COPYONLY)
+endforeach()
+file(READ ${UPSTREAM}/linux/src/core/nr_runtime.hpp text)
+set(at "    RecordResult record(VkCommandBuffer, const ColourFrame&, const Controls&, bool reset);\n")
+string(REPLACE "${at}" "${at}    // linux-amdnr: record in two parts (NetworkSplit), and the steps it can be cut before\n    RecordResult record_split(VkCommandBuffer, const ColourFrame&, const Controls&, NetworkSplit&);\n    std::vector<uint32_t> split_points() const;\n" more "${text}")
+if(more STREQUAL text)
+  message(FATAL_ERROR "nr_runtime.hpp: Runtime::record is not where it was")
+endif()
+file(WRITE ${CORE}/nr_runtime.hpp "${more}")
+file(READ ${UPSTREAM}/linux/src/core/nr_runtime.cpp text)
+file(READ ${CMAKE_SOURCE_DIR}/src/core/runtime_split.inc split)
+set(at "ControlMaskResult Runtime::record_all(")
+string(REPLACE "${at}" "${split}\n${at}" more "${text}")
+if(more STREQUAL text)
+  message(FATAL_ERROR "nr_runtime.cpp: Runtime::record_all is not where it was")
+endif()
+file(WRITE ${CORE}/nr_runtime.cpp "${more}")   # includes the nr_graph.cpp beside it
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS src/core/runtime_split.inc)
+
+# Upstream's native engine: no PE code, only the Vulkan runtime and its native planner.
+add_library(nr_upstream_core STATIC
+  ${CORE}/nr_runtime.cpp
+  ${UPSTREAM}/linux/src/core/nr_wilsjo2.cpp
+  ${UPSTREAM}/linux/src/core/nr_native_plan.cpp)
+target_include_directories(nr_upstream_core PUBLIC
+  ${UPSTREAM}/toolchain/Vulkan-Headers/include
+  ${UPSTREAM}/linux/src/core)
+target_compile_options(nr_upstream_core PUBLIC ${NR_RDNA3_DEFINES})
+target_compile_options(nr_upstream_core PRIVATE -w)
+target_link_libraries(nr_upstream_core PUBLIC Vulkan::Vulkan Threads::Threads)
+
+# Benchmark: GPU cost of the upstream runtime on one repeated frame (Runtime::last_gpu_ms).
+add_executable(nr_bench tests/nr_bench.cpp)
+target_include_directories(nr_bench PRIVATE ${UPSTREAM}/linux/test)
+target_link_libraries(nr_bench PRIVATE nr_upstream_core)
+
+# The same core with the int4 layers (CC_SMALL_FP8_OPTIMIZED Ultra, SILVER_OPTIMIZED Balanced+): needs
+# VK_KHR_pipeline_binary on the device, which nrvk enables in this build.
+add_library(nr_upstream_core_int4 STATIC
+  ${CORE}/nr_runtime.cpp
+  ${UPSTREAM}/linux/src/core/nr_wilsjo2.cpp
+  ${UPSTREAM}/linux/src/core/nr_native_plan.cpp)
+target_include_directories(nr_upstream_core_int4 PUBLIC
+  ${UPSTREAM}/toolchain/Vulkan-Headers/include
+  ${UPSTREAM}/linux/src/core)
+target_compile_options(nr_upstream_core_int4 PUBLIC ${NR_RDNA3_DEFINES} -DNR_INT4=1)
+target_compile_options(nr_upstream_core_int4 PRIVATE -w)
+target_link_libraries(nr_upstream_core_int4 PUBLIC Vulkan::Vulkan Threads::Threads)
+
+add_executable(nr_bench_int4 tests/nr_bench.cpp)
+target_include_directories(nr_bench_int4 PRIVATE ${UPSTREAM}/linux/test)
+target_link_libraries(nr_bench_int4 PRIVATE nr_upstream_core_int4)
+
+# ---- libamdnr_vk.so: the C ABI (include/amdnr_vk.h) over the int4 core -------------------------------------------
+find_program(GLSLANG glslangValidator REQUIRED)
+file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/gen)
+set(AMDNR_HDR_SPV)
+foreach(pass 0 1 2)
+  set(out ${CMAKE_BINARY_DIR}/gen/amdnr_hdr${pass}_spv.h)
+  add_custom_command(OUTPUT ${out}
+    COMMAND ${GLSLANG} -V --target-env vulkan1.3 -DPASS=${pass} -I${UPSTREAM}/linux/shaders/wilsjo2 --vn amdnr_hdr${pass}_spv -o ${out}
+            ${CMAKE_SOURCE_DIR}/src/shaders/amdnr_hdr.comp
+    DEPENDS src/shaders/amdnr_hdr.comp ${UPSTREAM}/linux/shaders/wilsjo2/wilsjo2_common.glsl)
+  list(APPEND AMDNR_HDR_SPV ${out})
+endforeach()
+set(AMDNR_STEADY_SPV ${CMAKE_BINARY_DIR}/gen/amdnr_steady_spv.h)
+add_custom_command(OUTPUT ${AMDNR_STEADY_SPV}
+  COMMAND ${GLSLANG} -V --target-env vulkan1.3 --vn amdnr_steady_spv -o ${AMDNR_STEADY_SPV} ${CMAKE_SOURCE_DIR}/src/shaders/amdnr_steady.comp
+  DEPENDS src/shaders/amdnr_steady.comp)
+set(AMDNR_REUSE_SPV ${CMAKE_BINARY_DIR}/gen/amdnr_reuse_spv.h)
+add_custom_command(OUTPUT ${AMDNR_REUSE_SPV}
+  COMMAND ${GLSLANG} -V --target-env vulkan1.3 --vn amdnr_reuse_spv -o ${AMDNR_REUSE_SPV} ${CMAKE_SOURCE_DIR}/src/shaders/amdnr_reuse.comp
+  DEPENDS src/shaders/amdnr_reuse.comp)
+set(AMDNR_FOVEA_SPV)
+foreach(pass 0 1 2)
+  set(out ${CMAKE_BINARY_DIR}/gen/amdnr_fovea${pass}_spv.h)
+  add_custom_command(OUTPUT ${out}
+    COMMAND ${GLSLANG} -V --target-env vulkan1.3 -DPASS=${pass} --vn amdnr_fovea${pass}_spv -o ${out} ${CMAKE_SOURCE_DIR}/src/shaders/amdnr_fovea.comp
+    DEPENDS src/shaders/amdnr_fovea.comp)
+  list(APPEND AMDNR_FOVEA_SPV ${out})
+endforeach()
+add_library(amdnr_vk_code OBJECT src/core/amdnr_vk.cpp ${AMDNR_HDR_SPV} ${AMDNR_STEADY_SPV} ${AMDNR_REUSE_SPV} ${AMDNR_FOVEA_SPV})
+target_include_directories(amdnr_vk_code BEFORE PRIVATE ${CORE} ${CMAKE_BINARY_DIR}/gen ${CMAKE_SOURCE_DIR}/include)
+target_link_libraries(amdnr_vk_code PRIVATE nr_upstream_core_int4)
+set_target_properties(amdnr_vk_code PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
+add_library(amdnr_vk SHARED $<TARGET_OBJECTS:amdnr_vk_code>)
+target_include_directories(amdnr_vk PUBLIC ${CMAKE_SOURCE_DIR}/include)
+target_link_libraries(amdnr_vk PRIVATE nr_upstream_core_int4)
+set_target_properties(amdnr_vk PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON
+                      VERSION 0.1.0 SOVERSION 0)
+# only amdnr_* leaves the library: upstream's symbols stay inside
+target_link_options(amdnr_vk PRIVATE -Wl,--exclude-libs,ALL -Wl,--no-undefined)
+# physical-device queries go through amdnr_vk.cpp's __wrap_*: right inside a layer too
+foreach(f vkGetPhysicalDeviceProperties vkGetPhysicalDeviceProperties2 vkGetPhysicalDeviceFeatures2 vkGetPhysicalDeviceMemoryProperties
+          vkGetPhysicalDeviceQueueFamilyProperties vkGetPhysicalDeviceFormatProperties vkGetPhysicalDeviceFormatProperties2
+          vkEnumerateDeviceExtensionProperties)
+  target_link_options(amdnr_vk PRIVATE -Wl,--wrap=${f})
+  list(APPEND AMDNR_WRAPS -Wl,--wrap=${f})
+endforeach()
+
+# ---- VK_LAYER_AMDNR_neural: the library at vkQueuePresentKHR, with the menu ---------------------------------------
+set(IMGUI ${CMAKE_SOURCE_DIR}/third_party/imgui)
+if(NOT EXISTS ${IMGUI}/imgui.cpp)
+  message(FATAL_ERROR "third_party/imgui is missing: git clone --depth 1 --branch v1.93.1 https://github.com/ocornut/imgui third_party/imgui")
+endif()
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(XCB REQUIRED IMPORTED_TARGET xcb)
+pkg_check_modules(WAYLAND REQUIRED IMPORTED_TARGET wayland-client)
+pkg_get_variable(WAYLAND_PROTOCOLS wayland-protocols pkgdatadir)
+find_program(WAYLAND_SCANNER wayland-scanner REQUIRED)
+set(GEN ${CMAKE_BINARY_DIR}/gen)
+set(RELPTR ${WAYLAND_PROTOCOLS}/unstable/relative-pointer/relative-pointer-unstable-v1.xml)
+add_custom_command(OUTPUT ${GEN}/relative-pointer-client.h ${GEN}/relative-pointer.c
+  COMMAND ${WAYLAND_SCANNER} client-header ${RELPTR} ${GEN}/relative-pointer-client.h
+  COMMAND ${WAYLAND_SCANNER} private-code ${RELPTR} ${GEN}/relative-pointer.c DEPENDS ${RELPTR})
+add_executable(embed_font ${IMGUI}/misc/fonts/binary_to_compressed_c.cpp)
+add_custom_command(OUTPUT ${GEN}/roboto_font.h
+  COMMAND embed_font ${IMGUI}/misc/fonts/Roboto-Medium.ttf roboto_font > ${GEN}/roboto_font.h DEPENDS embed_font)
+set(UI_SPV)
+foreach(n 0 1 2 3)
+  add_custom_command(OUTPUT ${GEN}/ui_frag_${n}.h
+    COMMAND ${GLSLANG} -V --target-env vulkan1.3 -DSPACE=${n} --vn ui_frag_${n} -o ${GEN}/ui_frag_${n}.h ${CMAKE_SOURCE_DIR}/src/shaders/ui.frag
+    DEPENDS src/shaders/ui.frag)
+  list(APPEND UI_SPV ${GEN}/ui_frag_${n}.h)
+endforeach()
+enable_language(C)
+# One file, the library inside it: Proton's container imports a layer without looking beside it for more
+add_library(amdnr_layer SHARED $<TARGET_OBJECTS:amdnr_vk_code> src/layer/layer.cpp src/layer/menu.cpp src/layer/input.cpp ${GEN}/relative-pointer.c ${GEN}/relative-pointer-client.h
+  ${GEN}/roboto_font.h ${UI_SPV} ${IMGUI}/imgui.cpp ${IMGUI}/imgui_draw.cpp ${IMGUI}/imgui_tables.cpp ${IMGUI}/imgui_widgets.cpp
+  ${IMGUI}/backends/imgui_impl_vulkan.cpp)
+target_include_directories(amdnr_layer PRIVATE ${UPSTREAM}/toolchain/Vulkan-Headers/include ${GEN} ${IMGUI} ${IMGUI}/backends)
+target_compile_definitions(amdnr_layer PRIVATE VK_USE_PLATFORM_WAYLAND_KHR VK_USE_PLATFORM_XCB_KHR IMGUI_IMPL_VULKAN_NO_PROTOTYPES IMGUI_DISABLE_OBSOLETE_FUNCTIONS IMGUI_DISABLE_DEMO_WINDOWS)
+target_include_directories(amdnr_layer PRIVATE ${CMAKE_SOURCE_DIR}/include)
+target_link_libraries(amdnr_layer PRIVATE nr_upstream_core_int4 PkgConfig::XCB PkgConfig::WAYLAND Threads::Threads)
+set_target_properties(amdnr_layer PROPERTIES OUTPUT_NAME VkLayer_amdnr CXX_VISIBILITY_PRESET hidden C_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON
+                      BUILD_RPATH_USE_ORIGIN ON INSTALL_RPATH "$ORIGIN")
+# -Bsymbolic: a game with its own ImGui keeps to its own, and so do we
+target_link_options(amdnr_layer PRIVATE ${AMDNR_WRAPS} -Wl,--exclude-libs,ALL -Wl,--no-undefined -Wl,-Bsymbolic)
+set(AMDNR_LAYER_LIBRARY ${CMAKE_BINARY_DIR}/libVkLayer_amdnr.so)
+configure_file(src/layer/amdnr_layer.json.in ${CMAKE_BINARY_DIR}/layer/amdnr_layer.json @ONLY)
+
+# layer_test: a window (GLFW) showing a picture through a real swapchain
+find_package(glfw3 REQUIRED)
+add_executable(layer_test tests/layer_test.cpp)
+target_link_libraries(layer_test PRIVATE glfw Vulkan::Vulkan)
+
+# ---- tests --------------------------------------------------------------------------------------------------------
+add_executable(headless_test tests/headless_test.cpp)
+# nrvk.hpp (upstream's test device) with the int4 build's defines, so the device enables pipeline binaries
+target_include_directories(headless_test PRIVATE ${UPSTREAM}/toolchain/Vulkan-Headers/include ${UPSTREAM}/linux/src/core)
+target_compile_options(headless_test PRIVATE ${NR_RDNA3_DEFINES} -DNR_INT4=1)
+target_link_libraries(headless_test PRIVATE amdnr_vk Vulkan::Vulkan)
+
+add_executable(hdr_test tests/hdr_test.cpp)
+target_include_directories(hdr_test PRIVATE ${UPSTREAM}/toolchain/Vulkan-Headers/include ${UPSTREAM}/linux/src/core)
+target_compile_options(hdr_test PRIVATE ${NR_RDNA3_DEFINES} -DNR_INT4=1)
+target_link_libraries(hdr_test PRIVATE amdnr_vk Vulkan::Vulkan)
+enable_testing()
+set(AMDNR_ROOT $ENV{HOME}/.local/share/amdnr/root CACHE PATH "shader tree from tools/assemble_root.sh")
+set(AMDNR_TEST_PNG ${UPSTREAM}/docs/ngx-verification/310.9.16/renodx-style-stack/input/witcher3_1920x1080.png)
+set(AMDNR_TEST_IN ${CMAKE_BINARY_DIR}/test_1920x1200.rgba8)
+add_test(NAME prepare_input COMMAND python3 -c
+  "from PIL import Image; import numpy as np; im=Image.open('${AMDNR_TEST_PNG}').convert('RGBA').crop((96,0,1824,1080)).resize((1920,1200),Image.BICUBIC); np.asarray(im).tofile('${AMDNR_TEST_IN}')")
+set_tests_properties(prepare_input PROPERTIES FIXTURES_SETUP input)
+foreach(case "balanced;f16" "native;f16" "fast;srgb8" "high;bgra8" "fastest;rgba8")
+  list(GET case 0 preset)
+  list(GET case 1 fmt)
+  add_test(NAME headless_${preset}_${fmt} COMMAND headless_test ${AMDNR_TEST_IN} 1920 1200 --preset ${preset} --format ${fmt} --frames 3 --root ${AMDNR_ROOT})
+  set_tests_properties(headless_${preset}_${fmt} PROPERTIES FIXTURES_REQUIRED input TIMEOUT 600 RUN_SERIAL ON)
+endforeach()
+add_test(NAME golden_frame COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/golden_check.py ${CMAKE_BINARY_DIR} ${AMDNR_TEST_IN} 1920 1200 ${AMDNR_ROOT})
+set_tests_properties(golden_frame PROPERTIES FIXTURES_REQUIRED input TIMEOUT 900 RUN_SERIAL ON)
+foreach(case "pq;balanced" "pq;native" "pq2;balanced" "scrgb;balanced" "scrgb;native")
+  list(GET case 0 space)
+  list(GET case 1 preset)
+  add_test(NAME hdr_${space}_${preset} COMMAND hdr_test ${AMDNR_TEST_IN} 1920 1200 --space ${space} --preset ${preset} --root ${AMDNR_ROOT})
+  set_tests_properties(hdr_${space}_${preset} PROPERTIES FIXTURES_REQUIRED input TIMEOUT 600 RUN_SERIAL ON)
+endforeach()
