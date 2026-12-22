@@ -20,7 +20,7 @@ constexpr ImU32 kSolid = IM_COL32(16, 18, 20, 255), kBack = IM_COL32(16, 18, 20,
                 kPill = IM_COL32(43, 26, 16, 255), kHover = IM_COL32(29, 32, 36, 255), kKey = IM_COL32(36, 40, 45, 255), kWarn = IM_COL32(255, 180, 80, 255);
 constexpr float kMargin = 10.0f;   // from the screen's top and right edges, in its own pixels
 const char* const kNames[5] = {"Fastest", "Fast", "Balanced", "High", "Native"};
-const char* const kPages[5] = {"Picture", "LSFG", "HDR", "Performance", "Hotkeys"};
+const char* const kPages[6] = {"Picture", "Multi-Pass", "LSFG", "HDR", "Performance", "Hotkeys"};
 
 ImGuiKey nav_key(int c) {
     switch (c) {
@@ -79,9 +79,9 @@ static bool toggle(const char* id, bool* v, float k) {
     d->AddCircleFilled(ImVec2(*v ? p.x + size.x - 12 * k : p.x + 12 * k, p.y + 12 * k), 8.5f * k, IM_COL32_WHITE, 24);
     return hit;
 }
-static bool slider(const char* label, float* v, float lo, float hi, const char* format, float k) {
+static bool slider(const char* label, float* v, float lo, float hi, const char* format, float k, float column = 130) {
     ImGui::AlignTextToFramePadding(); text(kText, label);
-    ImGui::SameLine(130 * k);
+    ImGui::SameLine(column * k);
     char value[32]; std::snprintf(value, sizeof value, format, *v);
     const float vw = 84 * k;
     ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - vw);
@@ -195,8 +195,8 @@ bool Menu::frame(const InputFrame& in, const MenuInfo& info, Settings& s, float 
         if (down && code == s.key_menu) { open_ = !open_; cursor_ = false; bind_ = 0; compare = open_ ? compare : 0.0f; continue; }
         if (down && code == s.key_toggle) { s.on = !s.on; changed(); toast_ = open_ ? 0.0f : 2.0f; continue; }
         if (!open_) continue;
-        if (down && code == KEY_RIGHTBRACE) page_ = (page_ + 1) % 5;
-        else if (down && code == KEY_LEFTBRACE) page_ = (page_ + 4) % 5;
+        if (down && code == KEY_RIGHTBRACE) page_ = (page_ + 1) % 6;
+        else if (down && code == KEY_LEFTBRACE) page_ = (page_ + 5) % 6;
         else if (const ImGuiKey k = nav_key(code)) io.AddKeyEvent(k, down);
     }
     if (save_ > 0 && (save_ -= dt) <= 0) {
@@ -264,7 +264,7 @@ void Menu::window(const MenuInfo& i, Settings& s) {
         if (toggle("onoff", &s.on, k)) changed();
     }
     space(16); rule(); space(16);
-    if (const int hit = pills(kPages, 5, page_, k); hit >= 0) page_ = hit;
+    if (const int hit = pills(kPages, 6, page_, k); hit >= 0) page_ = hit;
     space(18);
 
     const float top = ImGui::GetCursorPosY();
@@ -297,6 +297,30 @@ void Menu::window(const MenuInfo& i, Settings& s) {
         if (slider("Compare", &p, 0, 100, p < 0.5f ? "Off" : "%.0f%%", k)) compare = std::round(p) / 100;
         muted("Compare shows the game's own picture left of the line.", small);
     } else if (page_ == 1) {
+        static const char* const kPasses[3] = {"1", "2", "3"};
+        const float col = 200;
+        const float y0 = ImGui::GetCursorPosY();
+        ImGui::SetCursorPosY(y0 + (38 * k - ImGui::GetTextLineHeight()) / 2); text(kText, "Passes");
+        ImGui::SetCursorPos(ImVec2((col + 20) * k, y0));
+        if (const int hit = pills(kPasses, 3, s.passes - 1, k); hit >= 0 && hit != s.passes - 1) { s.passes = hit + 1; changed(); }
+        ImGui::BeginDisabled(s.passes == 1);
+        const auto row = [&](const char* name, const char* id, bool* v) {
+            const float y = ImGui::GetCursorPosY(), h = 24 * k;
+            ImGui::SetCursorPosY(y + (h - ImGui::GetTextLineHeight()) / 2); text(kText, name);
+            ImGui::SetCursorPos(ImVec2(full - 20 * k - 44 * k, y));
+            if (toggle(id, v, k)) changed();
+        };
+        row("Multi-Pass Performance", "mpperf", &s.pass2_performance);
+        float p = s.pass2_strength * 100;
+        if (slider("Multi-Pass Strength", &p, 0, 100, "%.0f%%", k, col + 20)) { s.pass2_strength = std::round(p) / 100; changed(); }
+        row("Keep first pass colours", "colours", &s.pass2_colours);
+        ImGui::EndDisabled();
+        if (i.building) std::snprintf(line, sizeof line, i.running ? "Preparing, the game keeps running" : "Preparing");
+        else if (s.passes == 1) std::snprintf(line, sizeof line, "More passes add texture, light and shadow, and take more GPU time.");
+        else if (!s.on || !i.running) std::snprintf(line, sizeof line, "Turn neural rendering on to see it.");
+        else std::snprintf(line, sizeof line, s.passes == 2 ? "Pass 2 works at %u×%u. Both take %.1f ms per frame." : "Passes 2 and 3 work at %u×%u. All take %.1f ms per frame.", i.pass2_w, i.pass2_h, i.gpu_ms);
+        muted(line, small);
+    } else if (page_ == 2) {
         const std::string problem = lsfg().problem(); const bool can = problem.empty();
         const auto set = [&] { s.fg_own = true; save_fg_ = true; changed(); };
         const auto flip = [&](const char* name, const char* id, bool* v) {
@@ -331,12 +355,12 @@ void Menu::window(const MenuInfo& i, Settings& s) {
                 ImGui::PopTextWrapPos(); ImGui::PopFont();
             }
         }
-    } else if (page_ == 2) {
+    } else if (page_ == 3) {
         ImGui::AlignTextToFramePadding(); text(kText, "Signal"); ImGui::SameLine(130 * k);
         text(kText, i.signal == VK_COLOR_SPACE_HDR10_ST2084_EXT ? "HDR10" : i.hdr ? "scRGB (HDR)" : "SDR");
         if (slider("Paper white", &s.paper_white, 80, 500, "%.0f nits", k)) { s.paper_white = std::round(s.paper_white); changed(); }
         muted(i.hdr ? "Set this to the same value as the game's own paper white or menu brightness." : "Used when the game runs in HDR. It switches by itself.", small);
-    } else if (page_ == 3) {
+    } else if (page_ == 4) {
         ImGui::AlignTextToFramePadding(); text(kText, "GPU time"); ImGui::SameLine(130 * k);
         std::snprintf(line, sizeof line, i.running && s.on ? "%.1f ms" : "Not running", i.gpu_ms); text(kText, line);
         std::snprintf(line, sizeof line, "%.0f frames per second", fps_shown_);
@@ -380,7 +404,7 @@ void Menu::window(const MenuInfo& i, Settings& s) {
         const float bw = std::ceil(ImGui::CalcTextSize("Reset").x + 28 * k);
         ImGui::SetCursorPos(ImVec2(full - 20 * k - bw - 14 * k - ImGui::CalcTextSize(hint).x, y + (bh - th) / 2)); text(kMuted, hint);
         ImGui::SetCursorPos(ImVec2(full - 20 * k - bw, y));
-        if (pill("Reset", false, ImVec2(bw, bh), k)) { const Settings def; if (page_ == 1) { s.fg_multiplier = def.fg_multiplier; s.fg_flow = def.fg_flow; s.fg_performance = def.fg_performance; s.fg_own = save_fg_ = true; } else { s.quality = def.quality; s.strength = def.strength; s.steady = def.steady; s.spread = def.spread; s.foveated = def.foveated; s.paper_white = def.paper_white; compare = 0; } changed(); }
+        if (pill("Reset", false, ImVec2(bw, bh), k)) { const Settings def; if (page_ == 1) { s.passes = def.passes; s.pass2_performance = def.pass2_performance; s.pass2_strength = def.pass2_strength; s.pass2_colours = def.pass2_colours; } else if (page_ == 2) { s.fg_multiplier = def.fg_multiplier; s.fg_flow = def.fg_flow; s.fg_performance = def.fg_performance; s.fg_own = save_fg_ = true; } else { s.quality = def.quality; s.strength = def.strength; s.steady = def.steady; s.spread = def.spread; s.foveated = def.foveated; s.paper_white = def.paper_white; compare = 0; } changed(); }
         ImGui::PopFont();
     }
     space(12);

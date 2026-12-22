@@ -72,6 +72,10 @@ typedef struct AmdnrConfig {
     /* 1: foveated. The network sees the middle of the picture at the preset's detail and the borders squeezed, down to half
      * the detail at the very edge: about a quarter fewer pixels. amdnr_get_work_extent gives the squeezed size. */
     uint32_t foveated;
+    /* 2 or 3: the network runs again on its own answer, before that is enlarged: stronger texture, light and shadow. 0 or 1: once. */
+    uint32_t passes;
+    /* More passes: 0: at the first one's size; 1: at about half its pixels, for about half the added time. */
+    uint32_t pass2_performance;
 } AmdnrConfig;
 
 /* The caller's device, created on a queue family with compute and with:
@@ -136,6 +140,8 @@ typedef struct AmdnrControls {
                                * picture's motion on every frame. About half the time a frame; the change is one or two frames
                                * old. 0 or 1: a whole run every frame. The command buffers given to amdnr_record_dispatch have
                                * to be primary ones and to run in the order they were recorded in, each of them. */
+    float pass2_strength;     /* more passes: how much of what they change, 0 .. 1 */
+    float pass2_keep_colour;  /* more passes: 1: their light, shadow and texture with the first one's colours; 0: their own colours */
 } AmdnrControls;
 AmdnrResult amdnr_set_controls(AmdnrContext ctx, const AmdnrControls* controls);
 
@@ -153,6 +159,9 @@ void amdnr_get_last_gpu_split_ms(AmdnrContext ctx, float out[5]);
 
 /* The work extent the network runs at (the frame's own extent at 100 %). */
 void amdnr_get_work_extent(AmdnrContext ctx, uint32_t* width, uint32_t* height);
+
+/* The second pass's work extent; 0 x 0 with one pass. */
+void amdnr_get_pass2_extent(AmdnrContext ctx, uint32_t* width, uint32_t* height);
 
 /* The last error's description, for logs. Never null. */
 const char* amdnr_last_error(AmdnrContext ctx);

@@ -53,7 +53,7 @@ struct Swapchain {
     std::vector<Slot> slots; uint32_t family = UINT32_MAX;
     VkImage kept = VK_NULL_HANDLE; VkDeviceMemory kept_memory = VK_NULL_HANDLE;   // the game's own picture, for Compare
 };
-struct Network { AmdnrContext ctx = nullptr; uint32_t w = 0, h = 0; int quality = -1; bool foveated = false; };
+struct Network { AmdnrContext ctx = nullptr; uint32_t w = 0, h = 0; int quality = -1; bool foveated = false; int passes = 1; bool performance = false; };
 
 struct Device {
     VkDevice handle; VkPhysicalDevice physical; Instance instance; PFN_vkGetDeviceProcAddr gdpa; PFN_vkSetDeviceLoaderData set_loader_data = nullptr;
@@ -433,6 +433,7 @@ void networks(Device& d, const Swapchain& s, VkQueue q, uint32_t family) {
             d.now = d.made; d.failed = {}; d.problem.clear();
             uint32_t w, h; amdnr_get_work_extent(d.now.ctx, &w, &h);
             LOG("%s%s ready: %ux%u works at %ux%u", kQuality[d.now.quality], d.now.foveated ? ", foveated," : "", d.now.w, d.now.h, w, h);
+            if (d.now.passes > 1) { amdnr_get_pass2_extent(d.now.ctx, &w, &h); LOG("%d passes, the further ones work at %ux%u", d.now.passes, w, h); }
         } else { d.failed = d.made; d.problem = d.made_problem; LOG("cannot run: %s", d.problem.c_str()); }
         d.made = {};
     }
@@ -445,15 +446,16 @@ void networks(Device& d, const Swapchain& s, VkQueue q, uint32_t family) {
         if (idle) { amdnr_destroy(d.retired[i].first.ctx); d.retired.erase(d.retired.begin() + long(i)); } else ++i;
     }
     const Settings& t = d.settings;
-    const auto is = [&](const Network& n) { return n.w == s.extent.width && n.h == s.extent.height && n.quality == t.quality && n.foveated == t.foveated; };
+    const auto is = [&](const Network& n) { return n.w == s.extent.width && n.h == s.extent.height && n.quality == t.quality && n.foveated == t.foveated && n.passes == t.passes && (n.passes == 1 || n.performance == t.pass2_performance); };
     if (!t.on || d.busy || (d.now.ctx && is(d.now)) || is(d.failed)) return;
-    d.busy = true; d.made = {nullptr, s.extent.width, s.extent.height, t.quality, t.foveated};
+    d.busy = true; d.made = {nullptr, s.extent.width, s.extent.height, t.quality, t.foveated, t.passes, t.pass2_performance};
     d.worker = std::thread([&d, q, family] {
         static const AmdnrPreset preset[5] = {AMDNR_PRESET_FASTEST, AMDNR_PRESET_FAST, AMDNR_PRESET_BALANCED, AMDNR_PRESET_HIGH, AMDNR_PRESET_NATIVE};
         const std::string root = (data_dir() / "root").string(), weights = (data_dir() / "weights/310.9.16").string();
         AmdnrDevice v{}; v.instance = d.instance.handle; v.physical_device = d.physical; v.device = d.handle; v.queue = q; v.queue_family = family;
         v.get_instance_proc_addr = kept_proc;
         AmdnrConfig c{}; c.weights_dir = weights.c_str(); c.shaders_dir = root.c_str(); c.temporal_cadence = 1; c.preset = preset[d.made.quality]; c.foveated = d.made.foveated;
+        c.passes = uint32_t(d.made.passes); c.pass2_performance = uint32_t(d.made.performance);
         if (amdnr_create(&v, &c, d.made.w, d.made.h, &d.made.ctx) != AMDNR_OK) { d.made.ctx = nullptr; d.made_problem = amdnr_last_error(nullptr); }
         d.finished = true;
     });
@@ -486,7 +488,7 @@ bool process(Device& d, Swapchain& s, uint32_t index, VkQueue q, uint32_t family
             InputFrame in; input().poll(s.surface, in);
             MenuInfo i; i.extent = s.extent; i.space = space; i.signal = s.space; i.hdr = pq || scrgb; i.running = run; i.building = d.busy;
             i.problem = !known ? "This game's colour format isn't supported." : d.problem;
-            if (run) { i.gpu_ms = amdnr_get_last_gpu_time_ms(d.now.ctx); amdnr_get_last_gpu_split_ms(d.now.ctx, i.split); amdnr_get_work_extent(d.now.ctx, &i.work_w, &i.work_h); }
+            if (run) { i.gpu_ms = amdnr_get_last_gpu_time_ms(d.now.ctx); amdnr_get_last_gpu_split_ms(d.now.ctx, i.split); amdnr_get_work_extent(d.now.ctx, &i.work_w, &i.work_h); amdnr_get_pass2_extent(d.now.ctx, &i.pass2_w, &i.pass2_h); }
             menu = d.menu.frame(in, i, d.settings, dt);
         }
     }
@@ -508,7 +510,7 @@ bool process(Device& d, Swapchain& s, uint32_t index, VkQueue q, uint32_t family
         barrier(d, x.cmd, s.kept, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
     }
     if (run) {
-        const AmdnrControls k{d.settings.strength, d.settings.paper_white, d.settings.steady ? 1.0f : 0.0f, d.settings.spread ? 2u : 1u}; amdnr_set_controls(d.now.ctx, &k);
+        const AmdnrControls k{d.settings.strength, d.settings.paper_white, d.settings.steady ? 1.0f : 0.0f, d.settings.spread ? 2u : 1u, d.settings.pass2_strength, d.settings.pass2_colours ? 1.0f : 0.0f}; amdnr_set_controls(d.now.ctx, &k);
         AmdnrFrame f{}; f.image = x.image; f.format = s.format; f.width = s.extent.width; f.height = s.extent.height;
         f.layout_before = at; f.layout_after = VK_IMAGE_LAYOUT_GENERAL;
         f.colour_space = pq ? AMDNR_COLOUR_HDR10 : scrgb ? AMDNR_COLOUR_SCRGB : AMDNR_COLOUR_SDR;

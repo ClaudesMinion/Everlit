@@ -125,7 +125,11 @@ foreach(pass 0 1 2)
     DEPENDS src/shaders/amdnr_fovea.comp)
   list(APPEND AMDNR_FOVEA_SPV ${out})
 endforeach()
-add_library(amdnr_vk_code OBJECT src/core/amdnr_vk.cpp ${AMDNR_HDR_SPV} ${AMDNR_STEADY_SPV} ${AMDNR_REUSE_SPV} ${AMDNR_FOVEA_SPV})
+set(AMDNR_KEEP_SPV ${CMAKE_BINARY_DIR}/gen/amdnr_keep_spv.h)
+add_custom_command(OUTPUT ${AMDNR_KEEP_SPV}
+  COMMAND ${GLSLANG} -V --target-env vulkan1.3 --vn amdnr_keep_spv -o ${AMDNR_KEEP_SPV} ${CMAKE_SOURCE_DIR}/src/shaders/amdnr_keep.comp
+  DEPENDS src/shaders/amdnr_keep.comp)
+add_library(amdnr_vk_code OBJECT src/core/amdnr_vk.cpp ${AMDNR_KEEP_SPV} ${AMDNR_HDR_SPV} ${AMDNR_STEADY_SPV} ${AMDNR_REUSE_SPV} ${AMDNR_FOVEA_SPV})
 target_include_directories(amdnr_vk_code BEFORE PRIVATE ${CORE} ${CMAKE_BINARY_DIR}/gen ${CMAKE_SOURCE_DIR}/include)
 target_link_libraries(amdnr_vk_code PRIVATE nr_upstream_core_int4)
 set_target_properties(amdnr_vk_code PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
@@ -197,6 +201,12 @@ target_include_directories(headless_test PRIVATE ${UPSTREAM}/toolchain/Vulkan-He
 target_compile_options(headless_test PRIVATE ${NR_RDNA3_DEFINES} -DNR_INT4=1)
 target_link_libraries(headless_test PRIVATE amdnr_vk Vulkan::Vulkan)
 
+add_executable(chain_test tests/chain_test.cpp)
+# nrvk.hpp (upstream's test device) with the int4 build's defines, so the device enables pipeline binaries
+target_include_directories(chain_test PRIVATE ${UPSTREAM}/toolchain/Vulkan-Headers/include ${UPSTREAM}/linux/src/core)
+target_compile_options(chain_test PRIVATE ${NR_RDNA3_DEFINES} -DNR_INT4=1)
+target_link_libraries(chain_test PRIVATE amdnr_vk Vulkan::Vulkan)
+
 add_executable(hdr_test tests/hdr_test.cpp)
 target_include_directories(hdr_test PRIVATE ${UPSTREAM}/toolchain/Vulkan-Headers/include ${UPSTREAM}/linux/src/core)
 target_compile_options(hdr_test PRIVATE ${NR_RDNA3_DEFINES} -DNR_INT4=1)
@@ -221,4 +231,11 @@ foreach(case "pq;balanced" "pq;native" "pq2;balanced" "scrgb;balanced" "scrgb;na
   list(GET case 1 preset)
   add_test(NAME hdr_${space}_${preset} COMMAND hdr_test ${AMDNR_TEST_IN} 1920 1200 --space ${space} --preset ${preset} --root ${AMDNR_ROOT})
   set_tests_properties(hdr_${space}_${preset} PROPERTIES FIXTURES_REQUIRED input TIMEOUT 600 RUN_SERIAL ON)
+endforeach()
+foreach(case "2;0" "2;1" "3;0" "3;1")   # more passes, every setting changed in the middle of a run, and in HDR
+  list(GET case 0 passes)
+  list(GET case 1 perf)
+  add_test(NAME passes_${passes}_${perf} COMMAND chain_test ${AMDNR_TEST_IN} 1920 1200 --preset fast --two ${passes} --perf ${perf} --toggle 1 --frames 45 --root ${AMDNR_ROOT})
+  add_test(NAME passes_hdr_${passes}_${perf} COMMAND hdr_test ${AMDNR_TEST_IN} 1920 1200 --space pq --passes ${passes} --perf ${perf} --steady 1 --spread 2 --foveated 1 --frames 12 --root ${AMDNR_ROOT})
+  set_tests_properties(passes_${passes}_${perf} passes_hdr_${passes}_${perf} PROPERTIES FIXTURES_REQUIRED input TIMEOUT 600 RUN_SERIAL ON)
 endforeach()

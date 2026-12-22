@@ -12,7 +12,7 @@ struct MenuInfo {              // what the layer tells the menu each frame
     VkExtent2D extent{};
     int space = 0;             // ui.frag's SPACE
     VkColorSpaceKHR signal{};
-    uint32_t work_w = 0, work_h = 0;
+    uint32_t work_w = 0, work_h = 0, pass2_w = 0, pass2_h = 0;
     float gpu_ms = 0, split[5] = {};
     bool running = false, building = false, hdr = false;
     std::string problem;       // why it is not running

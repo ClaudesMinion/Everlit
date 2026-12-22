@@ -1,0 +1,17 @@
+#version 460
+// Two passes: the second one's light, shadow and texture with the first one's colours.
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0, rgba16f) uniform readonly image2D first;
+layout(set = 0, binding = 1, rgba16f) uniform image2D second;   // in place
+layout(push_constant) uniform C { float keep; float amount; } c;   // keep 1: all of the first pass's colour; amount: the second pass's strength
+void main() {
+    const ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(p, imageSize(second)))) return;
+    const vec4 a = imageLoad(first, p);
+    const vec3 b = mix(a.rgb, imageLoad(second, p).rgb, c.amount), k = vec3(0.2126, 0.7152, 0.0722);
+    const float e = 2.0 / 255.0, la = max(dot(a.rgb, k), 0.0), lb = max(dot(b, k), 0.0);
+    vec3 r = a.rgb * ((lb + e) / (la + e));
+    const float top = max(r.r, max(r.g, r.b));
+    if (top > 1.0) r = mix(r, vec3(min(lb, 1.0)), clamp((top - 1.0) / max(top - min(lb, 1.0), 1e-4), 0.0, 1.0));   // too bright for its colour: towards white
+    imageStore(second, p, vec4(mix(b, r, c.keep), a.a));
+}

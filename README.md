@@ -36,6 +36,30 @@ one environment variable: `AMDNR=1`. It has its own in-game menu, supports HDR, 
 **A new game starts with NR off.** Turn it on with Delete or in the menu; the choice is kept for that game. The other settings
 start at Fast, 100 % strength, with Half per frame, Foveated and Steady lighting on. While NR is off the network isn't loaded.
 
+### Multi-pass, for games with time to spare
+
+![NR off, 1, 2 and 3 passes](docs/images/multi-pass.jpg)
+
+On the **Multi-Pass** page the network can run two or three times, each time on its own answer: stronger skin texture, hair, light and
+shadow. It is meant for older games. The default is always 1 pass.
+
+| Setting | What it is for |
+|---|---|
+| **Passes** | 1, 2 or 3 |
+| **Multi-Pass Performance** | Runs the further passes at about half the pixels, whatever the quality. A little of what they add is lost |
+| **Multi-Pass Strength** | How much of what they add is shown, 80 % by default. Does not change the cost |
+| **Keep first pass colours** | Takes only light, shadow and texture from the further passes. Off, they wash warm light out |
+
+GPU time per frame at 2560×1600, SDR, other settings at their defaults:
+
+| Passes | | With Multi-Pass Performance |
+|---|---|---|
+| 1 | 6.5 ms | |
+| 2 | 11 ms | 9.3 ms |
+| 3 | 16 ms | 12 ms |
+
+Every pass shimmers a little more in motion and makes pure green darker.
+
 ## Speed
 
 GPU time per frame at 2560×1600, HDR, on the 8060S:

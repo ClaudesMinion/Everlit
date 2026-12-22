@@ -402,3 +402,23 @@ Upstream added it for red edges on dark skin in HL2 and KCD2: watch for those in
 - Hotkeys: Insert opens the menu, Delete turns NR on or off, Backspace steps to the next quality.
 - The menu always sits in the top-right corner of the screen, 10 px from the top and right edges.
 - Buttons are sized from their measured text, text centred, never clipped by the pill.
+
+## More passes (2026-12-22)
+
+The network can run two or three times, each time on its own answer (`AmdnrConfig.passes`, default 1). The further passes run on
+the small finished picture, before enlargement, so copies, motion and smoothing happen once. They keep the first pass's
+colours (`amdnr_keep.comp`, 0.1 ms). Fast at 2560x1600 with half per frame, foveated and steady lighting:
+
+| Passes | At the first pass's size | Multi-Pass Performance (832x512) |
+|---|---|---|
+| 1 | 6.4 ms | |
+| 2 | 11.0 ms | 9.2 ms |
+| 3 | 15.5 ms | 11.6 ms |
+
+- Multi-Pass Performance keeps 83 % (Witcher) and 87 % (Tomb Raider) of what the second pass adds and 97 % of the whole change.
+  Smaller sizes save little, a pass has a fixed cost of 1.5-2 ms: 640x400 saves 0.3 ms and keeps 66 / 77 %.
+- The cut of half per frame can fall inside the second pass. Before that, three full-size passes took 9.4 and 21.5 ms in turn;
+  now 15.4 and 15.2. The picture is the same to the bit wherever the cut is.
+- Shimmer while panning (`chain_test --pan 3`) grows with the passes. The edit is held longer (0.93, one pass 0.85), which takes back
+  part of it for at most 3 % of the detail in motion.
+- Pure green gets darker with every pass (x0.74, then x0.55), in HDR10 and scRGB alike.

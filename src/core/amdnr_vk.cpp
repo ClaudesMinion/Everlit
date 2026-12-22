@@ -18,6 +18,7 @@
 #include "amdnr_hdr2_spv.h"
 #include "amdnr_reuse_spv.h"
 #include "amdnr_steady_spv.h"
+#include "amdnr_keep_spv.h"
 
 #include "nr_log.hpp"
 #include "nr_native_plan.hpp"
@@ -197,6 +198,14 @@ struct AmdnrContext_T {
     nr::HostDevice host;
     AmdnrConfig config{};
     std::string weights_dir, root;
+    Image first;                       // two passes: the first one's picture, for its colours (amdnr_keep.comp)
+    VkImageView ke_views[2] = {};
+    VkDescriptorSetLayout ke_layout = VK_NULL_HANDLE; VkPipelineLayout ke_pipe_layout = VK_NULL_HANDLE;
+    VkPipeline ke_pipe = VK_NULL_HANDLE; VkDescriptorPool ke_pool = VK_NULL_HANDLE; VkDescriptorSet ke_set = VK_NULL_HANDLE;
+    // The cut can also be inside the second pass: `half` tells its context which part to record (1: up to the cut, the rest of
+    // its network into half_tail; 2: from there on; 0: all), `halfway` the first pass's that one is under way
+    int half = 0; VkCommandBuffer half_tail = VK_NULL_HANDLE; uint32_t half_step = 0; bool halfway = false, second_done = false; size_t own_cuts = 0;
+    AmdnrContext_T* inner = nullptr;   // the second pass, on this one's finished picture before it is enlarged
     uint32_t W = 0, H = 0, w = 0, h = 0;
     uint32_t nw = 0, nh = 0;        // what the network runs at: w x h, foveated less
     VkPhysicalDeviceMemoryProperties mem{};
@@ -205,7 +214,7 @@ struct AmdnrContext_T {
     std::unique_ptr<w2::Stage> stage;
     Image frame, proxy, work, twin, enc, edit[2];
     Image source, shown[2], kept[2][2];       // spread: the picture the network is on, the two newest answers' edits
-    AmdnrControls controls{1.0f, 203.0f, 0.0f, 0};
+    AmdnrControls controls{1.0f, 203.0f, 0.0f, 0, 1.0f, 1.0f};
     // amdnr_hdr.comp, made on the first HDR frame
     VkDescriptorSetLayout hdr_layout = VK_NULL_HANDLE;
     VkPipelineLayout hdr_pipe_layout = VK_NULL_HANDLE;
@@ -261,6 +270,7 @@ struct AmdnrContext_T {
     uint8_t phase_of[kRing] = {};       // 1, 2: the two above; 0: a whole run
     VkQueryPool queries = VK_NULL_HANDLE;
     uint64_t recorded = 0;          // dispatches recorded so far
+    float cut_gap = 0.0f;               // how uneven the cut before was
     float last_ms = 0.0f, last_frame_ms = 0.0f, split[5] = {};
     std::string error = "no error";
 
@@ -296,6 +306,8 @@ struct AmdnrContext_T {
                                                 VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
 
     void free_images() {
+        for (VkImageView& v : ke_views) { if (v) vkDestroyImageView(dev.device, v, nullptr); v = VK_NULL_HANDLE; }
+        free_image(first);
         for (VkImageView& v : hdr_views) { if (v) vkDestroyImageView(dev.device, v, nullptr); v = VK_NULL_HANDLE; }
         for (VkImageView& v : st_views) { if (v) vkDestroyImageView(dev.device, v, nullptr); v = VK_NULL_HANDLE; }
         for (VkImageView& v : fo_views) { if (v) vkDestroyImageView(dev.device, v, nullptr); v = VK_NULL_HANDLE; }
@@ -310,7 +322,7 @@ struct AmdnrContext_T {
             if (sp_memory[i]) vkFreeMemory(dev.device, sp_memory[i], nullptr);
             sp_buffers[i] = VK_NULL_HANDLE; sp_memory[i] = VK_NULL_HANDLE;
         }
-        pending = false; sp_fresh = true; answers = 0; cuts.clear(); field_age[0] = field_age[1] = 0;   // the network is made anew with these: no half run is left in it
+        pending = halfway = false; half = 0; sp_fresh = true; answers = 0; cuts.clear(); field_age[0] = field_age[1] = 0;   // the network is made anew with these: no half run is left in it
     }
     void need_network_images() {
         if (!proxy.image) proxy = make_image(w, h, kF16, kUsage);
@@ -377,6 +389,42 @@ struct AmdnrContext_T {
             wr[i] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, hdr_set[0], kUsed[i], 0, 1, type(kUsed[i]), &info[i], nullptr, nullptr};
         }
         vkUpdateDescriptorSets(v, 7, wr, 0, nullptr);
+    }
+    void need_keep() {
+        const VkDevice v = dev.device;
+        if (!ke_pipe) {
+            VkDescriptorSetLayoutBinding b[2]{};
+            for (uint32_t i = 0; i < 2; ++i) b[i] = {i, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
+            VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO}; li.bindingCount = 2; li.pBindings = b;
+            vk_check(vkCreateDescriptorSetLayout(v, &li, nullptr, &ke_layout), "vkCreateDescriptorSetLayout");
+            VkPushConstantRange pr{VK_SHADER_STAGE_COMPUTE_BIT, 0, 8};
+            VkPipelineLayoutCreateInfo pi{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+            pi.setLayoutCount = 1; pi.pSetLayouts = &ke_layout; pi.pushConstantRangeCount = 1; pi.pPushConstantRanges = &pr;
+            vk_check(vkCreatePipelineLayout(v, &pi, nullptr, &ke_pipe_layout), "vkCreatePipelineLayout");
+            VkDescriptorPoolSize ps{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 2};
+            VkDescriptorPoolCreateInfo di{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO}; di.maxSets = 1; di.poolSizeCount = 1; di.pPoolSizes = &ps;
+            vk_check(vkCreateDescriptorPool(v, &di, nullptr, &ke_pool), "vkCreateDescriptorPool");
+            VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO}; ai.descriptorPool = ke_pool; ai.descriptorSetCount = 1; ai.pSetLayouts = &ke_layout;
+            vk_check(vkAllocateDescriptorSets(v, &ai, &ke_set), "vkAllocateDescriptorSets");
+            VkShaderModuleCreateInfo mi{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO}; mi.codeSize = sizeof amdnr_keep_spv; mi.pCode = amdnr_keep_spv;
+            VkShaderModule module; vk_check(vkCreateShaderModule(v, &mi, nullptr, &module), "vkCreateShaderModule");
+            VkComputePipelineCreateInfo ci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+            ci.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+            ci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT; ci.stage.module = module; ci.stage.pName = "main"; ci.layout = ke_pipe_layout;
+            const VkResult r = vkCreateComputePipelines(v, VK_NULL_HANDLE, 1, &ci, nullptr, &ke_pipe);
+            vkDestroyShaderModule(v, module, nullptr); vk_check(r, "vkCreateComputePipelines (keep)");
+        }
+        if (first.image) return;
+        first = make_image(w, h, kF16, kUsage);
+        for (uint32_t i = 0; i < 2; ++i) {
+            VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+            vi.image = i ? work.image : first.image; vi.viewType = VK_IMAGE_VIEW_TYPE_2D; vi.format = kF16;
+            vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+            vk_check(vkCreateImageView(v, &vi, nullptr, &ke_views[i]), "vkCreateImageView");
+            const VkDescriptorImageInfo info{VK_NULL_HANDLE, ke_views[i], VK_IMAGE_LAYOUT_GENERAL};
+            const VkWriteDescriptorSet wr{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, ke_set, i, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &info, nullptr, nullptr};
+            vkUpdateDescriptorSets(v, 1, &wr, 0, nullptr);
+        }
     }
     void need_steady() {
         need_network_images();
@@ -631,7 +679,14 @@ struct AmdnrContext_T {
         buffer(sp_set, 5, sp_buffers[0]); buffer(sp_set, 6, sp_buffers[1]);
         cuts = runtime->split_points();
         if (cuts.empty()) throw Failure(AMDNR_ERROR_INTERNAL, "the network cannot be split");
-        cut = size_t(double(cuts.size()) * first_cut()); cut = std::min(cut, cuts.size() - 1);
+        own_cuts = cuts.size();
+        double more = 0.0;   // the further passes' time, the first one's network being 1
+        const auto time = [&](const AmdnrContext_T* p) { return 0.1 + 1.3 * double(p->nw) * p->nh / (double(nw) * nh); };
+        for (const AmdnrContext_T* p = inner; p; p = p->inner) more += time(p);
+        double at = first_cut() + 0.5 * more;
+        if (inner) { const std::vector<uint32_t> k = inner->runtime->split_points(); cuts.insert(cuts.end(), k.begin(), k.end()); }
+        if (inner && at >= 1.0) at = double(own_cuts) + (at - 1.0) / time(inner) * double(cuts.size() - own_cuts); else at *= double(own_cuts);
+        cut = std::min(size_t(at), cuts.size() - 1);
         cut_step = 0; cut_wait = 0; phase_ms[0] = phase_ms[1] = 0.0f;
     }
     static double first_cut() { const char* e = std::getenv("AMDNR_CUT"); return e && *e ? std::atof(e) : 0.4; }
@@ -665,9 +720,12 @@ struct AmdnrContext_T {
         const float d = phase_ms[0] - phase_ms[1];
         if (phase_ms[0] <= 0.0f || phase_ms[1] <= 0.0f || std::fabs(d) < 0.5f) return;
         const int step = d > 0.0f ? -1 : 1;
-        if (cut_step && step != cut_step) { cut_wait = 1200; cut_step = 0; return; }   // between two cuts: stay for a while
+        if (cut_step && step != cut_step) {   // between two cuts: stay at the better one for a while
+            if (std::fabs(d) > cut_gap) { cut = size_t(int64_t(cut) + step); phase_ms[0] = phase_ms[1] = 0.0f; }
+            cut_wait = 1200; cut_step = 0; return;
+        }
         if ((step < 0 && cut == 0) || (step > 0 && cut + 1 >= cuts.size())) return;
-        cut = size_t(int64_t(cut) + step); cut_step = step; cut_wait = 24;
+        cut = size_t(int64_t(cut) + step); cut_step = step; cut_gap = std::fabs(d); cut_wait = 24;
         phase_ms[0] = phase_ms[1] = 0.0f;
     }
     void hdr_pass(VkCommandBuffer cmd, uint32_t pass, const w2::Constants& k, uint32_t set = 0) {
@@ -686,6 +744,10 @@ struct AmdnrContext_T {
         if (hdr_pool) vkDestroyDescriptorPool(dev.device, hdr_pool, nullptr);
         if (hdr_pipe_layout) vkDestroyPipelineLayout(dev.device, hdr_pipe_layout, nullptr);
         if (hdr_layout) vkDestroyDescriptorSetLayout(dev.device, hdr_layout, nullptr);
+        if (ke_pipe) vkDestroyPipeline(dev.device, ke_pipe, nullptr);
+        if (ke_pool) vkDestroyDescriptorPool(dev.device, ke_pool, nullptr);
+        if (ke_pipe_layout) vkDestroyPipelineLayout(dev.device, ke_pipe_layout, nullptr);
+        if (ke_layout) vkDestroyDescriptorSetLayout(dev.device, ke_layout, nullptr);
         if (st_pipe) vkDestroyPipeline(dev.device, st_pipe, nullptr);
         if (st_pool) vkDestroyDescriptorPool(dev.device, st_pool, nullptr);
         if (st_pipe_layout) vkDestroyPipelineLayout(dev.device, st_pipe_layout, nullptr);
@@ -838,6 +900,10 @@ AMDNR_API AmdnrResult amdnr_create(const AmdnrDevice* device, const AmdnrConfig*
         g_create_error = "model_id, preset or internal_scale (0.40 .. 1.00) out of range";
         return AMDNR_ERROR_INVALID_ARGUMENT;
     }
+    if (config->passes > 3 || config->pass2_performance > 1) {
+        g_create_error = "passes (1 .. 3) or pass2_performance (0 or 1) out of range";
+        return AMDNR_ERROR_INVALID_ARGUMENT;
+    }
     auto ctx = std::make_unique<AmdnrContext_T>();
     const AmdnrResult r = guarded(nullptr, [&] {
         // Every 32nd frame the engine copies its waits' error words and logs the ones that gave up (NR_GAME_CHECK=0: not)
@@ -887,6 +953,19 @@ AMDNR_API AmdnrResult amdnr_create(const AmdnrDevice* device, const AmdnrConfig*
         ctx->release();
         return r;
     }
+    if (config->passes > 1) {
+        // At the first pass's own size, or with pass2_performance at about half its pixels (832x512 for 1152x720): the size below
+        // which the further passes lose what they add while a fixed cost keeps the time (docs/GATES.md)
+        AmdnrConfig k = *config; k.passes = 1; k.preset = AMDNR_PRESET_CUSTOM; k.internal_scale = 1.0f;
+        if (config->pass2_performance) { k.internal_scale = 0.62f; k.foveated = 1; }
+        // Each further pass works on the picture of the one before it, a third at the second's own size
+        AmdnrContext_T* at = ctx.get();
+        for (uint32_t pass = 2; pass <= config->passes; ++pass, at = at->inner, k.internal_scale = 1.0f)
+            if (const AmdnrResult r = amdnr_create(device, &k, at->w, at->h, &at->inner); r != AMDNR_OK) {
+                if (ctx->inner) amdnr_destroy(ctx->inner);
+                ctx->inner = nullptr; ctx->release(); return r;
+            }
+    }
     *out = ctx.release();
     return AMDNR_OK;
 }
@@ -894,7 +973,8 @@ AMDNR_API AmdnrResult amdnr_create(const AmdnrDevice* device, const AmdnrConfig*
 AMDNR_API AmdnrResult amdnr_resize(AmdnrContext ctx, uint32_t width, uint32_t height) {
     if (!ctx || !width || !height) return AMDNR_ERROR_INVALID_ARGUMENT;
     if (width == ctx->W && height == ctx->H) return AMDNR_OK;
-    return guarded(ctx, [&] { ctx->build(width, height); if (ctx->foveated()) ctx->need_fovea(); });
+    return guarded(ctx, [&] { ctx->build(width, height); if (ctx->foveated()) ctx->need_fovea();
+        if (ctx->inner && amdnr_resize(ctx->inner, ctx->w, ctx->h) != AMDNR_OK) throw Failure(AMDNR_ERROR_INTERNAL, "second pass: " + ctx->inner->error); });
 }
 
 AMDNR_API AmdnrResult amdnr_set_controls(AmdnrContext ctx, const AmdnrControls* k) {
@@ -905,6 +985,7 @@ AMDNR_API AmdnrResult amdnr_set_controls(AmdnrContext ctx, const AmdnrControls* 
     }
     if (k->spread > 2) { ctx->error = "spread is 0, 1 or 2"; return AMDNR_ERROR_INVALID_ARGUMENT; }
     ctx->controls = *k;
+    for (AmdnrContext_T* p = ctx->inner; p; p = p->inner) p->controls.pass2_keep_colour = k->pass2_keep_colour;
     return AMDNR_OK;
 }
 
@@ -912,10 +993,12 @@ AMDNR_API AmdnrResult amdnr_set_controls(AmdnrContext ctx, const AmdnrControls* 
 // A run's second half was recorded with the first and must run before anything else does on the network: its tile counters
 // and sync words count whole runs, so a half left out would make every later wait run to its limit - the GPU hang that
 // leaving frames out is known for. So the half is run even on a frame that has no use for it any more.
+static void network_out(AmdnrContext_T& c, VkCommandBuffer cmd, uint32_t set);
 static bool finish_run(AmdnrContext_T& c, VkCommandBuffer cmd) {
     if (!c.pending) return false;
     vkCmdExecuteCommands(cmd, 1, &c.tails[c.tail]);
-    c.pending = false;
+    c.pending = c.second_done = false;
+    if (c.halfway) { c.halfway = false; c.inner->half = 2; network_out(c, cmd, 2); c.second_done = true; }
     return true;
 }
 
@@ -940,12 +1023,39 @@ static void network_in(AmdnrContext_T& c, VkCommandBuffer cmd, nr::ColourFrame& 
 static void network_out(AmdnrContext_T& c, VkCommandBuffer cmd, uint32_t set) {
     const VkPipelineStageFlags cs = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
     const VkAccessFlags srw = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
-    if (c.foveated()) {
+    const int half = c.inner ? c.inner->half : 0;   // 2: this much was done in the frame before
+    if (half != 2 && c.foveated()) {
         barrier(cmd, c.squeezed_work.image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL, kAll, kRW, cs, VK_ACCESS_SHADER_READ_BIT);
         barrier(cmd, c.work.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL, kAll, kRW, cs, VK_ACCESS_SHADER_WRITE_BIT);
         c.fovea_pass(cmd, set);
     }
-    barrier(cmd, c.work.image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL, kAll, kRW, cs, srw);
+    if (half != 2) barrier(cmd, c.work.image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL, kAll, kRW, cs, srw);
+    if (c.inner) {
+        const float kept = std::clamp(c.controls.pass2_keep_colour, 0.0f, 1.0f), amount = std::clamp(c.controls.pass2_strength, 0.0f, 1.0f);
+        const bool mix = kept > 0.0f || amount < 1.0f;
+        if (half != 2) {   // the strength may change halfway: always kept
+            c.need_keep();
+            barrier(cmd, c.first.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, kAll, kRW, kXfer, VK_ACCESS_TRANSFER_WRITE_BIT);
+            barrier(cmd, c.work.image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, kAll, kRW, kXfer, VK_ACCESS_TRANSFER_READ_BIT);
+            copy(cmd, c.work.image, c.first.image, c.w, c.h);
+            barrier(cmd, c.work.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL, kXfer, VK_ACCESS_TRANSFER_READ_BIT, kAll, kRW);
+            barrier(cmd, c.first.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL, kXfer, VK_ACCESS_TRANSFER_WRITE_BIT, cs, VK_ACCESS_SHADER_READ_BIT);
+        }
+        AmdnrFrame f{}; f.image = c.work.image; f.format = kF16; f.width = c.w; f.height = c.h;
+        f.layout_before = f.layout_after = VK_IMAGE_LAYOUT_GENERAL;
+        const AmdnrResult second = amdnr_record_dispatch(c.inner, cmd, &f);
+        c.inner->half = 0;
+        if (second != AMDNR_OK) throw Failure(AMDNR_ERROR_INTERNAL, "second pass: " + c.inner->error);
+        if (half == 1) return;
+        if (mix) {
+            const float k[2] = {kept, amount};
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, c.ke_pipe);
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, c.ke_pipe_layout, 0, 1, &c.ke_set, 0, nullptr);
+            vkCmdPushConstants(cmd, c.ke_pipe_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, 8, k);
+            vkCmdDispatch(cmd, (c.w + 7) / 8, (c.h + 7) / 8, 1);
+            AmdnrContext_T::settle(cmd);
+        }
+    }
 }
 
 // `proxy` (this frame, TRANSFER_SRC) -> a half or a whole run; a finished one becomes the newest answer. Returns the phase.
@@ -992,7 +1102,13 @@ static uint8_t spread_run(AmdnrContext_T& c, VkCommandBuffer cmd, nr::ColourFram
         bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT; bi.pInheritanceInfo = &in;
         vk_check(vkBeginCommandBuffer(tail, &bi), "vkBeginCommandBuffer");
         nr::NetworkSplit split; split.second = tail; split.before_step = c.cuts[c.cut];
-        c.runtime->record_split(cmd, net, controls, split);
+        if (c.cut < c.own_cuts) c.runtime->record_split(cmd, net, controls, split);
+        else {   // the first pass whole and the second up to the cut
+            c.runtime->record(cmd, net, controls);
+            c.inner->half = 1; c.inner->half_tail = tail; c.inner->half_step = c.cuts[c.cut];
+            network_out(c, cmd, 2);
+            c.halfway = true;
+        }
         vk_check(vkEndCommandBuffer(tail), "vkEndCommandBuffer");
         c.tail = next; c.pending = true;
     }
@@ -1000,7 +1116,8 @@ static uint8_t spread_run(AmdnrContext_T& c, VkCommandBuffer cmd, nr::ColourFram
     c.reuse_pass(cmd, Reuse{0, int32_t(c.w), int32_t(c.h), slot, 0, 0, 0, 0.0f, 0.0f, 0, 0});
     c.now_slot = slot;
     if (finished || whole) {   // an answer: its edit, at its own frame's place
-        network_out(c, cmd, 2);
+        if (!finished || !c.second_done || whole) network_out(c, cmd, 2);
+        c.second_done = false;
         if (steady) { c.steady_passes(cmd, 1); AmdnrContext_T::settle(cmd); }
         const uint32_t i = c.answers ? c.newest ^ 1u : 0u;
         c.hdr_pass(cmd, 1, constants, 1 + i);
@@ -1020,11 +1137,13 @@ static void spread_edit(AmdnrContext_T& c, VkCommandBuffer cmd, bool sdr) {
     if (fade) c.find_motion(cmd, k, old);
     if (!still) c.find_motion(cmd, k, c.newest);
     k.still = still ? 1u : 0u; k.older = fade ? fade_share() : 0.0f;
-    static const float keep = [] { const char* e = std::getenv("AMDNR_KEEP"); return e && *e ? std::clamp(float(std::atof(e)), 0.0f, 0.9f) : 0.85f; }();
-    if (!still) { k.keep = keep; k.back = c.newest; k.step = 1.0f / float(c.answer[c.newest].age); }   // the last frame is that part of the way back
+    static const float keep = [] { const char* e = std::getenv("AMDNR_KEEP"); return e && *e ? std::clamp(float(std::atof(e)), 0.0f, 0.97f) : 0.0f; }();
+    // more passes make the detail waver more: held longer
+    const float hold = keep > 0.0f ? keep : c.inner ? 0.93f : 0.85f;
+    if (!still) { k.keep = hold; k.back = c.newest; k.step = 1.0f / float(c.answer[c.newest].age); }   // the last frame is that part of the way back
     else if (c.answers > 1 && c.answer[old].at + 1 == c.tick) {   // a run every frame: the answer before is the last frame's
         Reuse m = k; c.find_motion(cmd, m, old);
-        k.keep = keep; k.back = old; k.step = 1.0f;
+        k.keep = hold; k.back = old; k.step = 1.0f;
     }
     c.reuse_pass(cmd, k);
     // what this frame shows, for the next one
@@ -1074,7 +1193,7 @@ AMDNR_API AmdnrResult amdnr_record_dispatch(AmdnrContext ctx, VkCommandBuffer cm
         const bool steady = c.controls.steady > 0.0f;
         const bool spread = c.controls.spread == 2;
         const bool track = spread || steady;   // the edit follows the picture's motion (amdnr_reuse.comp)
-        const bool compose = c.reduced() || hdr || c.controls.strength < 1.0f || track || c.foveated();
+        const bool compose = c.reduced() || hdr || c.controls.strength < 1.0f || track || c.foveated() || c.inner;
         if (track) c.need_spread();
         collect(c);
         if (steady) c.need_steady();
@@ -1085,13 +1204,15 @@ AMDNR_API AmdnrResult amdnr_record_dispatch(AmdnrContext ctx, VkCommandBuffer cm
             { c.free_image(c.twin); c.twin = c.make_image(c.W, c.H, unorm_twin(f->format),
                                                           VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT); }
         const uint32_t slot = uint32_t(c.recorded % kRing);
-        vkCmdResetQueryPool(cmd, c.queries, kStamps * slot, kStamps);
+        const int half = c.half;
+        if (half != 2) vkCmdResetQueryPool(cmd, c.queries, kStamps * slot, kStamps);
         const auto stamp = [&](uint32_t k) {
-            vkCmdWriteTimestamp(cmd, k ? VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT : VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, c.queries, kStamps * slot + k);
+            if (half != 2 || k > 2) vkCmdWriteTimestamp(cmd, k ? VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT : VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, c.queries, kStamps * slot + k);
         };
         stamp(0);
         c.phase_of[slot] = 0;
 
+        if (half != 2) {
         // 1. the game's frame -> `frame`
         barrier(cmd, f->image, f->layout_before, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, kAll, kRW, kXfer, VK_ACCESS_TRANSFER_READ_BIT);
         barrier(cmd, c.frame.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, kAll, kRW, kXfer, VK_ACCESS_TRANSFER_WRITE_BIT);
@@ -1103,6 +1224,7 @@ AMDNR_API AmdnrResult amdnr_record_dispatch(AmdnrContext ctx, VkCommandBuffer cm
             blit(cmd, c.twin.image, c.W, c.H, c.frame.image, c.W, c.H);
         } else {
             blit(cmd, f->image, c.W, c.H, c.frame.image, c.W, c.H);
+        }
         }
 
         stamp(1);
@@ -1138,6 +1260,7 @@ AMDNR_API AmdnrResult amdnr_record_dispatch(AmdnrContext ctx, VkCommandBuffer cm
             w2::Constants constants = w2::resolve_constants(s, w2::Constants{}, !hdr, c.W, c.H, float(c.w) / float(c.W));
             if (hdr || track) constants.padding[3] = pq ? 1u : hdr ? 0u : 2u;   // amdnr_hdr.comp
             if (track) constants.model_work_scale = std::min(constants.model_work_scale, 0.999f);   // PASS 2 takes its edits, at 100 % too
+            if (half != 2) {
             if (hdr) {
                 barrier(cmd, c.frame.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL, kXfer,
                         VK_ACCESS_TRANSFER_WRITE_BIT, cs, srw);
@@ -1163,6 +1286,7 @@ AMDNR_API AmdnrResult amdnr_record_dispatch(AmdnrContext ctx, VkCommandBuffer cm
                 barrier(cmd, c.proxy.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, kXfer,
                         VK_ACCESS_TRANSFER_WRITE_BIT, kXfer, VK_ACCESS_TRANSFER_READ_BIT);
             }
+            }
             if (track) {
                 if (!hdr) for (VkImage im : {c.edit[0].image, c.edit[1].image})
                     barrier(cmd, im, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL, kAll, kRW, cs, VK_ACCESS_SHADER_WRITE_BIT);
@@ -1174,10 +1298,19 @@ AMDNR_API AmdnrResult amdnr_record_dispatch(AmdnrContext ctx, VkCommandBuffer cm
                 else barrier(cmd, c.frame.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL, kXfer, VK_ACCESS_TRANSFER_READ_BIT, cs, srw);
                 c.hdr_pass(cmd, 2, constants);
             } else {
-            finish_run(c, cmd);
-            network_in(c, cmd, net);
-            stamp(2);
-            c.runtime->record(cmd, net, controls);
+            if (half != 2) {
+                finish_run(c, cmd);
+                network_in(c, cmd, net);
+                stamp(2);
+                if (half == 1) {
+                    nr::NetworkSplit split; split.second = c.half_tail; split.before_step = c.half_step;
+                    c.runtime->record_split(cmd, net, controls, split);
+                    // the caller's image waits for the other half as it was given
+                    barrier(cmd, f->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, f->layout_after, kXfer, VK_ACCESS_TRANSFER_READ_BIT, kAll, kRW);
+                    return;
+                }
+                c.runtime->record(cmd, net, controls);
+            } else barrier(cmd, f->image, f->layout_before, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, kAll, kRW, kXfer, VK_ACCESS_TRANSFER_READ_BIT);
             stamp(3);
 
             // 3. the edge-aware resolve of (proxy, answer) onto `frame` (HDR: amdnr_hdr.comp), in place
@@ -1269,10 +1402,15 @@ AMDNR_API void amdnr_get_work_extent(AmdnrContext ctx, uint32_t* width, uint32_t
     if (height) *height = ctx ? ctx->nh : 0;
 }
 
+AMDNR_API void amdnr_get_pass2_extent(AmdnrContext ctx, uint32_t* width, uint32_t* height) {
+    amdnr_get_work_extent(ctx ? ctx->inner : nullptr, width, height);
+}
+
 AMDNR_API const char* amdnr_last_error(AmdnrContext ctx) { return ctx ? ctx->error.c_str() : g_create_error.c_str(); }
 
 AMDNR_API void amdnr_destroy(AmdnrContext ctx) {
     if (!ctx) return;
+    if (ctx->inner) amdnr_destroy(ctx->inner);
     ctx->release();
     delete ctx;
 }

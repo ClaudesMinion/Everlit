@@ -80,12 +80,13 @@ int main(int argc, char** argv) try {
     AmdnrDevice dev{}; dev.instance = ctx.instance; dev.physical_device = ctx.physical; dev.device = ctx.device; dev.queue = ctx.queue; dev.queue_family = ctx.family;
     AmdnrConfig cfg{}; cfg.weights_dir = weights.c_str(); cfg.shaders_dir = root.c_str(); cfg.temporal_cadence = 1;
     cfg.preset = arg("--preset", "balanced") == "native" ? AMDNR_PRESET_NATIVE : AMDNR_PRESET_BALANCED;
+    cfg.passes = uint32_t(std::max(1, atoi(arg("--passes", "1").c_str()))); cfg.pass2_performance = arg("--perf", "0") == "1"; cfg.foveated = arg("--foveated", "0") == "1";
     AmdnrContext nr = nullptr;
     if (amdnr_create(&dev, &cfg, W, H, &nr) != AMDNR_OK) { std::fprintf(stderr, "create: %s\n", amdnr_last_error(nullptr)); return 1; }
     AmdnrFrame f{}; f.image = image.handle; f.format = format; f.width = W; f.height = H; f.layout_before = f.layout_after = image.layout;
     f.colour_space = pq ? AMDNR_COLOUR_HDR10 : AMDNR_COLOUR_SCRGB;
     const auto run = [&](float strength) {
-        const AmdnrControls k{strength, float(paper), arg("--steady", "0") == "1" ? 1.0f : 0.0f};
+        const AmdnrControls k{strength, float(paper), arg("--steady", "0") == "1" ? 1.0f : 0.0f, uint32_t(atoi(arg("--spread", "0").c_str())), 1.0f, 1.0f};
         if (amdnr_set_controls(nr, &k) != AMDNR_OK) throw std::runtime_error(amdnr_last_error(nr));
         for (int i = 0; i < frames; ++i) {
             ctx.upload(image, up.data(), up.size());
@@ -121,7 +122,7 @@ int main(int argc, char** argv) try {
         const V3 l = mul(T709, m); const double peak = std::max({l[0], l[1], l[2]}), low = std::min({l[0], l[1], l[2]});
         std::printf("  patch %4.0f %4.0f %4.0f -> %7.1f %7.1f %7.1f nits  luminance x%.3f%s\n", patches[p][0], patches[p][1], patches[p][2], m[0], m[1], m[2], ratio,
                     p < 4 ? "" : low < -0.01 * peak ? "  wide colour kept" : "  WIDE COLOUR LOST");
-        ok &= ratio > 0.7 && ratio < 1.15 && (p < 4 || low < -0.01 * peak);
+        ok &= ratio > std::pow(0.7, cfg.passes) &&   /* each pass darkens pure green again */ ratio < 1.15 && (p < 4 || low < -0.01 * peak);
     }
     amdnr_destroy(nr);
     std::printf("%s\n", ok ? "PASS" : "FAIL");

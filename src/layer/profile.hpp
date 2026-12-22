@@ -70,6 +70,7 @@ struct Settings {
     // A new game starts with NR off: the player turns it on, and that is kept for the game
     bool enabled = true, on = false, steady = true, spread = true, foveated = true;   // spread: the network over two frames
     int quality = 1;
+    int passes = 1; bool pass2_performance = false; float pass2_strength = 0.8f; bool pass2_colours = true;   // the further passes
     float strength = 1.0f, paper_white = 203.0f;
     bool fg = false, fg_performance = true, fg_own = false;   // frame generation (lsfg.hpp); fg_own: set in our menu
     int fg_multiplier = 2; float fg_flow = 0.8f;
@@ -87,6 +88,8 @@ struct Settings {
         enabled = flag("enabled", true); on = flag("nr", on); steady = flag("steady_light", true); spread = flag("two_frames", spread); foveated = flag("foveated", foveated);
         if (const auto i = g.find("quality"); i != g.end()) for (int q = 0; q < 5; ++q) if (i->second == kQuality[q]) quality = q;
         strength = number(g, "strength", 1.0f, 0.0f, 1.0f);
+        passes = int(number(g, "passes", 1, 1, 3)); pass2_performance = flag("multi_pass_performance", false);
+        pass2_strength = number(g, "multi_pass_strength", pass2_strength, 0.0f, 1.0f); pass2_colours = flag("multi_pass_keep_colours", true);
         paper_white = number(g, "paper_white", 203.0f, 80.0f, 500.0f);
         if ((fg_own = g.count("frame_generation"))) {
             fg = flag("frame_generation", false); fg_performance = flag("fg_performance", true);
@@ -96,7 +99,7 @@ struct Settings {
         key("menu", key_menu); key("toggle", key_toggle);
     }
     bool save_game() const {
-        char n[96]; std::snprintf(n, sizeof n, "strength = %.2f\npaper_white = %.0f\n", strength, paper_white);
+        char n[256]; std::snprintf(n, sizeof n, "strength = %.2f\npaper_white = %.0f\npasses = %d\nmulti_pass_performance = %s\nmulti_pass_strength = %.2f\nmulti_pass_keep_colours = %s\n", strength, paper_white, passes, pass2_performance ? "true" : "false", pass2_strength, pass2_colours ? "true" : "false");
         char l[128] = "";
         if (fg_own) std::snprintf(l, sizeof l, "frame_generation = %s\nfg_multiplier = %d\nfg_flow_scale = %.2f\nfg_performance = %s\n", fg ? "true" : "false", fg_multiplier, fg_flow, fg_performance ? "true" : "false");
         return write_file(game_file(), "# Linux AMD NR, settings of this game (written by its menu)\nenabled = " + std::string(enabled ? "true" : "false") +
