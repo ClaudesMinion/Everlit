@@ -33,7 +33,8 @@ one environment variable: `AMDNR=1`. It has its own in-game menu, supports HDR, 
 | **Steady lighting** | Keeps the network's light from flickering, on still and moving surfaces |
 | **Compare** | A line across the screen: the game's own picture on its left |
 
-New games start with Fast, 100 % strength, and Half per frame, Foveated and Steady lighting on.
+**A new game starts with NR off.** Turn it on with Delete or in the menu; the choice is kept for that game. The other settings
+start at Fast, 100 % strength, with Half per frame, Foveated and Steady lighting on. While NR is off the network isn't loaded.
 
 ## Speed
 
@@ -81,7 +82,7 @@ To remove the layer: `tools/install_layer.sh --remove`. Weights and shaders stay
 
 ## Use
 
-Add `AMDNR=1` to the game:
+Add `AMDNR=1` to the game, start it, and press **Delete** to turn NR on:
 
 - **Steam:** launch options `AMDNR=1 %command%`
 - **Faugus, Lutris, Heroic:** the environment variable `AMDNR` with the value `1`
@@ -107,7 +108,7 @@ Your own lsfg-vk configuration is only read, never changed.
 
 ## If something is wrong
 
-- **Nothing happens:** give the first start a minute or two. Then check that the game is 64-bit and uses Vulkan or Proton, and that `AMDNR=1` reaches it.
+- **Nothing happens:** NR starts off in a new game, press Delete. Give the first start a minute or two. Then check that the game is 64-bit and uses Vulkan or Proton, and that `AMDNR=1` reaches it.
 - **Flicker or shimmer:** keep Steady lighting on. Object outlines still flicker a little.
 - **The GPU stalls:** the network's waits are limited to about 13 ms and NR turns itself off if one runs out, so a driver
   reset should not happen. If one does, please open an issue with the game's log and `journalctl -k -b`.

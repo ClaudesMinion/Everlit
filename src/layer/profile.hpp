@@ -67,7 +67,8 @@ inline bool write_file(const fs::path& p, const std::string& text) {
 inline const char* const kQuality[5] = {"fastest", "fast", "balanced", "high", "native"};
 
 struct Settings {
-    bool enabled = true, on = true, steady = true, spread = true, foveated = true;   // spread: the network over two frames
+    // A new game starts with NR off: the player turns it on, and that is kept for the game
+    bool enabled = true, on = false, steady = true, spread = true, foveated = true;   // spread: the network over two frames
     int quality = 1;
     float strength = 1.0f, paper_white = 203.0f;
     bool fg = false, fg_performance = true, fg_own = false;   // frame generation (lsfg.hpp); fg_own: set in our menu
@@ -83,7 +84,7 @@ struct Settings {
     void load() {
         const Toml g = read_toml(game_file()), c = read_toml(config_dir() / "config.toml");
         const auto flag = [&](const char* k, bool d) { const auto i = g.find(k); return i == g.end() ? d : i->second == "true"; };
-        enabled = flag("enabled", true); on = flag("nr", true); steady = flag("steady_light", true); spread = flag("two_frames", spread); foveated = flag("foveated", foveated);
+        enabled = flag("enabled", true); on = flag("nr", on); steady = flag("steady_light", true); spread = flag("two_frames", spread); foveated = flag("foveated", foveated);
         if (const auto i = g.find("quality"); i != g.end()) for (int q = 0; q < 5; ++q) if (i->second == kQuality[q]) quality = q;
         strength = number(g, "strength", 1.0f, 0.0f, 1.0f);
         paper_white = number(g, "paper_white", 203.0f, 80.0f, 500.0f);
