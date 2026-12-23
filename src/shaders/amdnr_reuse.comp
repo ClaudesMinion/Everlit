@@ -1,9 +1,11 @@
 #version 460
 // The network spread over two frames (libamdnr_vk.so): its newest finished edit, made for an earlier frame, brought to
 // where the picture is now. An edit is the lighting and colour change per pixel that amdnr_hdr.comp PASS 1 makes.
-//   pass 0: the frame's luminance at 1/2 and 1/8 of the network's size, into its slot
+//   pass 0: the frame's luminance at 1/2 and 1/8 of the network's size, into its slot; the colour of its light at 1/8
 //   pass 1: motion of 16-pixel blocks, searched at 1/8 (+-48 pixels)
-//   pass 2: motion of 8-pixel blocks at 1/2, from those, no motion and the last frame's motion
+//   pass 2: motion of 8-pixel blocks at 1/2, from those, no motion and the last frame's motion; how the light there changed
+//   pass 5 (once per answer): its edit's mean per block
+//   pass 4 (before 3): per block, from those means, how far the level of the patch around it is from what the last frame showed there
 //   pass 3: the edits fetched along the motion (the four nearest blocks' answers overlapped, each weighed by how well the
 //           luminance agrees), then drawn together with what the last frame showed there, where that is the same surface
 layout(local_size_x = 8, local_size_y = 8) in;
@@ -17,13 +19,15 @@ layout(set = 0, binding = 10) uniform sampler2D shown1;
 layout(set = 0, binding = 3, rgba16f) uniform writeonly image2D edit0;
 layout(set = 0, binding = 4, rgba16f) uniform writeonly image2D edit1;
 layout(set = 0, binding = 5, std430) buffer Lum { float lum[]; };      // 4 slots of (1/2, 1/8)
-layout(set = 0, binding = 6, std430) buffer Motion { vec4 mv[]; };     // blocks towards answer 0, answer 1, then the 16-pixel ones
+layout(set = 0, binding = 6, std430) buffer Motion { vec4 mv[]; };     // blocks towards answer 0, answer 1 (z: of the last search, what to hold; w: how well the light agrees), then the 16-pixel ones
+layout(set = 0, binding = 6, std430) buffer Packed { uvec4 packed_[]; };
 layout(push_constant) uniform C {
-    uint pass_; int w; int h; uint now; uint then; uint which; uint from; float scale; float older; uint sdr; uint still; float keep; float step_; uint back;
+    uint pass_; int w; int h; uint now; uint then; uint which; uint from; float scale; float older; uint sdr; uint still; float keep; float step_; uint back; uint tone_now; uint tone_then; uint tone_last; uint flip; uint past;
 } c;
 const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
 const float E = 1.0 / 256.0;
 shared float part[8][8];
+shared vec3 hue[8][8];
 
 ivec2 half_() { return (ivec2(c.w, c.h) + 1) / 2; }
 ivec2 eighth() { return (ivec2(c.w, c.h) + 7) / 8; }
@@ -34,6 +38,23 @@ ivec2 blocks() { return (ivec2(c.w, c.h) + 7) / 8; }
 ivec2 wide() { return (ivec2(c.w, c.h) + 15) / 16; }
 int block(uint which, ivec2 b) { const ivec2 n = blocks(); b = clamp(b, ivec2(0), n - 1); return int(which) * n.x * n.y + b.y * n.x + b.x; }
 int wideblock(ivec2 b) { const ivec2 n = wide(); b = clamp(b, ivec2(0), n - 1); return 2 * blocks().x * blocks().y + b.y * n.x + b.x; }
+// Colours of the light: 5 slots of 8-pixel blocks after the luminance. A muzzle flash is over before its answer is there, and what
+// the network takes from blue light, taken from the same wall without it, leaves the wall yellow
+int tone_at(uint s, ivec2 b) { const ivec2 n = blocks(); b = clamp(b, ivec2(0), n - 1); return slot(4u) + 3 * (int(s) * n.x * n.y + b.y * n.x + b.x); }
+vec3 tone(uint s, ivec2 b) { const int i = tone_at(s, b); return vec3(lum[i], lum[i + 1], lum[i + 2]); }
+// Per block, after the motion: 0-2 how the light changed since answer 0, answer 1, the last frame; 3, 4 (this frame's and the last one's
+// in turn) how good what is shown is; 5 the patch's level; 6, 7 the mean edit of answer 0, 1; 8, 9 of what is shown, in turn (5 on: halves)
+int plane(uint k, ivec2 b) { const ivec2 n = blocks(), w = wide(); b = clamp(b, ivec2(0), n - 1); return (2 + int(k)) * n.x * n.y + w.x * w.y + b.y * n.x + b.x; }
+void put(uint k, ivec2 b, vec4 a, vec4 r) { packed_[plane(k, b)] = uvec4(packHalf2x16(a.xy), packHalf2x16(a.zw), packHalf2x16(r.xy), packHalf2x16(r.zw)); }
+void get(uint k, vec2 p, out vec4 a, out vec4 r) {   // between the blocks' centres, p in pixels
+    const vec2 g = p / 8.0 - 0.5; const ivec2 b = ivec2(floor(g)); const vec2 f = g - vec2(b); a = vec4(0.0); r = vec4(0.0);
+    for (int i = 0; i < 4; ++i) {
+        const ivec2 o = ivec2(i & 1, i >> 1); const float w = (o.x == 1 ? f.x : 1.0 - f.x) * (o.y == 1 ? f.y : 1.0 - f.y); const uvec4 v = packed_[plane(k, b + o)];
+        a += w * vec4(unpackHalf2x16(v.x), unpackHalf2x16(v.y)); r += w * vec4(unpackHalf2x16(v.z), unpackHalf2x16(v.w));
+    }
+}
+shared vec4 sum0[64], sum1[64];
+float fit(vec4 v) { return smoothstep(0.35, 0.7, v.a); }
 
 float mine[64];
 float cost(ivec2 o, ivec2 d) {
@@ -47,6 +68,17 @@ vec3 decode(vec3 v) {
     v = clamp(v, 0.0, 1.0);
     return c.sdr != 0u ? v : mix(v / 12.92, pow((v + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), v));
 }
+// rgb: the light at block b against what it was in slot s, `m` pixels from there; a: how alike the two are
+vec4 change(uint s, ivec2 b, vec2 m) {
+    const vec2 g = m / 8.0; const ivec2 o = ivec2(floor(g)); const vec2 f = g - vec2(o);
+    const vec3 was = mix(mix(tone(s, b + o), tone(s, b + o + ivec2(1, 0)), f.x), mix(tone(s, b + o + ivec2(0, 1)), tone(s, b + o + 1), f.x), f.y) + E, is = tone(c.tone_now, b) + E;
+    const vec3 q = min(is, was) / max(is, was);
+    // A flash changes all of a place, a texture that moves only its own blocks: the mean over a wider one is held to more
+    vec3 w0 = vec3(0.0), w1 = vec3(0.0); const ivec2 to = ivec2(round(g));
+    for (int y = -3; y <= 3; y += 3) for (int x = -3; x <= 3; x += 3) { const ivec2 k = b + ivec2(x, y); w0 += tone(s, k + to); w1 += tone(c.tone_now, k); }
+    w0 = w0 / 9.0 + E; w1 = w1 / 9.0 + E; const vec3 w = min(w0, w1) / max(w0, w1);
+    return vec4(is / was, min(min(q.r, min(q.g, q.b)), mix(0.35, 0.7, smoothstep(0.65, 0.9, min(w.r, min(w.g, w.b))))));
+}
 // an edit read with a sharp cubic filter: a linear one, frame after frame, wears its detail away
 void sharp(uint which, vec2 q, vec2 size, out vec4 a, out vec3 r) {
     const vec2 b = floor(q - 0.5) + 0.5, f = q - b;
@@ -59,20 +91,26 @@ void sharp(uint which, vec2 q, vec2 size, out vec4 a, out vec3 r) {
     for (int i = 0; i < 5; ++i) { a += k[i] * light(which, at[i]); r += k[i] * rest(which, at[i]).rgb; sum += k[i]; }
     a /= sum; r /= sum;
 }
-vec2 went;   // where the last fetch() read, from its pixel
+// what to hold of the last frame's, how far its level can be trusted, how well its light agrees, 8 bits each
+float pack3(vec3 v) { const vec3 q = round(clamp(v, 0.0, 1.0) * 255.0); return q.x * 65536.0 + q.y * 256.0 + q.z; }
+vec3 unpack3(float v) { const uint q = uint(v); return vec3(q >> 16, (q >> 8) & 255u, q & 255u) / 255.0; }
+vec3 held;   // fetch(2)'s
+float fits_;  // how well the light agrees, the last fetch()'s
 float fetch(uint which, vec2 p, float l, out vec4 a, out vec3 r) {   // 2: the last frame's, a step of the way to answer `back`
     const vec2 size = vec2(c.w, c.h), g = p / 8.0 - 0.5; const ivec2 b = ivec2(floor(g)); const vec2 f = g - vec2(b);
-    a = vec4(0.0); r = vec3(0.0); float sum = 0.0, sure = 0.0; vec2 mean = vec2(0.0), least = vec2(1e9), most = vec2(-1e9);
+    a = vec4(0.0); r = vec3(0.0); float sum = 0.0, sure = 0.0; float alike = 0.0; held = vec3(0.0); vec2 mean = vec2(0.0), least = vec2(1e9), most = vec2(-1e9);
     for (int i = 0; i < 4; ++i) {
         const ivec2 o = ivec2(i & 1, i >> 1);
-        const vec2 m = which != 2u && c.still != 0u ? vec2(0.0) : mv[block(which == 2u ? c.back : which, b + o)].xy * (which == 2u ? c.step_ : 1.0), q = p + m;
+        const vec4 v = which != 2u && c.still != 0u ? vec4(0.0, 0.0, 0.0, 1.0) : mv[block(which == 2u ? c.back : which, b + o)];
+        const vec2 m = v.xy * (which == 2u ? c.step_ : 1.0), q = p + m;
         const float s = (o.x == 1 ? f.x : 1.0 - f.x) * (o.y == 1 ? f.y : 1.0 - f.y);
         const float on = all(greaterThanEqual(q, vec2(0.0))) && all(lessThanEqual(q, size)) ? 1.0 : 0.0;
         const vec4 x = light(which, q / size), y = rest(which, q / size);
         const float d = l - y.w, k = exp(-d * d * 8.0) * on, w = s * (k + 0.02);
+        if (which == 2u) held += s * unpack3(v.z); else alike += s * v.w;
         a += w * x; r += w * y.rgb; sum += w; sure += s * k; mean += s * m; least = min(least, m); most = max(most, m);
     }
-    a /= sum; r /= sum; went = mean;
+    a /= sum; r /= sum;
     if ((which == 2u || c.still == 0u) && all(lessThan(most - least, vec2(0.75)))) sharp(which, p + mean, size, a, r);   // one surface, one motion
     if (which != 2u && sure < 0.5) {   // uncovered since then: the light of the surroundings, without their detail
         vec4 x = vec4(0.0); vec3 y = vec3(0.0);
@@ -83,6 +121,14 @@ float fetch(uint which, vec2 p, float l, out vec4 a, out vec3 r) {   // 2: the l
         const float k = 1.0 - 2.0 * sure;
         a = mix(a, x, k); r = mix(r, y, k);
     }
+    if (which == 2u) alike = held.z;
+    if (alike < 0.99) {   // no more taken from a colour than is still there
+        vec3 now = vec3(0.0);
+        for (int i = 0; i < 4; ++i) { const ivec2 o = ivec2(i & 1, i >> 1); now += (o.x == 1 ? f.x : 1.0 - f.x) * (o.y == 1 ? f.y : 1.0 - f.y) * mv[plane(which, b + o)].rgb; }
+        r *= mix(min(now, 1.0), vec3(1.0), alike);
+        a.yzw *= mix(min(now / max(now.r, max(now.g, now.b)), 1.0), vec3(1.0), alike);
+    }
+    fits_ = alike;
     return sure;
 }
 
@@ -90,15 +136,16 @@ void main() {
     const ivec2 id = ivec2(gl_GlobalInvocationID.xy), l = ivec2(gl_LocalInvocationID.xy);
     if (c.pass_ == 0u) {
         const ivec2 top = ivec2(c.w, c.h) - 1, n = half_(), e = eighth();
-        float s = 0.0;
-        for (int i = 0; i < 4; ++i) s += dot(texelFetch(proxy, min(2 * id + ivec2(i & 1, i >> 1), top), 0).rgb, LUMA);
-        s *= 0.25; part[l.y][l.x] = s;
+        vec3 rgb = vec3(0.0);
+        for (int i = 0; i < 4; ++i) rgb += 0.25 * texelFetch(proxy, min(2 * id + ivec2(i & 1, i >> 1), top), 0).rgb;
+        float s = dot(rgb, LUMA); part[l.y][l.x] = s; hue[l.y][l.x] = rgb;
         if (all(lessThan(id, n))) lum[slot(c.now) + id.y * n.x + id.x] = s;
         memoryBarrierShared(); barrier();
         const ivec2 q = ivec2(gl_WorkGroupID.xy) * 2 + l;
         if (all(lessThan(l, ivec2(2))) && all(lessThan(q, e))) {
-            s = 0.0;
-            for (int y = 0; y < 4; ++y) for (int x = 0; x < 4; ++x) s += part[4 * l.y + y][4 * l.x + x];
+            s = 0.0; rgb = vec3(0.0);
+            for (int y = 0; y < 4; ++y) for (int x = 0; x < 4; ++x) { s += part[4 * l.y + y][4 * l.x + x]; rgb += hue[4 * l.y + y][4 * l.x + x]; }
+            rgb = decode(rgb / 16.0); const int at = tone_at(c.tone_now, q); lum[at] = rgb.r; lum[at + 1] = rgb.g; lum[at + 2] = rgb.b;
             lum[slot(c.now) + n.x * n.y + q.y * e.x + q.x] = s / 16.0;
         }
     } else if (c.pass_ == 1u) {
@@ -137,31 +184,67 @@ void main() {
         const float x0 = cost(o, d - ivec2(1, 0)), x1 = cost(o, d + ivec2(1, 0)), y0 = cost(o, d - ivec2(0, 1)), y1 = cost(o, d + ivec2(0, 1));
         const vec2 bend = vec2(x0 + x1, y0 + y1) - 2.0 * best;
         const vec2 fine = clamp(0.5 * vec2(x0 - x1, y0 - y1) / max(bend, vec2(1e-5)), -0.5, 0.5);
-        mv[block(c.which, id)] = vec4((vec2(d) + fine) * 2.0, best, 0.0);
-    } else {
-        if (id.x >= c.w || id.y >= c.h) return;
-        const float y = log2(dot(decode(texelFetch(proxy, id, 0).rgb), LUMA) + E);
-        vec4 a; vec3 r; fetch(c.which, vec2(id) + 0.5, y, a, r); const vec2 wa = went; vec2 wo = wa;
-        if (c.older > 0.0) { vec4 b; vec3 s; fetch(c.which ^ 1u, vec2(id) + 0.5, y, b, s); wo = went; a = mix(a, b, c.older); r = mix(r, s, c.older); }
-        if (c.keep > 0.0) {
-            vec4 b; vec3 s; const float k = c.keep * smoothstep(0.3, 0.9, fetch(2u, vec2(id) + 0.5, y, b, s));
-            // the level of a whole patch wavers too, which the eye picks up first: held for longer than the detail is
-            vec4 low = vec4(0.0); vec3 lowr = vec3(0.0);
-            if (k > 0.0) {
-                const vec2 size = vec2(c.w, c.h); float sum = 0.05;
-                const vec2 ring[8] = vec2[](vec2(5, 2), vec2(-2, 6), vec2(-7, -3), vec2(3, -8), vec2(15, -6), vec2(8, 14), vec2(-13, 10), vec2(-9, -15));
-                for (int i = 0; i < 8; ++i) {
-                    const vec2 q = vec2(id) + 0.5 + ring[i], u = (q + wa) / size, v = (q + went) / size;
-                    vec4 x = light(c.which, u), y1 = rest(c.which, u);
-                    if (c.older > 0.0) { const vec2 z = (q + wo) / size; x = mix(x, light(c.which ^ 1u, z), c.older); y1 = mix(y1, rest(c.which ^ 1u, z), c.older); }
-                    const vec4 y2 = rest(2u, v); const float d = y1.w - y2.w, on = all(greaterThan(min(u, v), vec2(0.0))) && all(lessThan(max(u, v), vec2(1.0))) ? exp(-d * d * 8.0) : 0.0;
-                    low += on * (light(2u, v) - x); lowr += on * (y2.rgb - y1.rgb); sum += on;
-                }
-                const float more = (0.95 - c.keep) * k / c.keep * (1.0 - smoothstep(0.1, 0.4, abs(low.x / sum)));
-                low *= more / sum; lowr *= more / sum;
-            }
-            a = mix(a, b, k) + low; r = mix(r, s, k) + lowr;
+        const vec2 m = (vec2(d) + fine) * 2.0;
+        const vec4 since = change(c.tone_then, id, m); const float mine_ = fit(since); float hold = 0.0;
+        mv[plane(c.which, id)] = since;
+        if (c.keep > 0.0 && c.back == c.which) {   // the last search of the frame: what to hold
+            const vec2 s = m * c.step_;
+            const vec4 last = change(c.tone_last, id, s); const float al = fit(last);
+            mv[plane(2u, id)] = last;
+            float fits = c.still != 0u ? 1.0 : mine_;
+            if (c.older > 0.0) { const float o = mv[block(c.which ^ 1u, id)].w, a = (1.0 - c.older) * (fits + 0.02), b = c.older * (o + 0.02); fits = mix(fits, o, b / (a + b)); }
+            const float good = al * (c.past != 0u ? mv[plane(3u + (c.flip ^ 1u), id + ivec2(round(s / 8.0)))].x : 1.0);
+            const float h = c.keep * good * good, k = h / (h + (1.0 - c.keep) * (fits + 0.02));   // all of what was there if the answer is another light's, none if that was
+            mv[plane(3u + c.flip, id)] = vec4(mix(fits, good, k), 0.0, 0.0, 0.0);
+            hold = pack3(vec3(k, fits * good, al));
         }
-        imageStore(edit0, id, a); imageStore(edit1, id, vec4(r, y));
+        mv[block(c.which, id)] = vec4(m, hold, mine_);
+    } else if (c.pass_ == 4u) {
+        if (any(greaterThanEqual(id, blocks()))) return;
+        const vec2 size = vec2(c.w, c.h), at = (vec2(id) + 0.5) * 8.0;
+        const vec2 wa = c.still != 0u ? vec2(0.0) : mv[block(c.which, id)].xy, wo = c.older > 0.0 ? mv[block(c.which ^ 1u, id)].xy : wa, ws = mv[block(c.back, id)].xy * c.step_;
+        vec4 low = vec4(0.0), lowr = vec4(0.0); float sum = 0.05;
+        for (int i = 0; i < 4; ++i) {
+            const vec2 q = at + vec2((i & 1) * 12 - 6, (i >> 1) * 12 - 6), u = q + wa, v = q + ws;
+            vec4 x, y1, z, y2; get(6u + c.which, u, x, y1);
+            if (c.older > 0.0) { get(6u + (c.which ^ 1u), q + wo, z, y2); x = mix(x, z, c.older); y1 = mix(y1, y2, c.older); }
+            get(8u + (c.flip ^ 1u), v, z, y2);
+            const float d = y1.w - y2.w, on = all(greaterThan(min(u, v), vec2(0.0))) && all(lessThan(max(u, v), size)) ? exp(-d * d * 8.0) : 0.0;
+            low += on * (z - x); lowr += on * (y2 - y1); sum += on;
+        }
+        put(5u, id, low / sum, lowr / sum);
+    } else if (c.pass_ == 5u) {
+        if (any(greaterThanEqual(id, blocks()))) return;
+        const vec2 size = vec2(c.w, c.h); vec4 a = vec4(0.0), r = vec4(0.0);
+        for (int i = 0; i < 16; ++i) { const vec2 u = min(vec2(8 * id + 2 * ivec2(i & 3, i >> 2) + 1), size - 0.5) / size; a += light(c.which, u); r += rest(c.which, u); }
+        put(6u + c.which, id, a / 16.0, r / 16.0);
+    } else {
+        const bool on = id.x < c.w && id.y < c.h; const uint me = gl_LocalInvocationIndex;
+        sum0[me] = vec4(0.0); sum1[me] = vec4(0.0);
+        if (on) {
+        const float y = log2(dot(decode(texelFetch(proxy, id, 0).rgb), LUMA) + E);
+        const vec2 p = vec2(id) + 0.5;
+        vec4 a; vec3 r; fetch(c.which, p, y, a, r); const float n1 = fits_;
+        if (c.older > 0.0) {
+            vec4 b; vec3 s; fetch(c.which ^ 1u, p, y, b, s);
+            const float n = (1.0 - c.older) * (n1 + 0.02), o = c.older * (fits_ + 0.02), k = o / (n + o);   // the one from this light, if only one is
+            a = mix(a, b, k); r = mix(r, s, k);
+        }
+        if (c.keep > 0.0) {
+            vec4 b; vec3 s; const float same = smoothstep(0.3, 0.9, fetch(2u, p, y, b, s)), k = held.x * same;
+            // the level of a whole patch wavers too, which the eye picks up first: held for longer than the detail is
+            vec4 low, lowr; get(5u, p, low, lowr);
+            const float more = (0.95 - c.keep) * same * held.y * (1.0 - smoothstep(0.1, 0.4, abs(low.x)));
+            a = mix(a, b, k) + more * low; r = mix(r, s, k) + more * lowr.rgb;
+        }
+        imageStore(edit0, id, a); imageStore(edit1, id, vec4(r, y)); sum0[me] = a; sum1[me] = vec4(r, y);
+        }
+        memoryBarrierShared(); barrier();   // the block's mean, for the next frame
+        if (me == 0u) {
+            vec4 a = vec4(0.0), r = vec4(0.0);
+            for (int i = 0; i < 64; ++i) { a += sum0[i]; r += sum1[i]; }
+            const ivec2 n = min(ivec2(c.w, c.h) - id, ivec2(8)); const float k = 1.0 / float(n.x * n.y);
+            put(8u + c.flip, id / 8, a * k, r * k);
+        }
     }
 }

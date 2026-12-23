@@ -2,6 +2,7 @@
 //   chain_test <in.rgba8> <W> <H> [--preset ..] [--frames N] [--two 1|2|3 passes] [--perf 0|1] [--strength2 0..1] [--full 1: whole network every frame]
 //              [--pan N: slides the picture and measures what still jumps] [--toggle 1: changes every setting mid-run] [--dump-raw out]
 //              [--steady 0|1] [--spread 1|2] [--foveated 0|1] [--dump-frames out [--last 12]: the last frames, RGBA16F]
+//              [--flash x,y: from frame 24 on a burst of blue muzzle flashes there (0..1 of the frame), HDR10 in RGBA16F; dump with --last 16]
 //              [--passes N: that many separate contexts in a row, for comparison]
 // Exit 0: the result is finite, changed, and keeps the frame's own alpha.
 #include "amdnr_vk.h"
@@ -14,6 +15,7 @@
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -31,6 +33,29 @@ float from_half(uint16_t h) {
     const int e = (h >> 10) & 0x1F, m = h & 0x3FF;
     float f = e == 0 ? std::ldexp(float(m), -24) : e == 31 ? INFINITY : std::ldexp(float(m | 0x400), e - 25);
     return (h & 0x8000) ? -f : f;
+}
+
+// The picture as an HDR10 frame (white 203 nits) with a muzzle flash of `power` at (fx, fy): blue light on what is near, a glow, a white core
+std::vector<uint8_t> flash_frame(const std::vector<uint8_t>& in, uint32_t W, uint32_t H, float fx, float fy, float power) {
+    std::vector<uint8_t> out(in.size() * 2); auto* o = reinterpret_cast<uint16_t*>(out.data());
+    float lin[256]; for (int i = 0; i < 256; ++i) { const float v = float(i) / 255.0f; lin[i] = v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f); }
+    std::vector<uint16_t> pq(65536);   // of nits, by its square root over 0 .. 2000
+    for (int i = 0; i < 65536; ++i) { const float s = float(i) / 65535.0f, y = std::pow(s * s * 0.2f, 2610.0f / 16384.0f); pq[size_t(i)] = to_half(std::pow((0.8359375f + 18.8515625f * y) / (1.0f + 18.6875f * y), 78.84375f)); }
+    const auto rows = [&](uint32_t y0, uint32_t y1) {
+        for (uint32_t y = y0; y < y1; ++y) for (uint32_t x = 0; x < W; ++x) {
+            const size_t i = 4 * (size_t(y) * W + x);
+            const float dx = (float(x) - fx * float(W)) / float(H), dy = (float(y) - fy * float(H)) / float(H), d = dx * dx + dy * dy;
+            const float light = power * 6.0f / (1.0f + d * 90.0f), glow = power * 0.05f * std::exp(-d * 40.0f), core = d < 0.0016f * power ? 4.0f * power : 0.0f;
+            const float tint[3] = {0.35f, 0.45f, 1.0f}; float c[3];
+            for (int k = 0; k < 3; ++k) c[k] = 203.0f * (lin[in[i + size_t(k)]] * (1.0f + light * tint[k]) + glow * tint[k] + core);
+            const float m[3] = {0.6274f * c[0] + 0.3293f * c[1] + 0.0433f * c[2], 0.0691f * c[0] + 0.9195f * c[1] + 0.0114f * c[2], 0.0164f * c[0] + 0.0880f * c[1] + 0.8956f * c[2]};
+            for (int k = 0; k < 3; ++k) o[i + size_t(k)] = pq[size_t(std::fmin(1.0f, std::sqrt(m[k] / 2000.0f)) * 65535.0f)];
+            o[i + 3] = 0x3C00;
+        }
+    };
+    std::vector<std::thread> t; for (uint32_t k = 0; k < 8; ++k) t.emplace_back(rows, H * k / 8, H * (k + 1) / 8);
+    for (std::thread& k : t) k.join();
+    return out;
 }
 
 std::string arg(int argc, char** argv, const char* name, const char* def) {
@@ -77,6 +102,9 @@ int main(int argc, char** argv) try {
         if (format == VK_FORMAT_B8G8R8A8_UNORM)
             for (size_t i = 0; i < upload.size(); i += 4) std::swap(upload[i], upload[i + 2]);
     }
+    float fx = 0, fy = 0; const bool flash = f16 && std::sscanf(arg(argc, argv, "--flash", "").c_str(), "%f,%f", &fx, &fy) == 2;
+    std::vector<uint8_t> lit[2];
+    if (flash) { upload = flash_frame(input, W, H, fx, fy, 0.0f); lit[0] = flash_frame(input, W, H, fx, fy, 1.0f); lit[1] = flash_frame(input, W, H, fx, fy + 0.01f, 0.5f); }
     ctx.upload(image, upload.data(), upload.size());
 
     AmdnrDevice dev{};
@@ -115,6 +143,7 @@ int main(int argc, char** argv) try {
     AmdnrFrame frame{};
     frame.image = image.handle; frame.format = format; frame.width = W; frame.height = H;
     frame.layout_before = image.layout; frame.layout_after = image.layout;
+    if (flash) frame.colour_space = AMDNR_COLOUR_HDR10;
     std::vector<float> times;
     const int pan = atoi(arg(argc, argv, "--pan", "0").c_str());   // the picture slides this many pixels a frame
     std::vector<float> before[2]; std::vector<uint32_t> hist(2048); double shimmer = 0; int64_t seen = 0;
@@ -128,15 +157,18 @@ int main(int argc, char** argv) try {
             if (i == 17 && (amdnr_resize(nr, W / 2, H / 2) != AMDNR_OK || amdnr_resize(nr, W, H) != AMDNR_OK)) { std::fprintf(stderr, "resize: %s\n", amdnr_last_error(nr)); return 1; }
         } else if (arg(argc, argv, "--toggle", "0") == "1") amdnr_set_controls(nr, &k0);
         // each frame processes the original again
+        static constexpr char kBurst[] = "A..BB..A.B......";   // 16 frames, `.` between the shots
+        const char shot = flash && i >= 24 ? kBurst[(i - 24) % 16] : '.';
+        const std::vector<uint8_t>& scene = shot == '.' ? upload : lit[shot == 'B'];
         if (pan) {
             const size_t px = upload.size() / (size_t(W) * H), s = size_t(i * pan) % (W / 4);
-            for (size_t y = 0; y < H; ++y) std::memcpy(&moved[y * W * px], &upload[(y * W + s) * px], (W - s) * px);
+            for (size_t y = 0; y < H; ++y) std::memcpy(&moved[y * W * px], &scene[(y * W + s) * px], (W - s) * px);
             ctx.upload(image, moved.data(), moved.size());
         } else if (arg(argc, argv, "--shifts", "0") == "1") {   // the picture at nine places, 0..2 pixels right and down
             const size_t px = upload.size() / (size_t(W) * H), sx = size_t(i % 3), sy = size_t(i / 3 % 3);
             for (size_t y = 0; y + sy < H; ++y) std::memcpy(&moved[y * W * px], &upload[((y + sy) * W + sx) * px], (W - sx) * px);
             ctx.upload(image, moved.data(), moved.size());
-        } else if (i) ctx.upload(image, upload.data(), upload.size());
+        } else if (i) ctx.upload(image, scene.data(), scene.size());
         for (int k = 0; k < passes; ++k) {   // each pass takes the one before's finished picture
         ctx.one_shot([&](VkCommandBuffer cmd) { r = amdnr_record_dispatch(chain[k], cmd, &frame); });
         if (r != AMDNR_OK) { std::fprintf(stderr, "record: %d %s\n", int(r), amdnr_last_error(nr)); return 1; }

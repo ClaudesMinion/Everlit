@@ -470,3 +470,72 @@ code froze there once its build was held up by 100 ms, and paused for 860 ms wit
 
 In the game with the fix (HDR10, 2560x1600, about 5 minutes): through the switch and four changes of quality, no failed wait, no GPU
 error. The user played on Fast, Foveated, Steady and A third: no complaints, and the flicker on siding and beams is gone.
+
+### Looked for more the same day, nothing kept (2026-12-23)
+
+2560x1600; "match" as above, tuning set [unseen set].
+
+- **Foveation squeezed harder** at a fixed network size (1088x672, so equal cost; picture 1088x672 .. 1600x1000): the middle rises from 66 to
+  70 % on the tuning set but goes from 84 to 83 % on the unseen one, the whole frame stays at 57-61 [69-74] %. Against the same network size without
+  foveation (57.5 [72.6] %) today's shape is worth +6.5 [+4.5] points in the middle and about nothing over the whole frame.
+- **Weaker strength at small sizes:** about 30 of the 42 points missing at Fast, Foveated are broad light (32-pixel means), 12 detail. A strength of 0.7-0.85
+  scores higher, but mostly by averaging: on the unseen set the change is as strong as native's (1.00-1.03).
+- **Compose, texels read once per 8 x 8 group:** byte-identical, no faster. It takes 0.38 ms, and that is arithmetic.
+- **Carrying the edit** takes 0.57 ms, 1.03 ms on frames that fade: motion search 0.07-0.17, holding patch levels (8 taps) 0.17-0.33, the rest
+  the fetches. Left alone: those taps are what keeps siding and beams still.
+- **Upstream z1e.8's exact variants** (wave ID shared; that plus striped LDS), three alternating rounds: byte-identical, under 1 % either way. Its
+  "compact" attention is what this build has already.
+
+### The score in two: missing and wrong (2026-12-23)
+
+`size_test` now splits what the match lacks. Per pixel, with a = the share of native's change that is there: *missing* is (1 - a)^2 of it while a < 1,
+everything else is *wrong* (too much, another colour, the other way). match + missing + wrong = 100. Missing makes the effect milder; wrong can show.
+2560x1600, tuning set [unseen set], in %; middle = the central 40 x 40 %, rest = all outside it.
+
+| picture, network | match | missing | wrong | middle: match, wrong | rest: match |
+|---|---|---|---|---|---|
+| 1344x832, 1088x672 (Fast, Foveated) | 58.6 [71.2] | 12.7 [13.2] | 28.7 [15.6] | 65.7 [84.4], 20.9 [7.9] | 56.7 [67.2] |
+| 1344x832, 1136x704 | 57.4 [71.1] | 11.0 [11.2] | 31.5 [17.6] | 63.5 [84.1], 25.2 [9.5] | 55.9 [67.2] |
+| 1344x832, 1152x720 | 49.8 [67.6] | 8.7 [9.0] | 41.5 [23.4] | 57.6 [79.7], 33.6 [15.1] | 47.8 [63.8] |
+| 1344x832, 1232x768 | 54.4 [71.7] | 8.5 [8.2] | 37.1 [20.2] | 57.3 [79.4], 34.0 [15.5] | 53.6 [69.3] |
+| 1344x832, 1248x784 | 65.5 [77.5] | 9.2 [8.9] | 25.4 [13.6] | 66.5 [85.4], 23.3 [9.1] | 65.2 [75.0] |
+| 1344x832 (Fast) | 72.1 [80.7] | 10.1 [10.3] | 17.8 [9.1] | 73.3 [86.4], 15.0 [6.2] | 71.8 [78.9] |
+
+- **A milder squeeze is dropped:** sizes between today's and plain Fast's are wrong more often, in the middle too, or cost nearly what plain Fast does.
+- Plain Fast with A third against Foveated with Half, panning 3 and 12 px a frame: 5.3 against 4.7 ms, slowest 5 % 5.4 against 4.8; the
+  carried edit matches more (83-91 against 75-84 %), patches move no more, fine shimmer +7 and -5 % at 3 px, +9 % at 12 px.
+- 1216x736 and 1216x768 (no zero padding) collapse to 12 % and below, as item 3 says; the presets cannot pick them, AMDNR_WORK_SIZE can.
+
+## A muzzle flash no longer leaves its colour behind (2026-12-23)
+
+Seen in a recorded play session (Gears of War: E-Day, HDR10): yellow-green traces on dark walls after blue shots, with Half and A third.
+An edit made for a frame lit by the flash was laid on the same wall without it; the match went by luminance, in which blue weighs 7 %, and
+the holding of the last frame's edit kept the mistake for many frames. Now the colour of the light is kept per 8-pixel block and compared
+between the frame an answer was made for, the last frame and this one: what does not fit is held back, what fitted before stays.
+
+Bench: `chain_test --flash x,y` (two bursts of shots over a recorded frame), wrong colour against the full network, Fast, not foveated.
+
+| scene, setting | between shots, before / after | clearly wrong pixels | 3-6 frames after the burst |
+| --- | --- | --- | --- |
+| g1 All | 0.36 / 0.31 | 0 | 0.35 / 0.30 |
+| g1 Half | 0.65 / 0.48 | | 0.73 / 0.47 |
+| g1 A third | 0.64 / 0.49 | | 0.92 / 0.48 |
+| g2 All | 0.66 / 0.37 | 0.43 / 0.00 % | 0.62 / 0.36 |
+| g2 Half | 1.57 / 0.83 | 4.89 / 0.12 % | 1.96 / 0.72 |
+| g2 A third | 1.56 / 0.84 | 5.52 / 0.12 % | 2.63 / 0.77 |
+
+Not cured: the shots themselves. A flash of one or two frames is gone before its answer exists, so on Half and A third it shows with the
+edit of the wall without it (g2: 1.60 and 1.42 against 0.53 on All).
+
+The first version cost 0.4 ms: eight samples per block around each block pulled nearly all of six full-size images through memory. The mean
+edit per block is now kept in small tables (the last frame's falls out of the pass that writes it, an answer's is made once). Fast + Foveated,
+2560x1600, panning: Half 5.51 -> 5.49 ms, A third 4.99 -> 5.05 ms. Edit kept: within 0.2 points everywhere, still and panning at 3 and 12
+pixels a frame. Patch wobble: the same on one picture, up to 0.004 more on the other (0.026 -> 0.030, pan 12, Half + Foveated).
+
+Second round, after a play session with the fix (12:20, Fast + Half + Foveated on, then NR off, same wall): the blobs are gone, but after a shot
+the wall stayed up to 14 % short of blue and took about a third of a second to come back (NR off: 2-3 frames). A stricter limit cured it but
+doubled the wobble of a pan (0.030 -> 0.062), moving texture passing for light. Now the mean over 7x7 blocks decides, held to more (0.65-0.9):
+settled colour error g2 Half 0.72 -> 0.42, A third 0.77 -> 0.48, All 0.31; patch wobble within 0.001 of the first round's; time the same (5.47, 5.02 ms).
+
+How much NR changes a picture (Fast + Foveated, one frame, mean CIE76 difference / share of pixels over 2.3): six Gears frames with NR off in the
+recording (SDR copy) 0.85-1.55 / 4-18 %; Tomb Raider bridge 3.97 / 83 %; Witcher 3 faces 3.37 / 38 %. Native changes the Gears frames no more (0.80-1.10).

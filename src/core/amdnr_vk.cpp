@@ -293,9 +293,10 @@ struct AmdnrContext_T {
     uint32_t tail = 0;                  // the newest recorded one
     uint32_t pending = 0;               // this many have not run: nothing else may run on this network before they have
     bool sp_fresh = true;               // `kept` has no layout yet
-    struct Answer { uint32_t slot = 0; uint64_t at = 0; uint32_t age = 0; bool field = false; } coming, answer[2];
+    struct Answer { uint32_t slot = 0; uint64_t at = 0; uint32_t age = 0; bool field = false; uint32_t tone = 0; bool mean = false; } coming, answer[2];   // tone: where its frame's light is
     uint64_t field_at[2] = {}; uint32_t field_age[2] = {};   // when each motion buffer was written, and how many frames back it points   // age: the motion field's
-    uint32_t answers = 0, newest = 0, now_slot = 0;
+    uint32_t answers = 0, newest = 0, now_slot = 0, now_tone = 0, last_tone = 0;
+    uint64_t held_at = 0;               // the frame that last wrote how good what it showed was
     uint64_t tick = 0;
     std::chrono::steady_clock::time_point sp_last{};
     std::vector<uint32_t> cuts;         // the steps the network can be cut before
@@ -677,7 +678,7 @@ struct AmdnrContext_T {
         for (auto& k : kept) for (Image& e : k) if (!e.image) e = make_image(w, h, kF16, kUsage);
         for (Image& e : shown) if (!e.image) e = make_image(w, h, kF16, kUsage);
         const VkDeviceSize blocks = VkDeviceSize((w + 7) / 8) * ((h + 7) / 8);
-        const VkDeviceSize bytes[2] = {16 * (VkDeviceSize((w + 1) / 2) * ((h + 1) / 2) + blocks), 16 * (2 * blocks + VkDeviceSize((w + 15) / 16) * ((h + 15) / 16))};
+        const VkDeviceSize bytes[2] = {16 * (VkDeviceSize((w + 1) / 2) * ((h + 1) / 2) + blocks) + 5 * 12 * blocks, 16 * (12 * blocks + VkDeviceSize((w + 15) / 16) * ((h + 15) / 16))};
         for (uint32_t i = 0; i < 2; ++i) {
             if (sp_memory[i]) continue;
             VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO}; bi.size = bytes[i]; bi.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
@@ -745,13 +746,13 @@ struct AmdnrContext_T {
         cut = std::min(cut, cuts.size() - 1); thirds = false;
     }
     static double first_cut() { const char* e = std::getenv("AMDNR_CUT"); return e && *e ? std::atof(e) : 0.4; }
-    struct Reuse { uint32_t pass; int32_t w, h; uint32_t now, then, which, from; float scale, older; uint32_t sdr, still; float keep = 0.0f, step = 0.0f; uint32_t back = 0; };
+    struct Reuse { uint32_t pass; int32_t w, h; uint32_t now, then, which, from; float scale, older; uint32_t sdr, still; float keep = 0.0f, step = 0.0f; uint32_t back = 0, tone_now = 0, tone_then = 0, tone_last = 0, flip = 0, past = 0; };
     static void settle(VkCommandBuffer cmd) {   // one compute pass before the next
         const VkMemoryBarrier b{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT};
         vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &b, 0, nullptr, 0, nullptr);
     }
     void reuse_pass(VkCommandBuffer cmd, const Reuse& k) {
-        static constexpr uint32_t size[4] = {16, 128, 64, 8};
+        static constexpr uint32_t size[6] = {16, 128, 64, 8, 64, 64};
         const uint32_t g = size[k.pass];
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, sp_pipe);
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, sp_pipe_layout, 0, 1, &sp_set[flip], 0, nullptr);
@@ -764,7 +765,7 @@ struct AmdnrContext_T {
         Answer& a = answer[i];
         const uint32_t age = uint32_t(tick - a.at);
         const uint32_t from = a.field ? i : i ^ 1;
-        k.which = i; k.then = a.slot; k.from = from; k.scale = field_age[from] && tick - field_at[from] <= 1 ? float(age) / float(field_age[from]) : 0.0f;
+        k.which = i; k.then = a.slot; k.tone_then = a.tone; k.from = from; k.scale = field_age[from] && tick - field_at[from] <= 1 ? float(age) / float(field_age[from]) : 0.0f;
         k.pass = 1; reuse_pass(cmd, k);
         k.pass = 2; reuse_pass(cmd, k);
         a.age = age; a.field = true; field_age[i] = age; field_at[i] = tick;
@@ -1144,7 +1145,7 @@ static void network_out(AmdnrContext_T& c, VkCommandBuffer cmd, uint32_t set) {
 
 // `proxy` (this frame, TRANSFER_SRC) -> a half or a whole run; a finished one becomes the newest answer. Returns the phase.
 static uint8_t spread_run(AmdnrContext_T& c, VkCommandBuffer cmd, nr::ColourFrame net, const nr::Controls& controls,
-                          const w2::Constants& constants, bool steady, uint32_t spread) {
+                          const w2::Constants& constants, bool steady, uint32_t spread, bool sdr) {
     using Reuse = AmdnrContext_T::Reuse;
     const VkPipelineStageFlags cs = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
     const VkAccessFlags srw = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
@@ -1168,12 +1169,19 @@ static uint8_t spread_run(AmdnrContext_T& c, VkCommandBuffer cmd, nr::ColourFram
         return false;
     };
     while (taken(slot)) ++slot;
+    c.last_tone = c.now_tone; c.now_tone = 0;   // the last frame's stays too: what it showed is compared with this one
+    const auto held = [&](uint32_t s) {
+        if (s == c.last_tone || (busy && c.coming.tone == s)) return true;
+        for (uint32_t i = 0; i < c.answers; ++i) if (c.answer[c.newest ^ i].tone == s) return true;
+        return false;
+    };
+    while (held(c.now_tone)) ++c.now_tone;
     const auto start = [&] {   // `proxy` -> `source` and the network's own
         barrier(cmd, c.source.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, kAll, kRW, kXfer, VK_ACCESS_TRANSFER_WRITE_BIT);
         copy(cmd, c.proxy.image, c.source.image, c.w, c.h);
         network_in(c, cmd, net);
         barrier(cmd, c.source.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL, kXfer, VK_ACCESS_TRANSFER_WRITE_BIT, cs, VK_ACCESS_SHADER_READ_BIT);
-        c.coming = {slot, c.tick, 0, false};
+        c.coming = {slot, c.tick, 0, false, c.now_tone};
     };
     uint8_t phase = finished ? 2 : between ? 3 : 1;
     if (whole) {
@@ -1205,7 +1213,8 @@ static uint8_t spread_run(AmdnrContext_T& c, VkCommandBuffer cmd, nr::ColourFram
         c.tail = thirds ? last : next; c.pending = thirds ? 2 : 1;
     }
     barrier(cmd, c.proxy.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL, kXfer, VK_ACCESS_TRANSFER_READ_BIT, cs, VK_ACCESS_SHADER_READ_BIT);
-    c.reuse_pass(cmd, Reuse{0, int32_t(c.w), int32_t(c.h), slot, 0, 0, 0, 0.0f, 0.0f, 0, 0});
+    Reuse light{0, int32_t(c.w), int32_t(c.h), slot, 0, 0, 0, 0.0f, 0.0f, sdr ? 1u : 0u, 0}; light.tone_now = c.now_tone;
+    c.reuse_pass(cmd, light);
     c.now_slot = slot;
     if (finished || whole) {   // an answer: its edit, at its own frame's place
         if (!finished || !c.second_done || whole) network_out(c, cmd, 2);
@@ -1226,16 +1235,18 @@ static void spread_edit(AmdnrContext_T& c, VkCommandBuffer cmd, bool sdr) {
     Reuse k{3, int32_t(c.w), int32_t(c.h), c.now_slot, 0, c.newest, 0, 0.0f, 0.0f, sdr ? 1u : 0u, 0};
     const uint32_t old = c.newest ^ 1u;
     const bool still = c.answer[c.newest].at == c.tick, fade = !still && c.answers > 1 && !c.answer[c.newest].field;
-    if (fade) c.find_motion(cmd, k, old);
-    if (!still) c.find_motion(cmd, k, c.newest);
-    k.still = still ? 1u : 0u; k.older = fade ? fade_share() : 0.0f;
+    k.still = still ? 1u : 0u; k.older = fade ? fade_share() : 0.0f; k.tone_now = c.now_tone; k.tone_last = c.last_tone; k.flip = c.flip; k.past = c.tick > 1 && c.held_at + 1 == c.tick ? 1u : 0u;
     static const float keep = [] { const char* e = std::getenv("AMDNR_KEEP"); return e && *e ? std::clamp(float(std::atof(e)), 0.0f, 0.97f) : 0.0f; }();
     // more passes make the detail waver more: held longer
     const float hold = keep > 0.0f ? keep : c.inner ? 0.93f : c.thirds && c.controls.spread == 3 ? 0.87f : 0.85f;
-    if (!still) { k.keep = hold; k.back = c.newest; k.step = 1.0f / float(c.answer[c.newest].age); }   // the last frame is that part of the way back
-    else if (c.answers > 1 && c.answer[old].at + 1 == c.tick) {   // a run every frame: the answer before is the last frame's
-        Reuse m = k; c.find_motion(cmd, m, old);
-        k.keep = hold; k.back = old; k.step = 1.0f;
+    if (!still) { k.keep = hold; k.back = c.newest; k.step = 1.0f / float(c.tick - c.answer[c.newest].at); }   // the last frame is that part of the way back
+    else if (c.answers > 1 && c.answer[old].at + 1 == c.tick) { k.keep = hold; k.back = old; k.step = 1.0f; }   // a run every frame: the answer before is the last frame's
+    if (fade || (still && k.keep > 0.0f)) c.find_motion(cmd, k, old);
+    if (!still) c.find_motion(cmd, k, c.newest);
+    if (k.keep > 0.0f) {
+        Reuse m = k; m.pass = 5;
+        for (const uint32_t i : {c.newest, old}) if (!c.answer[i].mean && (i == c.newest || k.older > 0.0f)) { m.which = i; c.reuse_pass(cmd, m); c.answer[i].mean = true; }
+        m.which = k.which; m.pass = 4; c.reuse_pass(cmd, m); c.held_at = c.tick;
     }
     c.reuse_pass(cmd, k);   // the next frame reads it where it is: `flip` changes
 }
@@ -1384,7 +1395,7 @@ AMDNR_API AmdnrResult amdnr_record_dispatch(AmdnrContext ctx, VkCommandBuffer cm
             if (track) {
                 stamp(2);
                 c.flip ^= 1;
-                c.phase_of[slot] = spread_run(c, cmd, net, controls, constants, steady, spread);
+                c.phase_of[slot] = spread_run(c, cmd, net, controls, constants, steady, spread, !hdr);
                 stamp(3);
                 spread_edit(c, cmd, !hdr);
                 if (hdr) barrier(cmd, frame.image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL, cs, srw, cs, srw);

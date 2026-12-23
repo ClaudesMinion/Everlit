@@ -1,9 +1,11 @@
 // size_test: how close to the native answer the network comes at given work extents, over several pictures, and its time.
 //   size_test <W> <H> <pictures, comma separated: W x H RGBA8> < lines "WxH [NWxNH]"   work extent, foveated extent
-// Prints per line: the extents, median GPU ms of a whole frame, all pictures together, their middles together, mean and worst share of native's change, then each picture's.
+// Prints per line: the extents, median GPU ms of a whole frame, the share of native's change over all pictures, what is missing of it and
+// what is wrong, the pictures' middles, mean and worst, pixels wrong enough to see, then each picture's match/such pixels.
 #include "amdnr_vk.h"
 #include "nrvk.hpp"
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -11,6 +13,7 @@
 #include <iterator>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 int main(int argc, char** argv) try {
@@ -60,16 +63,33 @@ int main(int argc, char** argv) try {
         if (k < 2) continue;
         if (k < 4) { nw = w; nh = h; }
         const auto out = run(AMDNR_MODEL_OPT_ULTRA, w, h, nw, nh, ms);
-        std::string each; double mean = 0, worst = 1e9, all = 0, base = 0, me = 0, mb = 0;
-        for (size_t i = 0; i < in.size(); ++i) {
-            double e = 0, b = 0;
-            for (size_t p = 0; p < n; ++p) { if (p % 4 == 3) continue; const double r = double(ref[i][p]) - in[i][p], d = double(out[i][p]) - ref[i][p]; e += d * d; b += r * r;
+        if (const char* dir = std::getenv("SIZE_TEST_DUMP")) for (size_t i = 0; i < in.size(); ++i)   // each answer, W x H RGBA8
+            std::ofstream(std::string(dir) + "/" + std::to_string(w) + "_" + std::to_string(nw) + "_" + std::to_string(i), std::ios::binary).write(reinterpret_cast<const char*>(out[i].data()), std::streamsize(n));
+        // Of native's change: what is missing, and what is there that native does not do (too much of it, another colour, the other
+        // way). Per pixel, with a = the share of native's change that is there: missing (1 - a)^2 below 1, all else wrong. The two
+        // and the match add up to 100. loud: pixels wrong by more than 8 codes of 255.
+        struct Score { double e = 0, b = 0, me = 0, mb = 0, mm = 0, mw = 0, miss = 0, wrong = 0, loud = 0; };
+        std::vector<Score> got(in.size()); std::vector<std::thread> work; std::atomic<size_t> next{0};
+        for (int k = 0; k < 8; ++k) work.emplace_back([&] { for (size_t i; (i = next++) < in.size();) {
+            Score& s = got[i];
+            for (size_t p = 0; p < n; p += 4) {
+                double rr = 0, dr = 0, ee = 0;
+                for (int c = 0; c < 3; ++c) { const double r = double(ref[i][p + c]) - in[i][p + c], d = double(out[i][p + c]) - in[i][p + c]; rr += r * r; dr += d * r; ee += (d - r) * (d - r); }
+                const double a = rr > 0 ? dr / rr : 1.0, miss = a >= 1 ? 0.0 : a > 0 ? (1 - a) * (1 - a) * rr : rr, wrong = std::max(0.0, ee - miss);
+                s.e += ee; s.b += rr; s.miss += miss; s.wrong += wrong; s.loud += wrong > 3 * 64;
                 const size_t x = p / 4 % W, y = p / 4 / W;
-                if (x > W * 3 / 10 && x < W * 7 / 10 && y > H * 3 / 10 && y < H * 7 / 10) { me += d * d; mb += r * r; } }
-            all += e; base += b; const double s = 100 * (1 - e / b); mean += s / double(in.size()); worst = std::min(worst, s);
-            char c[16]; std::snprintf(c, sizeof c, " %.1f", s); each += c;
+                if (x > W * 3 / 10 && x < W * 7 / 10 && y > H * 3 / 10 && y < H * 7 / 10) { s.me += ee; s.mb += rr; s.mm += miss; s.mw += wrong; }
+            }
+        } });
+        for (std::thread& k : work) k.join();
+        std::string each; double mean = 0, worst = 1e9, loudest = 0; Score a;
+        for (const Score& s : got) {
+            a.e += s.e; a.b += s.b; a.me += s.me; a.mb += s.mb; a.mm += s.mm; a.mw += s.mw; a.miss += s.miss; a.wrong += s.wrong; a.loud += s.loud;
+            const double m = 100 * (1 - s.e / s.b), l = 400 * s.loud / double(n); mean += m / double(in.size()); worst = std::min(worst, m); loudest = std::max(loudest, l);
+            char c[24]; std::snprintf(c, sizeof c, " %.1f/%.1f", m, l); each += c;
         }
-        std::printf("size %ux%u %ux%u %.2f %.1f %.1f %.1f %.1f |%s\n", w, h, nw, nh, ms, 100 * (1 - all / base), 100 * (1 - me / mb), mean, worst, each.c_str()); std::fflush(stdout);
+        std::printf("size %ux%u %ux%u %.2f ms  match %.1f missing %.1f wrong %.1f | middle %.1f missing %.1f wrong %.1f, rest %.1f | mean %.1f worst %.1f | loud %.2f %% worst %.2f %% |%s\n", w, h, nw, nh, ms, 100 * (1 - a.e / a.b),
+                    100 * a.miss / a.b, 100 * a.wrong / a.b, 100 * (1 - a.me / a.mb), 100 * a.mm / a.mb, 100 * a.mw / a.mb, 100 * (1 - (a.e - a.me) / (a.b - a.mb)), mean, worst, 400 * a.loud / double(n) / double(in.size()), loudest, each.c_str()); std::fflush(stdout);
     }
     return 0;
 } catch (const std::exception& e) { std::fprintf(stderr, "size_test: %s\n", e.what()); return 1; }
