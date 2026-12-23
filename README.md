@@ -6,13 +6,18 @@ one environment variable: `AMDNR=1`. It has its own in-game menu, supports HDR, 
 
 ![The same frame with NR off and on](docs/images/before-after.jpg)
 
-*The Witcher 3, 2560×1600. Right: this project at its default settings.*
+*The Witcher 3, a 1920×1080 capture enlarged to 2560×1600. Right: this project at its default settings.*
+
+![Gears of War: E-Day with NR off and on](docs/images/gears.jpg)
+
+*Gears of War: E-Day, a frame from an HDR screen recording, shown and processed here in SDR. Games with modern lighting change much
+less: a little more contrast on metal and in the shadows. Faces, daylight and older games show NR best.*
 
 > **You need your own copy of NVIDIA's `nvngx_dlssnr.dll`, version 310.9.16.** It comes with games that use DLSS
 > Neural Rendering (Metro 2033 Redux has it). Setup reads the network's weights out of it once; the DLL is never
 > run and not needed afterwards. Neither the DLL nor any weights are in this repository, and please don't add them.
 
-> **Tested on one machine only:** Legion 7 15ASH11, Ryzen AI Max+ 388 / Radeon 8060S, CachyOS, Mesa 26.3.2,
+> **Tested on one machine only:** Legion 7 15ASH11, Ryzen AI Max+ 388 / Radeon 8060S, CachyOS, Mesa 26.3.2 and 26.3.3,
 > KDE Plasma on Wayland. Other RDNA 3 and 3.5 cards may work but are untested. Not affiliated with or endorsed by NVIDIA or AMD.
 
 ## What it does
@@ -28,13 +33,13 @@ one environment variable: `AMDNR=1`. It has its own in-game menu, supports HDR, 
 |---|---|
 | **Quality** | The size the network works at: Fastest, Fast, Balanced, High, Native |
 | **Strength** | How much of the network's change is shown. Does not change the cost |
-| **Per frame** | How much of the network runs each frame: All, Half or A third. Its light is carried along with the motion in between. Half nearly halves the cost; A third takes a little more off, and its light follows the game a frame later still |
+| **Per frame** | How much of the network runs each frame: All, 1/2 or 1/3. Its light is carried along with the motion in between. 1/2 nearly halves the cost; 1/3 takes a little more off, and its light follows the game a frame later still |
 | **Foveated** | Works a little coarser towards the edges of the screen, at full detail in the middle |
 | **Steady lighting** | Keeps the network's light from flickering, on still and moving surfaces |
 | **Compare** | A line across the screen: the game's own picture on its left |
 
 **A new game starts with NR off.** Turn it on with Delete or in the menu; the choice is kept for that game. The other settings
-start at Fast, 100 % strength, with Per frame at Half, and Foveated and Steady lighting on. While NR is off the network isn't loaded.
+start at Fast, 100 % strength, with Per frame at 1/2, and Foveated and Steady lighting on. While NR is off the network isn't loaded.
 
 ### Multi-pass, for games with time to spare
 
@@ -64,7 +69,7 @@ Every pass shimmers a little more in motion and makes pure green darker.
 
 GPU time per frame at 2560×1600, SDR, on the 8060S, with Foveated on (the default) and off:
 
-| Quality | All | Half | A third | All, Foveated off | Half, Foveated off | A third, Foveated off |
+| Quality | All | 1/2 | 1/3 | All, Foveated off | 1/2, Foveated off | 1/3, Foveated off |
 |---|---|---|---|---|---|---|
 | Fastest | 8.0 ms | 4.7 ms | 4.2 ms | 10.1 ms | 5.8 ms | 5.2 ms |
 | Fast | 8.1 ms | **4.8 ms** | 4.3 ms | 10.9 ms | 6.2 ms | 5.4 ms |
@@ -72,10 +77,20 @@ GPU time per frame at 2560×1600, SDR, on the 8060S, with Foveated on (the defau
 | High | 22.1 ms | 13.3 ms | 12.3 ms | 26.8 ms | 15.4 ms | 14.0 ms |
 | Native | 28.5 ms | 17.7 ms | 16.0 ms | 38.4 ms | 22.2 ms | 20.2 ms |
 
-Bold: the default settings. At 1920×1200 they take 4.0 ms (All 6.9 ms, A third 3.4 ms). A still test picture on mains power; a game that
+Bold: the default settings. At 1920×1200 they take 4.0 ms (All 6.9 ms, 1/3 3.4 ms). A still test picture on mains power; a game that
 fills the GPU itself can make them longer.
 
-What the defaults give up, measured with an earlier version in one scene (walking past a wall in Red Dead Redemption) against Native running every
+How much of Native's change each size reproduces in still pictures at 2560×1600, with the whole network run every frame. The first figure is
+for the 16 pictures the sizes were chosen with, the second for 16 others:
+
+| Quality | Match with Native |
+|---|---|
+| Fast, Foveated (the default) | 59 / 71 % |
+| Fast | 72 / 81 % |
+| Balanced, Foveated | 83 / 88 % |
+| High | 93 / 93 % |
+
+What the defaults give up in play, measured with an earlier version in one scene (walking past a wall in Red Dead Redemption) against Native running every
 frame without smoothing: fine detail in the whole picture is about 98 %, where the game with NR off has 86 %. Of the lasting
 fine detail the network itself adds, about half is kept, and its overall change of light and colour matches Native 81 %.
 In motion that is hard to see; in still screenshots it can be noticed.
@@ -134,6 +149,9 @@ Your own lsfg-vk configuration is only read, never changed.
 
 - **Nothing happens:** NR starts off in a new game, press Delete. Give the first start a minute or two. Then check that the game is 64-bit and uses Vulkan or Proton, and that `AMDNR=1` reaches it.
 - **Flicker or shimmer:** keep Steady lighting on. Object outlines still flicker a little.
+- **Muzzle flashes and other very short lights:** on 1/2 and 1/3 the flash itself can show slightly wrong colours, because it is gone before
+  the network has answered. All avoids most of it.
+- **The frame rate slides down while the GPU is mostly idle:** try turning the game's AMD Anti-Lag 2 off. That cured it in one game (Longshot).
 - **The GPU stalls:** the network's waits are limited to about 13 ms and NR turns itself off if one runs out, so a driver
   reset should not happen. If one does, please open an issue with the game's log and `journalctl -k -b`.
 - **Anti-cheat:** don't use this in online games. It is a layer inside the game and may be taken for a cheat.
@@ -152,7 +170,8 @@ Tests: `cmake --build build && ctest --test-dir build` (needs the GPU and the we
 
 The network's engine and shaders are [DLSSNR-RDNA3](https://github.com/saaaaaaaaaaaaaaaaaas/DLSSNR-RDNA3) by mochizuki0323 (MIT), fetched at
 `v0.1.1-z1e.5` and patched at build time. The menu is [Dear ImGui](https://github.com/ocornut/imgui) (MIT) with the Roboto font.
-See [`THIRD_PARTY.md`](THIRD_PARTY.md). DLSS and the network's weights are NVIDIA's; the game picture belongs to its owner, CD PROJEKT RED.
+See [`THIRD_PARTY.md`](THIRD_PARTY.md). DLSS and the network's weights are NVIDIA's; the game pictures belong to their owners,
+CD PROJEKT RED and Microsoft.
 
 Written with [Claude Code](https://claude.com/claude-code).
 

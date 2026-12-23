@@ -539,3 +539,5 @@ settled colour error g2 Half 0.72 -> 0.42, A third 0.77 -> 0.48, All 0.31; patch
 
 How much NR changes a picture (Fast + Foveated, one frame, mean CIE76 difference / share of pixels over 2.3): six Gears frames with NR off in the
 recording (SDR copy) 0.85-1.55 / 4-18 %; Tomb Raider bridge 3.97 / 83 %; Witcher 3 faces 3.37 / 38 %. Native changes the Gears frames no more (0.80-1.10).
+
+The menu now writes Half and A third as 1/2 and 1/3; the setting is the same.

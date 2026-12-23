@@ -326,7 +326,7 @@ void Menu::window(const MenuInfo& i, Settings& s) {
         float p = s.strength * 100;
         if (slider("Strength", &p, 0, 100, "%.0f%%", k, "How much of the network's change is shown. Costs nothing.")) { s.strength = std::round(p) / 100; changed(); }
         {
-            static const char* const kShares[3] = {"All", "Half", "A third"};
+            static const char* const kShares[3] = {"All", "1/2", "1/3"};
             const float y0 = ImGui::GetCursorPosY();
             ImGui::SetCursorPosY(y0 + (38 * k - ImGui::GetTextLineHeight()) / 2); text(kText, "Per frame");
             ImGui::SetCursorPos(ImVec2(130 * k, y0));
