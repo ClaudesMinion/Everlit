@@ -2,7 +2,7 @@
 #extension GL_GOOGLE_include_directive : require
 // HDR around the network (libamdnr_vk.so), one module per PASS over one set of bindings. The composition is upstream's
 // wilsjo2_resolve.comp with Transfer 5 (edge-aware), a colour strength of 1 and no debug views, skin step or replacement.
-//   PASS 0: frame (the game's pixels as they came, RGBA16F) -> enc, the SDR picture the network sees
+//   PASS 0: frame (the game's pixels as they came, RGBA16F) -> enc, the SDR picture the network sees, 10 bits
 //           (/ paper white, upstream's soft knee above 0.75, sRGB)
 //   PASS 1: proxy, answer -> edit0, edit1: the network's change per pixel of its own size, so that PASS 2, which reads 16
 //           of them for every pixel of the frame, does not decode and divide them again each time
@@ -11,7 +11,7 @@
 // the change of luminance, so a pixel the network leaves alone comes back as it was.
 #define WILSJO2_RESOLVE 1
 #include "wilsjo2_common.glsl"   // t0 = proxy, t1 = answer, t2 = frame, u0 = frame; cb.Padding[3]: 0 linear, 1 PQ, 2 SDR as encoded
-layout(set = 0, binding = 6, rgba16f) uniform writeonly image2D enc;
+layout(set = 0, binding = 6, rgb10_a2) uniform writeonly image2D enc;
 layout(set = 0, binding = 7, rgba16f) uniform image2D edit0;   // luminance gain (log2), chromaticity change
 layout(set = 0, binding = 8, rgba16f) uniform image2D edit1;   // residual, log2 of the proxy's luminance
 

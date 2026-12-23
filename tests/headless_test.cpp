@@ -80,7 +80,7 @@ int main(int argc, char** argv) try {
     AmdnrDevice dev{};
     dev.instance = ctx.instance; dev.physical_device = ctx.physical; dev.device = ctx.device;
     dev.queue = ctx.queue; dev.queue_family = ctx.family;
-    AmdnrConfig cfg{};
+    AmdnrConfig cfg{}; cfg.frame_format = image.format;
     cfg.weights_dir = weights.c_str();
     cfg.shaders_dir = root.c_str();
     cfg.model_id = model == "performance" ? AMDNR_MODEL_OPT_PERFORMANCE : model == "quality" ? AMDNR_MODEL_OPT_QUALITY

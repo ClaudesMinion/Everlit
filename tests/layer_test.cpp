@@ -1,5 +1,6 @@
 // layer_test: a game stand-in. Shows a picture through a real swapchain and reads back what was presented.
-//   layer_test <in.rgba8> <W> <H> [--space sdr|srgb|pq|scrgb] [--frames N] [--shot FRAME out.rgba8]... [--recreate FRAME] [--api 1.0] [--immediate] [--warm SECONDS]
+//   layer_test <in.rgba8> <W> <H> [--space sdr|srgb|pq|scrgb] [--frames N] [--shot FRAME out.rgba8]... [--recreate FRAME] [--from sdr|pq] [--api 1.0] [--immediate] [--warm SECONDS]
+// --from: opens in that space and goes over to --space at --recreate, as a game does that turns HDR on after its first pictures.
 // Knows nothing of the layer: run it with AMDNR=1 and the layer's manifest on the loader's path. In HDR the shot is
 // tone-mapped back (paper white 203) so it can be looked at. GLFW_PLATFORM: AMDNR_X11=1 asks for X11.
 #define GLFW_INCLUDE_VULKAN
@@ -24,10 +25,10 @@ static uint16_t half(float f) { uint32_t x; std::memcpy(&x, &f, 4); const int e 
 static double unhalf(uint16_t h) { const int e = h >> 10 & 31, m = h & 1023; const double f = e ? std::ldexp(m | 1024, e - 25) : std::ldexp(m, -24); return h & 0x8000 ? -f : f; }
 int main(int argc, char** argv) {
     if (argc < 4) return 2;
-    const uint32_t W = atoi(argv[2]), H = atoi(argv[3]); std::string space = "sdr"; double warm = 0; int frames = 120, recreate = -1; VkPresentModeKHR mode = VK_PRESENT_MODE_FIFO_KHR; uint32_t api = VK_API_VERSION_1_3; std::map<int, std::string> shots;
+    const uint32_t W = atoi(argv[2]), H = atoi(argv[3]); std::string space = "sdr", from; double warm = 0; int frames = 120, recreate = -1; VkPresentModeKHR mode = VK_PRESENT_MODE_FIFO_KHR; uint32_t api = VK_API_VERSION_1_3; std::map<int, std::string> shots;
     for (int i = 4; i < argc; ++i) {
         const std::string a = argv[i];
-        if (a == "--space") space = argv[++i]; else if (a == "--frames") frames = atoi(argv[++i]); else if (a == "--recreate") recreate = atoi(argv[++i]);
+        if (a == "--space") space = argv[++i]; else if (a == "--from") from = argv[++i]; else if (a == "--frames") frames = atoi(argv[++i]); else if (a == "--recreate") recreate = atoi(argv[++i]);
         else if (a == "--warm") warm = atof(argv[++i]); else if (a == "--immediate") mode = VK_PRESENT_MODE_IMMEDIATE_KHR; else if (a == "--api") { ++i; api = VK_API_VERSION_1_0; } else if (a == "--shot") { const int f = atoi(argv[++i]); shots[f] = argv[++i]; }
     }
     std::ifstream file(argv[1], std::ios::binary); const std::vector<uint8_t> in((std::istreambuf_iterator<char>(file)), {}); if (in.size() != size_t(W) * H * 4) return 2;
@@ -48,6 +49,8 @@ int main(int argc, char** argv) {
     const bool pq = space == "pq" || space == "wine-pq", sc = space == "scrgb" || space == "wine-scrgb";
     VkSurfaceFormatKHR sf{pq ? VK_FORMAT_A2B10G10R10_UNORM_PACK32 : sc ? VK_FORMAT_R16G16B16A16_SFLOAT : space == "srgb" ? VK_FORMAT_B8G8R8A8_SRGB : VK_FORMAT_B8G8R8A8_UNORM,
                           wine ? VK_COLOR_SPACE_PASS_THROUGH_EXT : pq ? VK_COLOR_SPACE_HDR10_ST2084_EXT : sc ? VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT : VK_COLOR_SPACE_SRGB_NONLINEAR_KHR};
+    const VkSurfaceFormatKHR last = sf;
+    if (from == "sdr") sf = {VK_FORMAT_B8G8R8A8_UNORM, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR}; else if (from == "pq") sf = {VK_FORMAT_A2B10G10R10_UNORM_PACK32, VK_COLOR_SPACE_HDR10_ST2084_EXT};
     vkGetPhysicalDeviceSurfaceFormatsKHR(phys, surf, &n, nullptr); std::vector<VkSurfaceFormatKHR> fs(n); vkGetPhysicalDeviceSurfaceFormatsKHR(phys, surf, &n, fs.data());
     bool found = false; for (auto& f : fs) found |= f.format == sf.format && f.colorSpace == sf.colorSpace;
     if (!found) { std::fprintf(stderr, "surface has no %s format\n", space.c_str()); return 77; }
@@ -87,7 +90,7 @@ int main(int argc, char** argv) {
     VkCommandBufferBeginInfo cb{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO}; std::map<uint32_t, std::string> want; double longest = 0; auto t0 = std::chrono::steady_clock::now(), start = t0; int shown = 0;
     for (int f = 1; f <= frames && !glfwWindowShouldClose(win); ++f) {
         glfwPollEvents();
-        if (f == recreate) { vkDeviceWaitIdle(dev); want.clear(); CK(make()); }
+        if (f == recreate) { sf = last; vkDeviceWaitIdle(dev); want.clear(); CK(make()); }
         uint32_t i; VkResult r = vkAcquireNextImageKHR(dev, swap, UINT64_MAX, VK_NULL_HANDLE, fence, &i); if (r < 0) { std::fprintf(stderr, "acquire %d\n", r); return 1; }
         vkWaitForFences(dev, 1, &fence, 1, UINT64_MAX); vkResetFences(dev, 1, &fence);
         if (const auto w = want.find(i); w != want.end()) {   // back from the screen: what was presented is still in it

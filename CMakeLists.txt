@@ -48,7 +48,7 @@ foreach(f ${CORE_HEADERS})
 endforeach()
 file(READ ${UPSTREAM}/linux/src/core/nr_runtime.hpp text)
 set(at "    RecordResult record(VkCommandBuffer, const ColourFrame&, const Controls&, bool reset);\n")
-string(REPLACE "${at}" "${at}    // linux-amdnr: record in two parts (NetworkSplit), and the steps it can be cut before\n    RecordResult record_split(VkCommandBuffer, const ColourFrame&, const Controls&, NetworkSplit&);\n    std::vector<uint32_t> split_points() const;\n" more "${text}")
+string(REPLACE "${at}" "${at}    // linux-amdnr: record in parts (NetworkSplit), and the steps it can be cut before\n    RecordResult record_split(VkCommandBuffer, const ColourFrame&, const Controls&, NetworkSplit&);\n    std::vector<uint32_t> split_points() const;\n" more "${text}")
 if(more STREQUAL text)
   message(FATAL_ERROR "nr_runtime.hpp: Runtime::record is not where it was")
 endif()
@@ -60,7 +60,19 @@ string(REPLACE "${at}" "${split}\n${at}" more "${text}")
 if(more STREQUAL text)
   message(FATAL_ERROR "nr_runtime.cpp: Runtime::record_all is not where it was")
 endif()
-file(WRITE ${CORE}/nr_runtime.cpp "${more}")   # includes the nr_graph.cpp beside it
+# The check of the waits is on unless NR_GAME_CHECK=0. Here and not with setenv(), which would run inside the game, where another
+# thread may be in getenv().
+string(REPLACE "if (!e || std::atoi(e) != 1) { k.off = true; return; }" "if (e && std::atoi(e) != 1) { k.off = true; return; }" text "${more}")
+if(text STREQUAL more)
+  message(FATAL_ERROR "nr_runtime.cpp: NR_GAME_CHECK is not read where it was")
+endif()
+# amdnr_vk.cpp stops the network when it sees this text in the log (kWaitFailed there): both places that report a failed wait
+string(REGEX MATCHALL "waits ran out by" found "${text}")
+list(LENGTH found found)
+if(NOT found EQUAL 2)
+  message(FATAL_ERROR "nr_runtime.cpp: a failed wait is not reported as it was (${found} places): the stall guard would miss it")
+endif()
+file(WRITE ${CORE}/nr_runtime.cpp "${text}")   # includes the nr_graph.cpp beside it
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS src/core/runtime_split.inc)
 
 # Upstream's native engine: no PE code, only the Vulkan runtime and its native planner.
@@ -207,6 +219,12 @@ target_include_directories(chain_test PRIVATE ${UPSTREAM}/toolchain/Vulkan-Heade
 target_compile_options(chain_test PRIVATE ${NR_RDNA3_DEFINES} -DNR_INT4=1)
 target_link_libraries(chain_test PRIVATE amdnr_vk Vulkan::Vulkan)
 
+# size_test: which work extents answer most like native, and in what time (docs/GATES.md)
+add_executable(size_test tests/size_test.cpp)
+target_include_directories(size_test PRIVATE ${UPSTREAM}/toolchain/Vulkan-Headers/include ${UPSTREAM}/linux/src/core)
+target_compile_options(size_test PRIVATE ${NR_RDNA3_DEFINES} -DNR_INT4=1)
+target_link_libraries(size_test PRIVATE amdnr_vk Vulkan::Vulkan)
+
 add_executable(hdr_test tests/hdr_test.cpp)
 target_include_directories(hdr_test PRIVATE ${UPSTREAM}/toolchain/Vulkan-Headers/include ${UPSTREAM}/linux/src/core)
 target_compile_options(hdr_test PRIVATE ${NR_RDNA3_DEFINES} -DNR_INT4=1)
@@ -231,6 +249,11 @@ foreach(case "pq;balanced" "pq;native" "pq2;balanced" "scrgb;balanced" "scrgb;na
   list(GET case 1 preset)
   add_test(NAME hdr_${space}_${preset} COMMAND hdr_test ${AMDNR_TEST_IN} 1920 1200 --space ${space} --preset ${preset} --root ${AMDNR_ROOT})
   set_tests_properties(hdr_${space}_${preset} PROPERTIES FIXTURES_REQUIRED input TIMEOUT 600 RUN_SERIAL ON)
+endforeach()
+foreach(spread 2 3)   # a run over two and over three frames: at rest, every setting changed in the middle of a run, and in HDR
+  add_test(NAME spread_${spread} COMMAND chain_test ${AMDNR_TEST_IN} 1920 1200 --preset fast --format rgba8 --spread ${spread} --toggle 1 --frames 60 --root ${AMDNR_ROOT})
+  add_test(NAME spread_hdr_${spread} COMMAND hdr_test ${AMDNR_TEST_IN} 1920 1200 --space pq --preset fast --steady 1 --spread ${spread} --foveated 1 --frames 12 --root ${AMDNR_ROOT})
+  set_tests_properties(spread_${spread} spread_hdr_${spread} PROPERTIES FIXTURES_REQUIRED input TIMEOUT 600 RUN_SERIAL ON)
 endforeach()
 foreach(case "2;0" "2;1" "3;0" "3;1")   # more passes, every setting changed in the middle of a run, and in HDR
   list(GET case 0 passes)

@@ -28,13 +28,13 @@ one environment variable: `AMDNR=1`. It has its own in-game menu, supports HDR, 
 |---|---|
 | **Quality** | The size the network works at: Fastest, Fast, Balanced, High, Native |
 | **Strength** | How much of the network's change is shown. Does not change the cost |
-| **Half per frame** | Runs half of the network each frame and carries its light along with the motion in between. Nearly halves the cost |
+| **Per frame** | How much of the network runs each frame: All, Half or A third. Its light is carried along with the motion in between. Half nearly halves the cost; A third takes a little more off, and its light follows the game a frame later still |
 | **Foveated** | Works a little coarser towards the edges of the screen, at full detail in the middle |
 | **Steady lighting** | Keeps the network's light from flickering, on still and moving surfaces |
 | **Compare** | A line across the screen: the game's own picture on its left |
 
 **A new game starts with NR off.** Turn it on with Delete or in the menu; the choice is kept for that game. The other settings
-start at Fast, 100 % strength, with Half per frame, Foveated and Steady lighting on. While NR is off the network isn't loaded.
+start at Fast, 100 % strength, with Per frame at Half, and Foveated and Steady lighting on. While NR is off the network isn't loaded.
 
 ### Multi-pass, for games with time to spare
 
@@ -46,36 +46,36 @@ shadow. It is meant for older games. The default is always 1 pass.
 | Setting | What it is for |
 |---|---|
 | **Passes** | 1, 2 or 3 |
-| **Multi-Pass Performance** | Runs the further passes at about half the pixels, whatever the quality. A little of what they add is lost |
-| **Multi-Pass Strength** | How much of what they add is shown, 80 % by default. Does not change the cost |
-| **Keep first pass colours** | Takes only light, shadow and texture from the further passes. Off, they wash warm light out |
+| **Performance** | Runs the further passes at about half the pixels, whatever the quality. A little of what they add is lost |
+| **Strength** | How much of what they add is shown, 80 % by default. Does not change the cost |
+| **Keep colours** | Takes only light, shadow and texture from the further passes. Off, they wash warm light out |
 
 GPU time per frame at 2560×1600, SDR, other settings at their defaults:
 
-| Passes | | With Multi-Pass Performance |
+| Passes | | With Performance on |
 |---|---|---|
-| 1 | 6.5 ms | |
-| 2 | 11 ms | 9.3 ms |
-| 3 | 16 ms | 12 ms |
+| 1 | 4.8 ms | |
+| 2 | 8.8 ms | 7.4 ms |
+| 3 | 13 ms | 9.9 ms |
 
 Every pass shimmers a little more in motion and makes pure green darker.
 
 ## Speed
 
-GPU time per frame at 2560×1600, HDR, on the 8060S:
+GPU time per frame at 2560×1600, SDR, on the 8060S, with Foveated on (the default) and off:
 
-| Quality | Every frame | Half per frame |
-|---|---|---|
-| Fastest | 10.9 ms | 6.3 ms |
-| Fast | 12.9 ms | 7.4 ms |
-| Balanced | 21.3 ms | 12.4 ms |
-| High | 27.2 ms | 15.6 ms |
-| Native | 36.2 ms | 20.8 ms |
+| Quality | All | Half | A third | All, Foveated off | Half, Foveated off | A third, Foveated off |
+|---|---|---|---|---|---|---|
+| Fastest | 8.0 ms | 4.7 ms | 4.2 ms | 10.1 ms | 5.8 ms | 5.2 ms |
+| Fast | 8.1 ms | **4.8 ms** | 4.3 ms | 10.9 ms | 6.2 ms | 5.4 ms |
+| Balanced | 18.6 ms | 11.0 ms | 10.0 ms | 20.7 ms | 12.1 ms | 11.0 ms |
+| High | 22.1 ms | 13.3 ms | 12.3 ms | 26.8 ms | 15.4 ms | 14.0 ms |
+| Native | 28.5 ms | 17.7 ms | 16.0 ms | 38.4 ms | 22.2 ms | 20.2 ms |
 
-Foveated off, measured before the last round of flicker smoothing, which adds up to about 1 ms. The final default settings
-(Fast, Half per frame, Foveated) take about **7 ms**.
+Bold: the default settings. At 1920×1200 they take 4.0 ms (All 6.9 ms, A third 3.4 ms). A still test picture on mains power; a game that
+fills the GPU itself can make them longer.
 
-What the defaults give up, measured in one scene (walking past a wall in Red Dead Redemption) against Native running every
+What the defaults give up, measured with an earlier version in one scene (walking past a wall in Red Dead Redemption) against Native running every
 frame without smoothing: fine detail in the whole picture is about 98 %, where the game with NR off has 86 %. Of the lasting
 fine detail the network itself adds, about half is kept, and its overall change of light and colour matches Native 81 %.
 In motion that is hard to see; in still screenshots it can be noticed.

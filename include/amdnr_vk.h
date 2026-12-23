@@ -4,13 +4,13 @@
  * on an AMD RDNA 3 / 3.5 GPU through the DLSSNR-RDNA3 engine, on the caller's own VkDevice. It records into the
  * caller's command buffer; it never submits or waits after amdnr_create.
  *
- * Every frame is processed; AmdnrConfig.temporal_cadence must be 1 (0 means 1). AmdnrControls.spread = 2 spreads each
- * run of the network over two frames instead of leaving frames out: see there.
+ * Every frame is processed; AmdnrConfig.temporal_cadence must be 1 (0 means 1). AmdnrControls.spread = 2 or 3 spreads each
+ * run of the network over two or three frames instead of leaving frames out: see there.
  *
  * Below 100 % internal scale the frame is shrunk (one bilinear tap per pixel), the network runs at the smaller
  * "work extent", and its change is put back on the full frame with upstream's edge-aware enlargement. The work
- * extent is snapped to a size whose ViT raster has zero padding: sizes without it make the network collapse
- * (docs/GATES.md, tuning item 3). amdnr_get_work_extent reports the size chosen.
+ * extent is one measured to answer most like native in its time (docs/GATES.md, "Cheaper at 1600p"), or for other shapes a
+ * size whose ViT raster has zero padding: sizes without it make the network collapse (tuning item 3). amdnr_get_work_extent reports the size chosen.
  */
 #ifndef AMDNR_VK_H
 #define AMDNR_VK_H
@@ -44,15 +44,15 @@ typedef enum AmdnrModel {
     AMDNR_MODEL_SMALL = 4            /* CC_SMALL_FP8: the reference */
 } AmdnrModel;
 
-/* Internal-scale presets, measured on the Radeon 8060S (docs/GATES.md "16:10 presets"). CUSTOM uses
- * AmdnrConfig.internal_scale. Each is snapped to a safe work extent. */
+/* Internal-scale presets; the times are in README.md. CUSTOM uses AmdnrConfig.internal_scale. Each is snapped to a safe
+ * work extent. */
 typedef enum AmdnrPreset {
     AMDNR_PRESET_CUSTOM = 0,
-    AMDNR_PRESET_NATIVE = 1,     /* 1.00: 1920x1200 ~20.6 ms */
-    AMDNR_PRESET_HIGH = 2,       /* 0.85: 1200p 1648x1024 ~15 ms */
-    AMDNR_PRESET_BALANCED = 3,   /* 0.73: 1200p 1408x888 ~11.6 ms */
-    AMDNR_PRESET_FAST = 4,       /* 0.59: 1200p 1136x704 ~8 ms */
-    AMDNR_PRESET_FASTEST = 5     /* 0.50: 1200p 960x600 ~6.6 ms */
+    AMDNR_PRESET_NATIVE = 1,     /* 1.00 */
+    AMDNR_PRESET_HIGH = 2,       /* 0.85 */
+    AMDNR_PRESET_BALANCED = 3,   /* 0.73 */
+    AMDNR_PRESET_FAST = 4,       /* 0.59 */
+    AMDNR_PRESET_FASTEST = 5     /* 0.50 */
 } AmdnrPreset;
 
 typedef struct AmdnrConfig {
@@ -76,6 +76,9 @@ typedef struct AmdnrConfig {
     uint32_t passes;
     /* More passes: 0: at the first one's size; 1: at about half its pixels, for about half the added time. */
     uint32_t pass2_performance;
+    /* The format of the frames to come, or 0. Known, the frame is worked on at its own depth: 8 and 10 bit ones then cost
+     * about half the memory traffic, and a frame that does not fit that depth is refused: make a new context for it. 0 takes all. */
+    VkFormat frame_format;
 } AmdnrConfig;
 
 /* The caller's device, created on a queue family with compute and with:
@@ -138,7 +141,7 @@ typedef struct AmdnrControls {
     float steady;             /* 1: hold the light the network adds steady where the game's picture is still; 0: off */
     uint32_t spread;          /* 2: each run of the network takes two frames, half of it in each, and its change follows the
                                * picture's motion on every frame. About half the time a frame; the change is one or two frames
-                               * old. 0 or 1: a whole run every frame. The command buffers given to amdnr_record_dispatch have
+                               * old. 3: the same over three frames, a little cheaper again and up to a frame older. 0 or 1: a whole run every frame. The command buffers given to amdnr_record_dispatch have
                                * to be primary ones and to run in the order they were recorded in, each of them. */
     float pass2_strength;     /* more passes: how much of what they change, 0 .. 1 */
     float pass2_keep_colour;  /* more passes: 1: their light, shadow and texture with the first one's colours; 0: their own colours */

@@ -1,6 +1,7 @@
 // chain_test: the player's own settings (half per frame, foveated, steady lighting), frame after frame, no window.
 //   chain_test <in.rgba8> <W> <H> [--preset ..] [--frames N] [--two 1|2|3 passes] [--perf 0|1] [--strength2 0..1] [--full 1: whole network every frame]
 //              [--pan N: slides the picture and measures what still jumps] [--toggle 1: changes every setting mid-run] [--dump-raw out]
+//              [--steady 0|1] [--spread 1|2] [--foveated 0|1] [--dump-frames out [--last 12]: the last frames, RGBA16F]
 //              [--passes N: that many separate contexts in a row, for comparison]
 // Exit 0: the result is finite, changed, and keeps the frame's own alpha.
 #include "amdnr_vk.h"
@@ -40,6 +41,7 @@ std::string arg(int argc, char** argv, const char* name, const char* def) {
 }  // namespace
 
 int main(int argc, char** argv) try {
+    setenv("AMDNR_STALE_MS", "60000", 0);   // frames come slower here than in a game
     if (argc < 4) { std::fprintf(stderr, "usage: headless_test <in.rgba8> <W> <H> [options]\n"); return 2; }
     const uint32_t W = uint32_t(atoi(argv[2])), H = uint32_t(atoi(argv[3]));
     std::ifstream file(argv[1], std::ios::binary);
@@ -80,13 +82,13 @@ int main(int argc, char** argv) try {
     AmdnrDevice dev{};
     dev.instance = ctx.instance; dev.physical_device = ctx.physical; dev.device = ctx.device;
     dev.queue = ctx.queue; dev.queue_family = ctx.family;
-    AmdnrConfig cfg{};
+    AmdnrConfig cfg{}; cfg.frame_format = image.format;
     cfg.weights_dir = weights.c_str();
     cfg.shaders_dir = root.c_str();
     cfg.model_id = model == "performance" ? AMDNR_MODEL_OPT_PERFORMANCE : model == "quality" ? AMDNR_MODEL_OPT_QUALITY
                  : model == "experimental" ? AMDNR_MODEL_EXPERIMENTAL : model == "small" ? AMDNR_MODEL_SMALL : AMDNR_MODEL_OPT_ULTRA;
     cfg.passes = uint32_t(atoi(arg(argc, argv, "--two", "1").c_str())); cfg.pass2_performance = uint32_t(atoi(arg(argc, argv, "--perf", "0").c_str()));
-    cfg.temporal_cadence = 1; const bool full = arg(argc, argv, "--full", "0") == "1"; cfg.foveated = full ? 0 : 1;
+    cfg.temporal_cadence = 1; const bool full = arg(argc, argv, "--full", "0") == "1"; cfg.foveated = uint32_t(atoi(arg(argc, argv, "--foveated", full ? "0" : "1").c_str()));
     cfg.preset = preset == "native" ? AMDNR_PRESET_NATIVE : preset == "high" ? AMDNR_PRESET_HIGH
                : preset == "fast" ? AMDNR_PRESET_FAST : preset == "fastest" ? AMDNR_PRESET_FASTEST : AMDNR_PRESET_BALANCED;
     if (preset.rfind("scale=", 0) == 0) { cfg.preset = AMDNR_PRESET_CUSTOM; cfg.internal_scale = std::stof(preset.substr(6)); }
@@ -104,7 +106,7 @@ int main(int argc, char** argv) try {
         if (amdnr_create(&dev, &cfg, W, H, &c) != AMDNR_OK) { std::fprintf(stderr, "create: %s\n", amdnr_last_error(nullptr)); return 1; }
         chain.push_back(c);
     }
-    AmdnrControls k0{}; k0.strength = 1; k0.paper_white_nits = 203; k0.steady = full ? 0 : 1; k0.spread = full ? 1 : 2; k0.pass2_strength = std::stof(arg(argc, argv, "--strength2", "0.8")); k0.pass2_keep_colour = arg(argc, argv, "--colour", "1") == "1";
+    AmdnrControls k0{}; k0.strength = 1; k0.paper_white_nits = 203; k0.steady = std::stof(arg(argc, argv, "--steady", full ? "0" : "1")); k0.spread = uint32_t(atoi(arg(argc, argv, "--spread", full ? "1" : "2").c_str())); k0.pass2_strength = std::stof(arg(argc, argv, "--strength2", "0.8")); k0.pass2_keep_colour = arg(argc, argv, "--colour", "1") == "1";
     for (auto c : chain) amdnr_set_controls(c, &k0);
     uint32_t ww = 0, wh = 0;
     amdnr_get_work_extent(nr, &ww, &wh);
@@ -117,10 +119,11 @@ int main(int argc, char** argv) try {
     const int pan = atoi(arg(argc, argv, "--pan", "0").c_str());   // the picture slides this many pixels a frame
     std::vector<float> before[2]; std::vector<uint32_t> hist(2048); double shimmer = 0; int64_t seen = 0;
     std::vector<uint8_t> moved(upload.size()), got(upload.size());
+    const std::string all = arg(argc, argv, "--dump-frames", ""); std::ofstream dump; if (!all.empty()) dump.open(all, std::ios::binary);
     for (int i = 0; i < frames; ++i) {
         AmdnrResult r = AMDNR_OK;
         if (arg(argc, argv, "--toggle", "0") == "1" && i < frames - 12) {   // every setting changed at every point of a run
-            AmdnrControls k = k0; k.spread = i % 7 < 5 ? 2 : 1; k.steady = i % 11 < 8 ? 1.0f : 0.0f; k.pass2_strength = float(i % 5) / 4; k.pass2_keep_colour = float(i % 3) / 2; k.strength = i % 13 ? 1.0f : 0.5f;
+            AmdnrControls k = k0; k.spread = i % 7 < 5 ? 2 + uint32_t(i) / 9 % 2 : 1; k.steady = i % 11 < 8 ? 1.0f : 0.0f; k.pass2_strength = float(i % 5) / 4; k.pass2_keep_colour = float(i % 3) / 2; k.strength = i % 13 ? 1.0f : 0.5f;
             amdnr_set_controls(nr, &k);
             if (i == 17 && (amdnr_resize(nr, W / 2, H / 2) != AMDNR_OK || amdnr_resize(nr, W, H) != AMDNR_OK)) { std::fprintf(stderr, "resize: %s\n", amdnr_last_error(nr)); return 1; }
         } else if (arg(argc, argv, "--toggle", "0") == "1") amdnr_set_controls(nr, &k0);
@@ -129,13 +132,17 @@ int main(int argc, char** argv) try {
             const size_t px = upload.size() / (size_t(W) * H), s = size_t(i * pan) % (W / 4);
             for (size_t y = 0; y < H; ++y) std::memcpy(&moved[y * W * px], &upload[(y * W + s) * px], (W - s) * px);
             ctx.upload(image, moved.data(), moved.size());
+        } else if (arg(argc, argv, "--shifts", "0") == "1") {   // the picture at nine places, 0..2 pixels right and down
+            const size_t px = upload.size() / (size_t(W) * H), sx = size_t(i % 3), sy = size_t(i / 3 % 3);
+            for (size_t y = 0; y + sy < H; ++y) std::memcpy(&moved[y * W * px], &upload[((y + sy) * W + sx) * px], (W - sx) * px);
+            ctx.upload(image, moved.data(), moved.size());
         } else if (i) ctx.upload(image, upload.data(), upload.size());
         for (int k = 0; k < passes; ++k) {   // each pass takes the one before's finished picture
         ctx.one_shot([&](VkCommandBuffer cmd) { r = amdnr_record_dispatch(chain[k], cmd, &frame); });
         if (r != AMDNR_OK) { std::fprintf(stderr, "record: %d %s\n", int(r), amdnr_last_error(nr)); return 1; }
         times.push_back(amdnr_get_last_gpu_time_ms(chain[k]));
         }
-        if (pan && f16 && i >= 9) {   // lined up again, what still jumps from frame to frame: |a - 2b + c|, in 1/255 of luminance
+        if (pan && f16 && i >= 9 && !dump.is_open()) {   // lined up again, what still jumps from frame to frame: |a - 2b + c|, in 1/255 of luminance
             ctx.download(image, got.data(), got.size());
             const auto* h = reinterpret_cast<const uint16_t*>(got.data()); const size_t s = size_t(i * pan), x0 = W / 4, x1 = W * 3 / 4, y0 = H / 8, y1 = H * 7 / 8;
             std::vector<float> now; now.reserve((x1 - x0) * (y1 - y0));
@@ -143,6 +150,10 @@ int main(int argc, char** argv) try {
             if (i == frames - 1) { double e = 0; const size_t w = x1 - x0; for (size_t j = w; j + w < now.size(); ++j) e += std::fabs(4 * now[j] - now[j - 1] - now[j + 1] - now[j - w] - now[j + w]); std::printf("DETAIL in motion %.3f\n", e / double(now.size())); }
             if (before[1].size()) for (size_t j = 0; j < now.size(); ++j) { const float d = std::fabs(now[j] - 2 * before[0][j] + before[1][j]); shimmer += d; ++hist[std::min<size_t>(2047, size_t(d * 16))]; ++seen; }
             before[1] = std::move(before[0]); before[0] = std::move(now);
+        }
+        if (dump && f16 && i >= frames - atoi(arg(argc, argv, "--last", "12").c_str())) {   // the frames themselves, RGBA16F
+            ctx.download(image, got.data(), got.size());
+            dump.write(reinterpret_cast<const char*>(got.data()), std::streamsize(got.size()));
         }
     }
     std::vector<uint8_t> out(upload.size());

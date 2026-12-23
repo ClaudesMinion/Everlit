@@ -53,7 +53,7 @@ struct Swapchain {
     std::vector<Slot> slots; uint32_t family = UINT32_MAX;
     VkImage kept = VK_NULL_HANDLE; VkDeviceMemory kept_memory = VK_NULL_HANDLE;   // the game's own picture, for Compare
 };
-struct Network { AmdnrContext ctx = nullptr; uint32_t w = 0, h = 0; int quality = -1; bool foveated = false; int passes = 1; bool performance = false; };
+struct Network { AmdnrContext ctx = nullptr; uint32_t w = 0, h = 0; int quality = -1; bool foveated = false; int passes = 1; bool performance = false; VkFormat format = VK_FORMAT_UNDEFINED; };
 
 struct Device {
     VkDevice handle; VkPhysicalDevice physical; Instance instance; PFN_vkGetDeviceProcAddr gdpa; PFN_vkSetDeviceLoaderData set_loader_data = nullptr;
@@ -446,16 +446,16 @@ void networks(Device& d, const Swapchain& s, VkQueue q, uint32_t family) {
         if (idle) { amdnr_destroy(d.retired[i].first.ctx); d.retired.erase(d.retired.begin() + long(i)); } else ++i;
     }
     const Settings& t = d.settings;
-    const auto is = [&](const Network& n) { return n.w == s.extent.width && n.h == s.extent.height && n.quality == t.quality && n.foveated == t.foveated && n.passes == t.passes && (n.passes == 1 || n.performance == t.pass2_performance); };
+    const auto is = [&](const Network& n) { return n.w == s.extent.width && n.h == s.extent.height && n.format == s.format && n.quality == t.quality && n.foveated == t.foveated && n.passes == t.passes && (n.passes == 1 || n.performance == t.pass2_performance); };
     if (!t.on || d.busy || (d.now.ctx && is(d.now)) || is(d.failed)) return;
-    d.busy = true; d.made = {nullptr, s.extent.width, s.extent.height, t.quality, t.foveated, t.passes, t.pass2_performance};
+    d.busy = true; d.made = {nullptr, s.extent.width, s.extent.height, t.quality, t.foveated, t.passes, t.pass2_performance, s.format};
     d.worker = std::thread([&d, q, family] {
         static const AmdnrPreset preset[5] = {AMDNR_PRESET_FASTEST, AMDNR_PRESET_FAST, AMDNR_PRESET_BALANCED, AMDNR_PRESET_HIGH, AMDNR_PRESET_NATIVE};
         const std::string root = (data_dir() / "root").string(), weights = (data_dir() / "weights/310.9.16").string();
         AmdnrDevice v{}; v.instance = d.instance.handle; v.physical_device = d.physical; v.device = d.handle; v.queue = q; v.queue_family = family;
         v.get_instance_proc_addr = kept_proc;
         AmdnrConfig c{}; c.weights_dir = weights.c_str(); c.shaders_dir = root.c_str(); c.temporal_cadence = 1; c.preset = preset[d.made.quality]; c.foveated = d.made.foveated;
-        c.passes = uint32_t(d.made.passes); c.pass2_performance = uint32_t(d.made.performance);
+        c.passes = uint32_t(d.made.passes); c.pass2_performance = uint32_t(d.made.performance); c.frame_format = d.made.format;
         if (amdnr_create(&v, &c, d.made.w, d.made.h, &d.made.ctx) != AMDNR_OK) { d.made.ctx = nullptr; d.made_problem = amdnr_last_error(nullptr); }
         d.finished = true;
     });
@@ -471,7 +471,8 @@ bool process(Device& d, Swapchain& s, uint32_t index, VkQueue q, uint32_t family
     const bool pq = s.space == VK_COLOR_SPACE_HDR10_ST2084_EXT, scrgb = s.space == VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT;
     const bool srgb = s.format == VK_FORMAT_B8G8R8A8_SRGB || s.format == VK_FORMAT_R8G8B8A8_SRGB;
     const bool known = pq || scrgb || s.space == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR || s.space == VK_COLOR_SPACE_PASS_THROUGH_EXT;
-    const bool run = d.settings.on && known && d.now.ctx && d.now.w == s.extent.width && d.now.h == s.extent.height;
+    const bool run = d.settings.on && known && d.now.ctx && d.now.w == s.extent.width && d.now.h == s.extent.height
+        && d.now.format == s.format;   // not one built before the game turned HDR on or off: its successor is on the way
 
     bool menu = false;
     if (s.handle == d.menu_on && (flags & VK_QUEUE_GRAPHICS_BIT)) {
@@ -510,7 +511,7 @@ bool process(Device& d, Swapchain& s, uint32_t index, VkQueue q, uint32_t family
         barrier(d, x.cmd, s.kept, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
     }
     if (run) {
-        const AmdnrControls k{d.settings.strength, d.settings.paper_white, d.settings.steady ? 1.0f : 0.0f, d.settings.spread ? 2u : 1u, d.settings.pass2_strength, d.settings.pass2_colours ? 1.0f : 0.0f}; amdnr_set_controls(d.now.ctx, &k);
+        const AmdnrControls k{d.settings.strength, d.settings.paper_white, d.settings.steady ? 1.0f : 0.0f, uint32_t(d.settings.spread), d.settings.pass2_strength, d.settings.pass2_colours ? 1.0f : 0.0f}; amdnr_set_controls(d.now.ctx, &k);
         AmdnrFrame f{}; f.image = x.image; f.format = s.format; f.width = s.extent.width; f.height = s.extent.height;
         f.layout_before = at; f.layout_after = VK_IMAGE_LAYOUT_GENERAL;
         f.colour_space = pq ? AMDNR_COLOUR_HDR10 : scrgb ? AMDNR_COLOUR_SCRGB : AMDNR_COLOUR_SDR;

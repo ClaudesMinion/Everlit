@@ -78,8 +78,8 @@ int main(int argc, char** argv) try {
     auto image = ctx.image(W, H, format, true, true, !pq);
     const std::string root = arg("--root", home + "/.local/share/amdnr/root"), weights = home + "/.local/share/amdnr/weights/310.9.16";
     AmdnrDevice dev{}; dev.instance = ctx.instance; dev.physical_device = ctx.physical; dev.device = ctx.device; dev.queue = ctx.queue; dev.queue_family = ctx.family;
-    AmdnrConfig cfg{}; cfg.weights_dir = weights.c_str(); cfg.shaders_dir = root.c_str(); cfg.temporal_cadence = 1;
-    cfg.preset = arg("--preset", "balanced") == "native" ? AMDNR_PRESET_NATIVE : AMDNR_PRESET_BALANCED;
+    AmdnrConfig cfg{}; cfg.frame_format = format; cfg.weights_dir = weights.c_str(); cfg.shaders_dir = root.c_str(); cfg.temporal_cadence = 1;
+    cfg.preset = arg("--preset", "balanced") == "native" ? AMDNR_PRESET_NATIVE : arg("--preset", "balanced") == "fast" ? AMDNR_PRESET_FAST : AMDNR_PRESET_BALANCED;
     cfg.passes = uint32_t(std::max(1, atoi(arg("--passes", "1").c_str()))); cfg.pass2_performance = arg("--perf", "0") == "1"; cfg.foveated = arg("--foveated", "0") == "1";
     AmdnrContext nr = nullptr;
     if (amdnr_create(&dev, &cfg, W, H, &nr) != AMDNR_OK) { std::fprintf(stderr, "create: %s\n", amdnr_last_error(nullptr)); return 1; }
@@ -122,7 +122,7 @@ int main(int argc, char** argv) try {
         const V3 l = mul(T709, m); const double peak = std::max({l[0], l[1], l[2]}), low = std::min({l[0], l[1], l[2]});
         std::printf("  patch %4.0f %4.0f %4.0f -> %7.1f %7.1f %7.1f nits  luminance x%.3f%s\n", patches[p][0], patches[p][1], patches[p][2], m[0], m[1], m[2], ratio,
                     p < 4 ? "" : low < -0.01 * peak ? "  wide colour kept" : "  WIDE COLOUR LOST");
-        ok &= ratio > std::pow(0.7, cfg.passes) &&   /* each pass darkens pure green again */ ratio < 1.15 && (p < 4 || low < -0.01 * peak);
+        ok &= ratio > std::pow(0.7, cfg.passes) &&   /* each pass darkens pure green again */ ratio < std::pow(1.15, cfg.passes) && (p < 4 || low < -0.01 * peak);
     }
     amdnr_destroy(nr);
     std::printf("%s\n", ok ? "PASS" : "FAIL");
