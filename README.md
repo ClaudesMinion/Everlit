@@ -19,7 +19,7 @@ one environment variable: `EVERLIT=1`. It has its own in-game menu, supports HDR
 
 ![Gears of War: E-Day with NR off and on](docs/images/gears.jpg)
 
-*Gears of War: E-Day, a frame from an HDR screen recording, shown and processed here in SDR. Games with modern lighting change much
+*Gears of War: E-Day, a frame from an HDR screen recording, shown and processed here in SDR with Fast. Games with modern lighting change much
 less: a little more contrast on metal and in the shadows. Faces, daylight and older games show NR best.*
 
 > **You need your own copy of NVIDIA's `nvngx_dlssnr.dll`, version 310.9.16.** It comes with games that use DLSS
