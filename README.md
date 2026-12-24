@@ -186,12 +186,12 @@ The **Limiter** page holds the game to a frame rate. It works with NR on or off.
 | Setting | What it is for |
 |---|---|
 | **Frame limit** | Off, 30, 60, 90, 120, or Custom from 20 up to your display's refresh rate |
-| **Framerate smoothing** | Chooses the limit from the frame time and keeps 8 % of the GPU's time spare. Fewer stutters and dips; it can't remove all of them |
+| **Framerate smoothing** | Holds the game just below the rate it reaches by itself. Fewer stutters and dips; it can't remove all of them |
 
 Smoothing works whether the GPU or the processor limits the game. It lowers the limit after a second of late frames and raises it after five seconds of a
-lighter load. Uneven games are held further below their average than even ones.
+lighter load. Expect it to cost about 2 to 8 % of the frame rate, most in uneven games.
 
-Smoothing takes the place of the chosen limit, and Auto on the LSFG page takes the place of both.
+Turning smoothing on sets the frame limit to Off. Auto on the LSFG page takes the place of both.
 
 ## If something is wrong
 

@@ -1,5 +1,6 @@
 // pacer_test: what Framerate smoothing decides for games made of numbers, and that the pacer keeps time. No GPU.
 #include <cstdio>
+#include <random>
 #include <vector>
 #include "../src/layer/pacer.hpp"
 using namespace amdnr;
@@ -27,9 +28,9 @@ static Result smooth(const Game& g, Smoother& s, Clock::time_point& now, int sec
 int main() {
     auto now = Clock::now();
     { Smoother s; const Result r = smooth({15, 5, 6.06f}, s, now, 120); std::printf("GPU 15 ms: %d fps, %d changes, GPU %.0f%%\n", r.fps, r.changes, 1.5f * float(r.fps));
-      check(r.fps >= 60 && r.fps <= 61 && r.changes == 1, "limited by the GPU: 8 % spare, set once");
-      const Result h = smooth({20, 5, 6.06f}, s, now, 30); check(h.fps >= 45 && h.fps <= 46 && h.changes == 1, "a heavier scene: one step down, GPU time spare again");
-      const Result l = smooth({12, 5, 6.06f}, s, now, 30); check(l.fps >= 76 && l.fps <= 77 && l.changes == 1, "a lighter scene: one step up"); }
+      check(r.fps == 64 && r.changes == 1, "limited by the GPU: 4 % spare, set once");
+      const Result h = smooth({20, 5, 6.06f}, s, now, 30); check(h.fps == 48 && h.changes == 1, "a heavier scene: one step down, GPU time spare again");
+      const Result l = smooth({12, 5, 6.06f}, s, now, 30); check(l.fps == 80 && l.changes == 1, "a lighter scene: one step up"); }
     { Smoother s; const Result r = smooth({3, 10, 6.06f}, s, now, 120); std::printf("CPU 10 ms: %d fps, %d changes\n", r.fps, r.changes); check(r.fps == 98 && r.changes == 1, "limited by the CPU"); }
     { Smoother s; const Result r = smooth({2, 1, 6.06f}, s, now, 55); std::printf("screen 165 Hz: %d fps, %d changes\n", r.fps, r.changes); check(r.fps >= 160 && r.fps <= 162 && r.changes <= 5, "limited by the screen: stays below it, two tries in a minute"); }
     {   // how fast: seconds until the limit moves
@@ -64,6 +65,34 @@ int main() {
       for (int i = 0; i < 6; ++i) { now += std::chrono::milliseconds(500); s.step(load, now); }
       check(s.fps == 0, "loading is not taken for the game's speed");
       s.step({}, now); check(s.fps == 0, "a new swapchain starts over"); }
+    {   // GTA 6 as logged on 2026-12-24: 32 fps, the slowest 5 % of its frames at 39 ms, GPU 98 % busy, and 82 % when held to 24 because its clock falls
+        for (const float need : {31.2f, 25.0f, 16.0f}) {
+            std::mt19937 rnd(7); std::lognormal_distribution<float> uneven(0, 0.14f);
+            double free_dev = 0; float free_fps = 0;
+            for (const bool on : {false, true}) {
+                Smoother s; std::vector<float> work, period; std::vector<bool> missed; double t = 0, told = 0, dev = 0, sum = 0; size_t half = 0; int n = 0, low = 999, changes = 0; float last = 0;
+                const auto start = now;
+                while (t < 180'000) {
+                    const float w = need * uneven(rnd), want = on && s.fps ? 1000.0f / float(s.fps) : 0;
+                    const float f = std::max(w, want); work.push_back(w); period.push_back(f); missed.push_back(w > want && want > 0); t += f;
+                    if (t > 60'000) { sum += f; dev += std::abs(f - last); ++n; } last = f;
+                    if (t - told < 500) continue;
+                    told = t; Pacer::Stats st; const size_t from = work.size() > 120 ? work.size() - 120 : 0; std::vector<float> v(work.begin() + long(from), work.end());
+                    for (size_t i = from; i < work.size(); ++i) { st.work_mean += work[i]; st.period_ms += period[i]; } st.work_mean /= float(v.size()); st.period_ms /= float(v.size());
+                    std::sort(v.begin(), v.end()); st.work_ms = v[v.size() * 95 / 100];
+                    for (size_t i = half; i < work.size(); ++i) { st.now_work += work[i]; st.now_ms += period[i]; st.now_late += missed[i]; }
+                    const float k = float(work.size() - half); half = work.size(); st.now_work /= k; st.now_ms /= k; st.now_late /= k;
+                    st.busy = 0.98f * std::pow(std::min(1.0f, need * 1.01f / st.period_ms), 0.62f);
+                    if (t > 2000) st.sustain = Pacer::sustain(st);
+                    changes += s.step(st, start + std::chrono::milliseconds(long(t))); if (t > 60'000) low = std::min(low, s.fps);
+                }
+                now += std::chrono::seconds(200); const float fps = float(1000.0 * n / sum); dev /= n;
+                if (!on) { free_dev = dev; free_fps = fps; continue; }
+                std::printf("uneven game, %.1f fps: smoothing %.1f fps, limit %d (lowest %d), %d changes; frame to frame %.1f ms, was %.1f\n", free_fps, fps, s.fps, low, changes, dev, free_dev);
+                check(fps > 0.90f * free_fps, "an uneven game keeps nine tenths of its frames"); check(dev < 0.8 * free_dev, "  and is steadier for it"); check(changes <= 12, "  without wandering");
+            }
+        }
+    }
     // Auto FG: every generated frame costs 1.5 ms of GPU time here
     const auto ladder = [&](float gpu, int target, int m, int seconds) {
         Ladder l; Result r{m, 0}; auto last = now - std::chrono::seconds(10); double nearest = 1e9; now += std::chrono::seconds(10);

@@ -116,7 +116,11 @@ public:
     static float sustain(const Stats& s) { return hold(s.busy * s.period_ms, s.work_ms, margin(s)); }
     // The rate that leaves the GPU its spare time and fits the frame's work, whichever asks for more: a game the CPU limits
     // is held just below what it reaches, however idle the GPU
-    static float hold(float gpu_ms, float work_ms, float margin = 0.02f) { return std::clamp(1000.0f / std::max(gpu_ms / (1 - headroom()), work_ms * (1 + margin)), 20.0f, 240.0f); }
+    static float hold(float gpu_ms, float work_ms, float margin = 0.02f, float spare = headroom()) { return std::clamp(1000.0f / std::max(gpu_ms / (1 - spare), work_ms * (1 + margin)), 20.0f, 240.0f); }
+    // For Framerate smoothing: just below the rate the game reaches by itself. From the mean, not the slowest 5 %: in an uneven game
+    // those cost a quarter of the frames (docs/GATES.md), and a held GPU lowers its clock, so it never looks idle enough to go back up.
+    static float reach(const Stats& s) { return s.sustain > 0 ? hold(s.busy * s.period_ms, s.work_mean, 0.02f, headroom() / 2) : 0; }
+    static float reach_now(const Stats& s) { return hold(s.busy * s.now_ms, s.now_work, 0.02f, headroom() / 2); }   // of the last half second alone
     // On top of the slowest 5 %: 2 % for even frames, up to 5 % for uneven ones (docs/GATES.md)
     static float margin(const Stats& s) { return s.work_mean > 0 ? std::clamp(0.02f + 0.5f * (s.work_ms / s.work_mean - 1), 0.02f, 0.05f) : 0.02f; }
 private:
@@ -160,24 +164,26 @@ struct Smoother {
     using clock = Pacer::clock;
     int fps = 0;   // the limit, 0 until measured
     bool step(const Pacer::Stats& s, clock::time_point now) {
-        if (s.sustain <= 0) { light_ = heavy_ = late_ = begun_ = {}; return std::exchange(fps, 0) != 0; }
+        const float can = Pacer::reach(s);
+        if (can <= 0) { light_ = heavy_ = late_ = begun_ = {}; return std::exchange(fps, 0) != 0; }
         if (begun_ == clock::time_point{}) begun_ = now;
         if (!fps) {
             if (s.work_ms > 1.5f * s.period_ms && now - begun_ < std::chrono::seconds(10)) return false;   // still loading: not what the game needs
-            return set(s.sustain);
+            return set(can);
         }
-        const float recent = Pacer::hold(s.busy * s.now_ms, s.now_work);   // of the last half second: the older numbers may be another scene's
+        // Of the last two half seconds, the better: the older numbers may be another scene's, a single half second is too uneven
+        const float half = Pacer::reach_now(s), recent = std::max(half, std::exchange(half_, half));
         if (s.now_late <= 0.3f) late_ = {};
         else if (late_ == clock::time_point{}) late_ = now - std::chrono::milliseconds(500);   // these numbers are half a second's
         if (late_ != clock::time_point{} && now - late_ >= std::chrono::seconds(1)) {
             // Late soon after a rise, though the GPU has time: the CPU, the screen or the game's own limit holds it back, and our
             // sleep had hidden that. Back to what it had, or to what it reaches now if that is more; the next try waits longer.
-            const float want = std::min(s.sustain, recent);
+            const float want = std::min(can, recent);
             if (before_ && late_ - raised_ <= std::chrono::seconds(3) && s.busy < 0.9f) {
                 until_ = now + wait_; wait_ = std::min(2 * wait_, std::chrono::seconds(240));
                 return set(std::max(float(std::exchange(before_, 0)), want));
             }
-            if (want < float(fps)) { until_ = {}; wait_ = std::chrono::seconds(15); return set(want); }   // the game did slow down
+            if (recent < 0.9f * float(fps) || can < 0.92f * float(fps)) { until_ = {}; wait_ = std::chrono::seconds(15); return set(want); }   // the game did slow down; less than that is only unevenness
         }
         const auto held = [&](bool so, clock::time_point& since) {
             if (!so) { since = {}; return false; }
@@ -185,12 +191,12 @@ struct Smoother {
             return now - since >= std::chrono::seconds(5);
         };
         const float up = 1.08f * float(fps), down = 0.92f * float(fps);
-        if (held(recent > up && now >= until_, light_) && s.sustain > up) { before_ = fps; raised_ = now; return set(s.sustain); }
-        return held(s.sustain < down, heavy_) && set(s.sustain);
+        if (held(recent > up && now >= until_, light_) && can > up) { before_ = fps; raised_ = now; return set(can); }
+        return held(can < down, heavy_) && set(can);
     }
 private:
-    bool set(float f) { light_ = heavy_ = late_ = {}; return std::exchange(fps, std::clamp(int(f), 20, 240)) != fps; }
-    int before_ = 0; std::chrono::seconds wait_{15}; clock::time_point light_{}, heavy_{}, late_{}, begun_{}, raised_{}, until_{};
+    bool set(float f) { light_ = heavy_ = late_ = {}; return std::exchange(fps, std::clamp(int(std::lround(f)), 20, 240)) != fps; }
+    int before_ = 0; float half_ = 0; std::chrono::seconds wait_{15}; clock::time_point light_{}, heavy_{}, late_{}, begun_{}, raised_{}, until_{};
 };
 
 // Auto FG: the multiplier, 2 to 4, that lets real frames times multiplier reach the target. step() with every new set of numbers.

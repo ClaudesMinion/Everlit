@@ -559,6 +559,14 @@ the longest was 49.0 ms. Under 50, so the dwell stays 4 s.
 Auto FG: Fast for 120 stays at 2x (60 fps, 16.67 ms); Balanced + All for 160 goes 2x, 3x, 4x (24-28 ms); Native + All 4x and short of the target; 20 ms
 of CPU work for 120 goes to 3x and an even 25.0 ms. `pacer_test`: no steady load from 4 to 40 ms makes it change more than twice in two minutes.
 
+### Smoothing held GTA 6 far too low (2026-12-24, replaces the rule below for smoothing; Auto FG keeps it)
+
+In play: 32 fps with the GPU at 98 %, mean about 31 ms, slowest 5 % at 39.8 ms. Smoothing took 23, then stayed between 20 and 27: the held GPU
+lowers its clock (2126 to 1500-1860 MHz) and still reads 82 % busy, so it never looks idle enough. The recording shows no steadier picture for it.
+Now the limit comes from the mean frame + 2 % and 4 % of spare GPU time, rounded; a drop needs two half seconds in a row 10 % too slow.
+`pacer_test`, frames as uneven as logged: 31.7 fps free gives 30.3 (was 24.9), 39.6 gives 37.3 (31.0), 62.1 gives 57.5 (46.9). The change from one
+frame to the next falls from 4.9, 4.0 and 2.5 ms to 2.6, 1.8 and 1.1; the old rule reached 0.2 and less, and paid a fifth of the frames.
+
 ### What smoothing decides
 
 The limit is the smaller of two: GPU time with 8 % spare, and the slowest 5 % of the last 120 frames plus a margin. So a game the CPU limits is held

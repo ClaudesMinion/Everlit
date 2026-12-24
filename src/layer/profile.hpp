@@ -107,7 +107,7 @@ struct Settings {
         pass2_strength = number(g, "multi_pass_strength", pass2_strength, 0.0f, 1.0f); pass2_colours = flag("multi_pass_keep_colours", true);
         paper_white = number(g, "paper_white", 203.0f, 80.0f, 500.0f);
         limit = int(number(g, "limit", 0, 0, 240)); if (limit < 20) limit = 0;
-        smooth = flag("smoothing", false);
+        smooth = flag("smoothing", false); if (smooth) limit = 0;   // one or the other
         auto_hdr = flag("auto_hdr", false); peak = number(g, "peak_nits", 600, 300, 2000);
         if (const char* e = own_env("AUTO_HDR"); e && *e == '1') auto_hdr = true;   // for tests
         if ((fg_own = g.count("frame_generation"))) {

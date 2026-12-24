@@ -426,7 +426,7 @@ void Menu::window(const MenuInfo& i, Settings& s) {
             if (slider("Custom", &p, 20, top_fps, "%.0f fps", k, nullptr, 1)) { s.limit = int(std::lround(p)); custom_ = true; changed(); }
         }
         ImGui::EndDisabled();
-        if (switch_row("Framerate smoothing", "smooth", &s.smooth, full, k, "Chooses the limit from the frame time and keeps some GPU time spare. Fewer stutters and dips; it can't remove all of them.")) changed();
+        if (switch_row("Framerate smoothing", "smooth", &s.smooth, full, k, "Holds the game just below the rate it reaches by itself. Fewer stutters and dips; it can't remove all of them. Sets the frame limit to Off.")) { if (s.smooth) { s.limit = 0; custom_ = false; } changed(); }
         ImGui::EndDisabled();
         if (i.limit_fps > 0) std::snprintf(line, sizeof line, i.by_fg ? "%.0f fps  ·  set by frame generation" : "%.0f fps", i.limit_fps); else if (s.smooth) std::snprintf(line, sizeof line, "Measuring"); else std::snprintf(line, sizeof line, "Off");
         muted(line, small);
