@@ -43,7 +43,7 @@ public:
     bool write(const Settings& s) const {
         std::error_code ec;
         const bool on = s.fg && !dll_.empty() && fs::is_regular_file(dll_, ec);
-        char n[96]; std::snprintf(n, sizeof n, "multiplier = %d\nflow_scale = %.2f\n", on ? s.fg_multiplier : 1, s.fg_flow);
+        char n[96]; std::snprintf(n, sizeof n, "multiplier = %d\nflow_scale = %.2f\n", on ? s.multiplier() : 1, s.fg_flow);
         std::string t = "# lsfg-vk settings of this game, written by Linux AMD NR's menu\nversion = 2\n\n[global]\n" + global_ + (dll_.empty() ? "" : "dll = " + quote(dll_) + "\n") +
                         "\n[[profile]]\nname = \"Linux AMD NR\"\nactive_in = [ " + quote(game_name()) + " ]\n" + n + "performance_mode = " + (s.fg_performance ? "true" : "false") +
                         "\noverride_present_mode = " + (on && override_ ? "true" : "false") + "\n" + profile_;   // the override would hold the game to vsync even when off

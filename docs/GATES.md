@@ -541,3 +541,47 @@ How much NR changes a picture (Fast + Foveated, one frame, mean CIE76 difference
 recording (SDR copy) 0.85-1.55 / 4-18 %; Tomb Raider bridge 3.97 / 83 %; Witcher 3 faces 3.37 / 38 %. Native changes the Gears frames no more (0.80-1.10).
 
 The menu now writes Half and A third as 1/2 and 1/3; the setting is the same.
+
+## Limiter, Framerate smoothing, Auto FG (2026-12-23)
+
+`layer_test` in a window at 2560x1600, 165 Hz VRR. No game has been played with it yet.
+
+Limiter, NR on (Fast + Half + Foveated), 300 frames, 1st to 99th percentile: off 5.37-8.95 ms, 60 fps 16.66-16.67, 90 fps 11.11-11.11; 60 with NR off the
+same. SDR -> HDR (`--recreate 10 --frames 500`) and back with a limit of 60: no freeze, longest frame 16.7 ms.
+
+With lsfg-vk the pacer must run once per real frame, so our layer has to come first (it does as installed: the user's folder before /usr/share).
+Both manifests in one folder came out the other way round, and 40 fps at 2x then took 50 ms a frame: keep them in separate folders in tests.
+2x, 3x and 4x at 40 fps: 25.00 ms.
+
+Step 0, a live change of multiplier (2x 3x 2x 4x 2x): with time to spare at 40 fps no frame longer than 25.1 ms; with the GPU full (Balanced, All)
+the longest was 49.0 ms. Under 50, so the dwell stays 4 s.
+
+Auto FG: Fast for 120 stays at 2x (60 fps, 16.67 ms); Balanced + All for 160 goes 2x, 3x, 4x (24-28 ms); Native + All 4x and short of the target; 20 ms
+of CPU work for 120 goes to 3x and an even 25.0 ms. `pacer_test`: no steady load from 4 to 40 ms makes it change more than twice in two minutes.
+
+### What smoothing decides
+
+The limit is the smaller of two: GPU time with 8 % spare, and the slowest 5 % of the last 120 frames plus a margin. So a game the CPU limits is held
+below its CPU rate and never needs a busy GPU. Down after 1 s of late frames, up after 5 s of a lighter load. AMDNR_PACE_LOG=1 writes a line every 5 s.
+
+Margin, simulated on four kinds of noise (late frames % / fps under the uncapped mean %): even 0.6 / 5.1 with +2 %, 0.0 / 7.8 with +5 %; wandering
+3.8 / 8.9 and 1.0 / 11.5; spiky 3.9 / 10.8 and 3.1 / 13.4; the mean + 5 % instead leaves 14-21 % late. A flat 5 % would put a game with its own limit of
+30 at 28, so the margin goes from 2 to 5 % with how uneven the frames are.
+
+A held game can hide what limits it (frames queue up during the sleep, the screen, its own frame limit). A rise that is late again within 3 s goes back
+to the limit before it, and the next try waits 15 s, then twice as long each time up to 4 minutes. A real slowdown clears the wait.
+
+`gpu_busy_percent` takes 0.07 ms to read, at times 1.8. Read on the presenting thread it made 3.2 % of an even, CPU-limited game's frames late
+(0.3 ms of sleep to hide it in); on a thread of its own 0.0 %.
+
+Real runs with `layer_test`, NR off, five minutes:
+
+| Game | Uncapped | Limit | Late |
+|---|---|---|---|
+| CPU 10 ms, even (30 s, alone) | 98.2 | 95, one decision | 0.0 % |
+| CPU 10 ms, uneven, 2 % of frames 40 % longer | 97.0 | 83, one decision | 2.2 % |
+| own limit of 30, 90 % CPU, 2 % of frames 40 % longer | 32.8 | 29, one decision | 2.1 % |
+| the same on a fixed grid, nothing else running (190 s) | | 29, tries 32 for a second or two | |
+
+A heavy moment of 100 frames: 150 -> 76 -> 149 fps. With the final waiting times (15 s first), 55 s with both side by side: even 95 and 0.0 % late;
+own limit of 30 on a grid 29, tries at 5 and about 30 s, back at 29 each time. layer_test waits for the GPU every frame, so "GPU busy near 92 %" is also only shown there, not in a game.

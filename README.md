@@ -145,6 +145,30 @@ yourself, together with Lossless Scaling from Steam, before or after this. Nothi
 NR looks for both and takes over that game's lsfg-vk profile, on or off as you had it. Without a profile it starts off.
 Your own lsfg-vk configuration is only read, never changed.
 
+| Setting | What it is for |
+|---|---|
+| **Multiplier** | 2x, 3x or 4x: how many frames are shown for each one the game makes. **Auto** chooses between them while you play |
+| **Target** | With Auto: how many frames per second to show. Set it at or below your display's refresh rate |
+| **Flow scale**, **Performance** | Lower, or on, costs less GPU time |
+
+Auto holds the game to the target divided by the multiplier, so real and generated frames come evenly. It goes up a step when the game can't
+keep up and down again when there is time to spare, at most every four seconds. If 4x isn't enough either, fewer frames than the target are shown.
+On a busy GPU a change can take one longer frame (49 ms in a test).
+
+### Frame limiter
+
+The **Limiter** page holds the game to a frame rate. It works with NR on or off. With frame generation it counts the game's own frames.
+
+| Setting | What it is for |
+|---|---|
+| **Frame limit** | Off, 30, 60, 90, 120, or Custom from 20 to 240 |
+| **Framerate smoothing** | Chooses the limit from the frame time and keeps 8 % of the GPU's time spare. Fewer stutters and dips; it can't remove all of them |
+
+Smoothing works whether the GPU or the processor limits the game. It lowers the limit after a second of late frames and raises it after five seconds of a
+lighter load. Uneven games are held further below their average than even ones.
+
+Smoothing takes the place of the chosen limit, and Auto on the LSFG page takes the place of both.
+
 ## If something is wrong
 
 - **Nothing happens:** NR starts off in a new game, press Delete. Give the first start a minute or two. Then check that the game is 64-bit and uses Vulkan or Proton, and that `AMDNR=1` reaches it.

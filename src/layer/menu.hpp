@@ -16,6 +16,7 @@ struct MenuInfo {              // what the layer tells the menu each frame
     float gpu_ms = 0, split[5] = {};
     bool running = false, building = false, hdr = false;
     float limit_fps = 0;       // the frame limit in use, 0: none
+    bool by_fg = false;        // set by Auto FG
     float work_ms = 0, gpu_busy = 0, missed = 0;   // the pacer's numbers: a frame's need, and shares 0..1
     std::string problem;       // why it is not running
 };
