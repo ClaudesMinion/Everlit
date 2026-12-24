@@ -22,7 +22,7 @@ constexpr ImU32 kSolid = IM_COL32(32, 32, 34, 255), kBack = IM_COL32(32, 32, 34,
                 kPill = IM_COL32(70, 70, 75, 255), kHover = IM_COL32(46, 46, 49, 255), kKey = IM_COL32(48, 48, 52, 255), kWarn = IM_COL32(255, 180, 80, 255),
                 kBars = IM_COL32(150, 150, 156, 255);
 constexpr float kMargin = 10.0f;   // from the screen's top and right edges, in its own pixels
-const char* const kNames[5] = {"Fastest", "Fast", "Balanced", "High", "Native"};
+const char* const kNames[6] = {"Fastest", "Faster", "Fast", "Balanced", "High", "Native"};
 const char* const kPages[7] = {"Picture", "Multi-Pass", "LSFG", "HDR", "Limiter", "Performance", "Hotkeys"};
 
 ImGuiKey nav_key(int c) {
@@ -319,7 +319,7 @@ void Menu::window(const MenuInfo& i, Settings& s) {
     if (page_ == 0) {
         text(kText, "Quality");
         ImGui::PushID("quality");
-        if (const int hit = pills(kNames, 5, s.quality, k); hit >= 0 && hit != s.quality) { s.quality = hit; changed(); }
+        if (const int hit = pills(kNames, 6, s.quality, k); hit >= 0 && hit != s.quality) { s.quality = hit; changed(); }
         ImGui::PopID();
         if (!i.problem.empty()) { ImGui::PushFont(nullptr, small); ImGui::PushTextWrapPos(0); text(kWarn, i.problem.c_str()); ImGui::PopTextWrapPos(); ImGui::PopFont(); }
         else {
@@ -339,7 +339,7 @@ void Menu::window(const MenuInfo& i, Settings& s) {
             if (const int hit = pills(kShares, 3, s.spread - 1, k); hit >= 0 && hit != s.spread - 1) { s.spread = hit + 1; changed(); }
             tip("How much of the network runs each frame. Less costs less, and its light follows the game a frame or two later.", k);
         }
-        if (switch_row("Foveated", "foveated", &s.foveated, full, k, "Full detail in the middle, a little coarser towards the edges.")) changed();
+        if (switch_row("Foveated", "foveated", &s.foveated, full, k, "Full detail in the middle, a little coarser towards the edges. No effect on Fastest and Faster.")) changed();
         if (switch_row("Steady lighting", "steady", &s.steady, full, k, "Keeps the network's light from flickering.")) changed();
         p = compare * 100;
         if (slider("Compare", &p, 0, 100, p < 0.5f ? "Off" : "%.0f%%", k, "A line across the screen: the game's own picture on its left.")) compare = std::round(p) / 100;

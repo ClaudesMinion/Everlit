@@ -118,7 +118,7 @@ int main(int argc, char** argv) try {
     cfg.passes = uint32_t(atoi(arg(argc, argv, "--two", "1").c_str())); cfg.pass2_performance = uint32_t(atoi(arg(argc, argv, "--perf", "0").c_str()));
     cfg.temporal_cadence = 1; const bool full = arg(argc, argv, "--full", "0") == "1"; cfg.foveated = uint32_t(atoi(arg(argc, argv, "--foveated", full ? "0" : "1").c_str()));
     cfg.preset = preset == "native" ? AMDNR_PRESET_NATIVE : preset == "high" ? AMDNR_PRESET_HIGH
-               : preset == "fast" ? AMDNR_PRESET_FAST : preset == "fastest" ? AMDNR_PRESET_FASTEST : AMDNR_PRESET_BALANCED;
+               : preset == "fast" ? AMDNR_PRESET_FAST : preset == "faster" ? AMDNR_PRESET_FASTER : preset == "fastest" ? AMDNR_PRESET_FASTEST : AMDNR_PRESET_BALANCED;
     if (preset.rfind("scale=", 0) == 0) { cfg.preset = AMDNR_PRESET_CUSTOM; cfg.internal_scale = std::stof(preset.substr(6)); }
 
     AmdnrContext nr = nullptr;

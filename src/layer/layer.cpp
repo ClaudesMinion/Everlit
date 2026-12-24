@@ -84,7 +84,7 @@ struct Device {
     float refresh = 0;                 // the display's, 0: unknown
     int upto(int fps) const { return refresh > 0 ? std::min(fps, int(std::lround(refresh))) : fps; }   // more than the display shows is no use
     // The frame limiter. All but pacer.pace() under queue_mutex
-    Pacer pacer; Smoother smoother; Ladder ladder; unsigned turn = 0;
+    Pacer pacer; Smoother smoother; Ladder ladder; unsigned turn = 0; const void* measured = nullptr;   // the network the pacer's numbers are for, null: none ran
     std::atomic<bool> fg_can{false};   // lsfg-vk is there
     bool fg_auto() const { return settings.fg && settings.fg_auto && fg_can; }
     double limit_now() const { return fg_auto() ? double(upto(settings.fg_target)) / settings.fg_now : settings.smooth ? smoother.fps : upto(settings.limit); }   // frames per second to hold the game to, 0: none
@@ -575,7 +575,7 @@ void networks(Device& d, const Swapchain& s, VkQueue q, uint32_t family) {
     if (!t.on || d.busy || (d.now.ctx && is(d.now)) || is(d.failed)) return;
     d.busy = true; d.made = {nullptr, s.extent.width, s.extent.height, t.quality, t.foveated, t.passes, t.pass2_performance, s.format};
     d.worker = std::thread([&d, q, family] {
-        static const AmdnrPreset preset[5] = {AMDNR_PRESET_FASTEST, AMDNR_PRESET_FAST, AMDNR_PRESET_BALANCED, AMDNR_PRESET_HIGH, AMDNR_PRESET_NATIVE};
+        static const AmdnrPreset preset[6] = {AMDNR_PRESET_FASTEST, AMDNR_PRESET_FASTER, AMDNR_PRESET_FAST, AMDNR_PRESET_BALANCED, AMDNR_PRESET_HIGH, AMDNR_PRESET_NATIVE};
         const std::string root = (data_dir() / "root").string(), weights = (data_dir() / "weights/310.9.16").string();
         AmdnrDevice v{}; v.instance = d.instance.handle; v.physical_device = d.physical; v.device = d.handle; v.queue = q; v.queue_family = family;
         v.get_instance_proc_addr = kept_proc;
@@ -599,6 +599,9 @@ bool process(Device& d, Swapchain& s, uint32_t index, VkQueue q, uint32_t family
     const bool known = pq || scrgb || s.space == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR || s.space == VK_COLOR_SPACE_PASS_THROUGH_EXT;
     const bool run = d.settings.on && known && d.now.ctx && d.now.w == s.extent.width && d.now.h == s.extent.height
         && d.now.format == s.format;   // not one built before the game turned HDR on or off: its successor is on the way
+    if (const void* net = run ? d.now.ctx : nullptr; s.handle == d.menu_on && net != d.measured) {   // NR on, off or another quality: measure again
+        d.measured = net; d.smoother = {}; d.pacer.reset();
+    }
 
     bool menu = false;
     if (s.handle == d.menu_on && (flags & VK_QUEUE_GRAPHICS_BIT)) {

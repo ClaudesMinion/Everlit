@@ -14,7 +14,7 @@ import numpy as np
 build, inp, W, H, root = Path(sys.argv[1]), sys.argv[2], int(sys.argv[3]), int(sys.argv[4]), sys.argv[5]
 tmp = build / "golden"
 tmp.mkdir(exist_ok=True)
-GATES = {"native": 97, "high": 92, "balanced": 90, "fast": 85, "fastest": 82}
+GATES = {"native": 97, "high": 92, "balanced": 90, "fast": 85, "faster": 80, "fastest": 67}
 
 
 def bench(exe, network, layers, out):

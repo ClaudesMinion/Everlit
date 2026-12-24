@@ -40,15 +40,15 @@ less: a little more contrast on metal and in the shadows. Faces, daylight and ol
 
 | Setting | What it is for |
 |---|---|
-| **Quality** | The size the network works at: Fastest, Fast, Balanced, High, Native |
+| **Quality** | The size the network works at: Fastest, Faster, Fast, Balanced, High, Native. Fastest is clearly weaker, for when time matters most |
 | **Strength** | How much of the network's change is shown. Does not change the cost |
 | **Per frame** | How much of the network runs each frame: All, 1/2 or 1/3. Its light is carried along with the motion in between. 1/2 nearly halves the cost; 1/3 takes a little more off, and its light follows the game a frame later still |
-| **Foveated** | Works a little coarser towards the edges of the screen, at full detail in the middle |
+| **Foveated** | Works a little coarser towards the edges of the screen, at full detail in the middle. No effect on Fastest and Faster |
 | **Steady lighting** | Keeps the network's light from flickering, on still and moving surfaces |
 | **Compare** | A line across the screen: the game's own picture on its left |
 
 **A new game starts with NR off.** Turn it on with Delete or in the menu; the choice is kept for that game. The other settings
-start at Fast, 100 % strength, with Per frame at 1/2, and Foveated and Steady lighting on. While NR is off the network isn't loaded.
+start at Faster, 100 % strength, with Per frame at 1/2, and Foveated and Steady lighting on. While NR is off the network isn't loaded.
 
 ### Multi-pass, for games with time to spare
 
@@ -68,9 +68,9 @@ GPU time per frame at 2560×1600, SDR, other settings at their defaults:
 
 | Passes | | With Performance on |
 |---|---|---|
-| 1 | 4.8 ms | |
-| 2 | 8.8 ms | 7.4 ms |
-| 3 | 13 ms | 9.9 ms |
+| 1 | 3.3 ms | |
+| 2 | 5.1 ms | 4.8 ms |
+| 3 | 7.0 ms | 6.3 ms |
 
 Every pass shimmers a little more in motion and makes pure green darker.
 
@@ -80,13 +80,14 @@ GPU time per frame at 2560×1600, SDR, on the 8060S, with Foveated on (the defau
 
 | Quality | All | 1/2 | 1/3 | All, Foveated off | 1/2, Foveated off | 1/3, Foveated off |
 |---|---|---|---|---|---|---|
-| Fastest | 8.0 ms | 4.7 ms | 4.2 ms | 10.1 ms | 5.8 ms | 5.2 ms |
-| Fast | 8.1 ms | **4.8 ms** | 4.3 ms | 10.9 ms | 6.2 ms | 5.4 ms |
+| Fastest (640×384) | 4.0 ms | 2.5 ms | 2.1 ms | same | same | same |
+| Faster (832×528) | 5.6 ms | **3.3 ms** | 2.9 ms | same | same | same |
+| Fast | 8.1 ms | 4.8 ms | 4.3 ms | 10.9 ms | 6.2 ms | 5.4 ms |
 | Balanced | 18.6 ms | 11.0 ms | 10.0 ms | 20.7 ms | 12.1 ms | 11.0 ms |
 | High | 22.1 ms | 13.3 ms | 12.3 ms | 26.8 ms | 15.4 ms | 14.0 ms |
 | Native | 28.5 ms | 17.7 ms | 16.0 ms | 38.4 ms | 22.2 ms | 20.2 ms |
 
-Bold: the default settings. At 1920×1200 they take 4.0 ms (All 6.9 ms, 1/3 3.4 ms). A still test picture on mains power; a game that
+Bold: the default settings. At 1920×1200 they take 3.0 ms (All 5.3 ms, 1/3 2.6 ms). A still test picture on mains power; a game that
 fills the GPU itself can make them longer.
 
 How much of Native's change each size reproduces in still pictures at 2560×1600, with the whole network run every frame. The first figure is
@@ -94,12 +95,25 @@ for the 16 pictures the sizes were chosen with, the second for 16 others:
 
 | Quality | Match with Native |
 |---|---|
-| Fast, Foveated (the default) | 59 / 71 % |
+| Fast, Foveated | 59 / 71 % |
 | Fast | 72 / 81 % |
 | Balanced, Foveated | 83 / 88 % |
 | High | 93 / 93 % |
 
-What the defaults give up in play, measured with an earlier version in one scene (walking past a wall in Red Dead Redemption) against Native running every
+Faster and Fastest came later and were chosen on other pictures, mostly GTA 6, which are harder. All figures here are from those:
+
+| Quality (Foveated on) | Match with Native | Match with Fast |
+|---|---|---|
+| Fastest | 47 / 29 % | 72 / 66 % |
+| Faster (the default) | 63 / 51 % | 84 / 80 % |
+| Fast | 62 / 51 % | 95 / 95 % |
+| Balanced | 86 / 81 % | 84 / 81 % |
+| High | 86 / 82 % | 83 / 80 % |
+| Native | 90 / 87 % | 78 / 74 % |
+
+Native is not 100 % because Foveated is on. Fast is compared with an earlier choice of its size, so it is not 100 % either.
+
+What Fast at 1/2 gives up in play, measured with an earlier version in one scene (walking past a wall in Red Dead Redemption) against Native running every
 frame without smoothing: fine detail in the whole picture is about 98 %, where the game with NR off has 86 %. Of the lasting
 fine detail the network itself adds, about half is kept, and its overall change of light and colour matches Native 81 %.
 In motion that is hard to see; in still screenshots it can be noticed.
@@ -189,7 +203,7 @@ The **Limiter** page holds the game to a frame rate. It works with NR on or off.
 | **Framerate smoothing** | Holds the game just below the rate it reaches by itself. Fewer stutters and dips; it can't remove all of them |
 
 Smoothing works whether the GPU or the processor limits the game. It lowers the limit after a second of late frames and raises it after five seconds of a
-lighter load. Expect it to cost about 2 to 8 % of the frame rate, most in uneven games.
+lighter load. When NR is switched or its quality changed it measures again, for about two seconds. Expect it to cost about 2 to 8 % of the frame rate, most in uneven games.
 
 Turning smoothing on sets the frame limit to Off. Auto on the LSFG page takes the place of both.
 

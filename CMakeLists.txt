@@ -253,7 +253,7 @@ set(AMDNR_TEST_IN ${CMAKE_BINARY_DIR}/test_1920x1200.rgba8)
 add_test(NAME prepare_input COMMAND python3 -c
   "from PIL import Image; import numpy as np; im=Image.open('${AMDNR_TEST_PNG}').convert('RGBA').crop((96,0,1824,1080)).resize((1920,1200),Image.BICUBIC); np.asarray(im).tofile('${AMDNR_TEST_IN}')")
 set_tests_properties(prepare_input PROPERTIES FIXTURES_SETUP input)
-foreach(case "balanced;f16" "native;f16" "fast;srgb8" "high;bgra8" "fastest;rgba8")
+foreach(case "balanced;f16" "native;f16" "fast;srgb8" "high;bgra8" "faster;f16" "fastest;rgba8")
   list(GET case 0 preset)
   list(GET case 1 fmt)
   add_test(NAME headless_${preset}_${fmt} COMMAND headless_test ${AMDNR_TEST_IN} 1920 1200 --preset ${preset} --format ${fmt} --frames 3 --root ${AMDNR_ROOT})

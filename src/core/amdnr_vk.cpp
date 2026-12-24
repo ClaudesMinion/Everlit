@@ -178,13 +178,27 @@ void snap_extent(uint32_t W, uint32_t H, float scale, uint32_t* ow, uint32_t* oh
     *ow = rw; *oh = rh;   // nothing safe nearby (tiny frames): the plain extent
 }
 
+// Faster: the smallest extents that still answer like native as well as Fast, Foveated does. Fastest: the smallest that still does a
+// useful part of it; below, the time hardly falls (docs/GATES.md). The same on every screen they are at most half as wide as, and never
+// foveated: squeezing them further only loses. False: another preset or shape, or a small frame.
+bool low_extent(AmdnrPreset p, uint32_t W, uint32_t H, uint32_t* ow, uint32_t* oh) {
+    const auto shape = [&](double s) { return std::fabs(double(W) / double(H) / s - 1.0) <= 0.015; };
+    const bool tall = shape(1.6), wide = shape(16.0 / 9.0);
+    if ((p != AMDNR_PRESET_FASTER && p != AMDNR_PRESET_FASTEST) || (!tall && !wide)) return false;
+    const Extent e = p == AMDNR_PRESET_FASTEST ? Extent{640, 384, 0} : tall ? Extent{832, 528, 0} : Extent{960, 544, 0};
+    if (e.w * 2 > W) return false;
+    *ow = e.w; *oh = e.h;
+    return true;
+}
+
 float preset_scale(AmdnrPreset p, float custom) {
     switch (p) {
     case AMDNR_PRESET_NATIVE: return 1.0f;
     case AMDNR_PRESET_HIGH: return 0.85f;
     case AMDNR_PRESET_BALANCED: return 0.73f;
     case AMDNR_PRESET_FAST: return 0.59f;
-    case AMDNR_PRESET_FASTEST: return 0.50f;
+    case AMDNR_PRESET_FASTER: return 0.50f;
+    case AMDNR_PRESET_FASTEST: return 0.40f;
     case AMDNR_PRESET_CUSTOM: default: return custom;
     }
 }
@@ -864,10 +878,11 @@ struct AmdnrContext_T {
         runtime.reset();
         free_images();
         W = width; H = height;
-        snap_extent(W, H, preset_scale(config.preset, config.internal_scale), &w, &h);
+        const bool least = low_extent(config.preset, W, H, &w, &h);
+        if (!least) snap_extent(W, H, preset_scale(config.preset, config.internal_scale), &w, &h);
         if (const char* x = amdnr::own_env("WORK_SIZE"); x && *x) std::sscanf(x, "%ux%u", &w, &h);   // exactly this size, for measuring
         nw = w; nh = h;
-        if (config.foveated) {
+        if (config.foveated && !least) {
             const char* e = amdnr::own_env("FOVEA");   // the squeezed picture's share of the width and height, for measuring
             const float share = e && *e ? float(std::atof(e)) : 0.85f;
             snap_extent(w, h, std::clamp(share, 0.7f, 1.0f), &nw, &nh, W);
@@ -978,7 +993,7 @@ AMDNR_API AmdnrResult amdnr_create(const AmdnrDevice* device, const AmdnrConfig*
         g_create_error = "fp16_only_fastpath (z1-extreme-turbo shaders) is refused: 6-20 points less fidelity for 2-5 % time";
         return AMDNR_ERROR_UNSUPPORTED;
     }
-    if (unsigned(config->model_id) > AMDNR_MODEL_SMALL || unsigned(config->preset) > AMDNR_PRESET_FASTEST ||
+    if (unsigned(config->model_id) > AMDNR_MODEL_SMALL || unsigned(config->preset) > AMDNR_PRESET_FASTER ||
         (config->preset == AMDNR_PRESET_CUSTOM && !(config->internal_scale >= 0.40f && config->internal_scale <= 1.0f))) {
         g_create_error = "model_id, preset or internal_scale (0.40 .. 1.00) out of range";
         return AMDNR_ERROR_INVALID_ARGUMENT;

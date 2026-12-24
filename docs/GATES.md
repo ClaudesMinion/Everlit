@@ -618,3 +618,19 @@ and each is drawn into the real HDR10 image. That costs one extra image per swap
 
 DXVK makes its swapchain with flags for present id, wait and timing (0x2C0). They are passed on; refusing them had kept Auto HDR off in every DXVK game.
 All of this ran with the display asleep: the picture itself has not been judged by eye, nor in a real game.
+
+## Faster and Fastest (2026-12-24)
+
+Fastest, Foveated had landed on Fast's network size and cost the same. Two fixed sizes replace it, neither foveated: **Faster** 832x528 (16:9: 960x544),
+the new default, and **Fastest** 640x384. GPU ms at 2560x1600, SDR, mains, performance profile; match with Native on two sets of 16 pictures:
+
+| | All | 1/2 | 1/3 | Match | Worst picture | Pixels far off |
+|---|---|---|---|---|---|---|
+| Fast, Foveated (1088x672) | 8.5 | 5.0 | 4.5 | 62 / 51 % | -22 / -76 % | 2.1 / 1.4 % |
+| Faster (832x528) | 5.6 | 3.3 | 2.9 | 63 / 51 % | 19 / 11 % | 1.2 / 1.1 % |
+| Fastest (640x384) | 4.0 | 2.5 | 2.1 | 47 / 29 % | -24 / -54 % | 2.7 / 2.3 % |
+| 576x384 | 3.9 | 2.4 | 2.1 | 46 / 26 % | -6 / -41 % | 2.4 / 2.6 % |
+| 512x320 | 3.5 | 2.2 | 1.8 | 33 / 12 % | -62 / -99 % | 3.6 / 3.2 % |
+
+2560x1440, one set: Fast 65 %, 960x544 66 % (5.9 ms), 640x384 49 % (3.8 ms). 1920x1200, one set: 832x528 73 %, 640x384 58 %.
+Shimmer on a sliding picture (`chain_test --pan`, 1/2): Faster about like Fast, Fastest about twice as much. Golden gates: Faster 80, Fastest 67.

@@ -71,7 +71,7 @@ inline bool write_file(const fs::path& p, const std::string& text) {
     return !ec;
 }
 
-inline const char* const kQuality[5] = {"fastest", "fast", "balanced", "high", "native"};
+inline const char* const kQuality[6] = {"fastest", "faster", "fast", "balanced", "high", "native"};
 
 struct Settings {
     // A new game starts with NR off: the player turns it on, and that is kept for the game
@@ -101,7 +101,7 @@ struct Settings {
         const Toml g = read_toml(game_file()), c = read_toml(config_dir() / "config.toml");
         const auto flag = [&](const char* k, bool d) { const auto i = g.find(k); return i == g.end() ? d : i->second == "true"; };
         enabled = flag("enabled", true); on = flag("nr", on); steady = flag("steady_light", true); spread = flag("two_frames", true) ? 2 : 1; spread = int(number(g, "spread", float(spread), 1, 3)); foveated = flag("foveated", foveated);
-        if (const auto i = g.find("quality"); i != g.end()) for (int q = 0; q < 5; ++q) if (i->second == kQuality[q]) quality = q;
+        if (const auto i = g.find("quality"); i != g.end()) for (int q = 0; q < 6; ++q) if (i->second == kQuality[q]) quality = q;
         strength = number(g, "strength", 1.0f, 0.0f, 1.0f);
         passes = int(number(g, "passes", 1, 1, 3)); pass2_performance = flag("multi_pass_performance", false);
         pass2_strength = number(g, "multi_pass_strength", pass2_strength, 0.0f, 1.0f); pass2_colours = flag("multi_pass_keep_colours", true);

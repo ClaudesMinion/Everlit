@@ -54,10 +54,12 @@ int main(int argc, char** argv) try {
         return out;
     };
     // the reference: native, unless that extent itself answers oddly (2560x1440 has no zero padding: AMDNR_REF_SIZE=2352x1328)
-    uint32_t rw = W, rh = H;
-    if (const char* x = std::getenv("EVERLIT_REF_SIZE")) std::sscanf(x, "%ux%u", &rw, &rh);
-    float ms = 0; ref = run(AMDNR_MODEL_OPT_ULTRA, rw, rh, rw, rh, ms);
-    std::printf("native %ux%u %.2f\n", rw, rh, ms); std::fflush(stdout);
+    // Or another preset, to see how close a size comes to it: "1280x800 1088x672" is Fast, Foveated
+    uint32_t rw = W, rh = H, rnw = 0, rnh = 0;
+    if (const char* x = std::getenv("EVERLIT_REF_SIZE")) std::sscanf(x, "%ux%u %ux%u", &rw, &rh, &rnw, &rnh);
+    if (!rnw || !rnh) { rnw = rw; rnh = rh; }
+    float ms = 0; ref = run(AMDNR_MODEL_OPT_ULTRA, rw, rh, rnw, rnh, ms);
+    std::printf("native %ux%u %ux%u %.2f\n", rw, rh, rnw, rnh, ms); std::fflush(stdout);
     for (std::string line; std::getline(std::cin, line);) {
         uint32_t w = 0, h = 0, nw = 0, nh = 0; const int k = std::sscanf(line.c_str(), "%ux%u %ux%u", &w, &h, &nw, &nh);
         if (k < 2) continue;

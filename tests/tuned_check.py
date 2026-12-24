@@ -12,7 +12,7 @@ ok = True
 with tempfile.TemporaryDirectory() as t:
     for i in range(0, len(frames), 3):
         inp, w, h = frames[i:i + 3]
-        for preset in ("native", "high", "balanced", "fast", "fastest"):
+        for preset in ("native", "high", "balanced", "fast", "faster", "fastest"):
             got = []
             for root in roots:
                 out = Path(t) / "out.rgba8"
