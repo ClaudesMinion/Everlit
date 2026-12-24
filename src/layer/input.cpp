@@ -192,5 +192,33 @@ void Input::poll(VkSurfaceKHR s, InputFrame& out) {
     }
     scripted(out);
 }
+// On a connection of its own. Outputs bound on the game's would make the desktop tell the game's windows about them, and a
+// game may not expect an output it did not ask for.
+float display_refresh() {
+    if (std::getenv("WAYLAND_SOCKET")) return 0;   // a socket handed over for one connection: the game's
+    wl_display* d = wl_display_connect(nullptr);
+    if (!d) return 0;
+    struct Found { int mhz = 0; std::vector<wl_output*> outputs; } found;
+    static const wl_registry_listener rl = {
+        [](void* u, wl_registry* r, uint32_t name, const char* i, uint32_t v) {
+            if (std::strcmp(i, wl_output_interface.name)) return;
+            auto* o = static_cast<wl_output*>(wl_registry_bind(r, name, &wl_output_interface, v < 2 ? v : 2));
+            static_cast<Found*>(u)->outputs.push_back(o);
+            static const wl_output_listener ol = [] {
+                wl_output_listener l{};
+                l.geometry = [](void*, wl_output*, int32_t, int32_t, int32_t, int32_t, int32_t, const char*, const char*, int32_t) {};
+                l.mode = [](void* u2, wl_output*, uint32_t flags, int32_t, int32_t, int32_t mhz) { if (flags & WL_OUTPUT_MODE_CURRENT) { auto& f = *static_cast<Found*>(u2); if (mhz > f.mhz) f.mhz = mhz; } };
+                l.done = [](void*, wl_output*) {}; l.scale = [](void*, wl_output*, int32_t) {};
+                return l; }();
+            wl_output_add_listener(o, &ol, u);
+        },
+        [](void*, wl_registry*, uint32_t) {}};
+    wl_registry* r = wl_display_get_registry(d);
+    wl_registry_add_listener(r, &rl, &found);
+    wl_display_roundtrip(d); wl_display_roundtrip(d);
+    for (wl_output* o : found.outputs) wl_output_destroy(o);
+    wl_registry_destroy(r); wl_display_disconnect(d);
+    return float(found.mhz) / 1000;
+}
 Input& input() { static Input i; return i; }
 }  // namespace amdnr

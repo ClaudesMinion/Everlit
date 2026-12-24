@@ -3,6 +3,7 @@
 //   ~/.config/everlit/games/<exe>.toml     enabled, nr, quality, strength, paper_white, limit, smoothing; frame_generation, fg_* (fg_auto, fg_target: Auto FG) once set in the menu
 #pragma once
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -82,6 +83,7 @@ struct Settings {
     bool fg = false, fg_performance = true, fg_own = false;   // frame generation (lsfg.hpp); fg_own: set in our menu
     int fg_multiplier = 2; float fg_flow = 0.8f;
     bool fg_auto = false; int fg_target = 120;   // Auto FG: the multiplier is chosen to show this many frames per second
+    bool fg_target_own = false;                  // chosen, not the default
     int fg_now = 2;                              // the one it has chosen; never saved
     int multiplier() const { return fg_auto ? fg_now : fg_multiplier; }
     int limit = 0;            // frames per second the game is held to; 0: off
@@ -108,7 +110,7 @@ struct Settings {
         if ((fg_own = g.count("frame_generation"))) {
             fg = flag("frame_generation", false); fg_performance = flag("fg_performance", true);
             fg_multiplier = int(number(g, "fg_multiplier", 2, 2, 20)); fg_flow = number(g, "fg_flow_scale", 0.8f, 0.25f, 1.0f);
-            fg_auto = flag("fg_auto", false); fg_target = int(number(g, "fg_target", 120, 30, 360));
+            fg_auto = flag("fg_auto", false); fg_target = int(number(g, "fg_target", 120, 30, 360)); fg_target_own = g.count("fg_target");
         }
         const auto key = [&](const char* k, int& code) { const auto i = c.find(k); if (i != c.end()) if (const int v = key_code(i->second)) code = v; };
         key("menu", key_menu); key("toggle", key_toggle);
@@ -116,7 +118,8 @@ struct Settings {
     bool save_game() const {
         char n[320]; std::snprintf(n, sizeof n, "strength = %.2f\npaper_white = %.0f\npasses = %d\nmulti_pass_performance = %s\nmulti_pass_strength = %.2f\nmulti_pass_keep_colours = %s\nlimit = %d\nsmoothing = %s\n", strength, paper_white, passes, pass2_performance ? "true" : "false", pass2_strength, pass2_colours ? "true" : "false", limit, smooth ? "true" : "false");
         char l[192] = "";
-        if (fg_own) std::snprintf(l, sizeof l, "frame_generation = %s\nfg_multiplier = %d\nfg_flow_scale = %.2f\nfg_performance = %s\nfg_auto = %s\nfg_target = %d\n", fg ? "true" : "false", fg_multiplier, fg_flow, fg_performance ? "true" : "false", fg_auto ? "true" : "false", fg_target);
+        if (fg_own) std::snprintf(l, sizeof l, "frame_generation = %s\nfg_multiplier = %d\nfg_flow_scale = %.2f\nfg_performance = %s\nfg_auto = %s\n", fg ? "true" : "false", fg_multiplier, fg_flow, fg_performance ? "true" : "false", fg_auto ? "true" : "false");
+        if (fg_own && fg_target_own) std::snprintf(l + std::strlen(l), sizeof l - std::strlen(l), "fg_target = %d\n", fg_target);
         return write_file(game_file(), "# Everlit, settings of this game (written by its menu)\nenabled = " + std::string(enabled ? "true" : "false") +
                                            "\nnr = " + (on ? "true" : "false") + "\nquality = \"" + kQuality[quality] + "\"\nsteady_light = " + (steady ? "true" : "false") + "\nspread = " + std::to_string(spread) + "\nfoveated = " + (foveated ? "true" : "false") + "\n" + n + l);
     }

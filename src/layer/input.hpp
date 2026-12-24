@@ -26,4 +26,6 @@ public:
     void poll(VkSurfaceKHR s, InputFrame& out);
 };
 Input& input();
+// The fastest display's refresh rate in Hz, 0: unknown. Asks the desktop: not for every frame.
+float display_refresh();
 }  // namespace amdnr

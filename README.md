@@ -159,7 +159,7 @@ Your own lsfg-vk configuration is only read, never changed.
 | Setting | What it is for |
 |---|---|
 | **Multiplier** | 2x, 3x or 4x: how many frames are shown for each one the game makes. **Auto** chooses between them while you play |
-| **Target** | With Auto: how many frames per second to show. Set it at or below your display's refresh rate |
+| **Target** | With Auto: how many frames per second to show, up to your display's refresh rate. Starts just below it |
 | **Flow scale**, **Performance** | Lower, or on, costs less GPU time |
 
 Auto holds the game to the target divided by the multiplier, so real and generated frames come evenly. It goes up a step when the game can't
@@ -172,7 +172,7 @@ The **Limiter** page holds the game to a frame rate. It works with NR on or off.
 
 | Setting | What it is for |
 |---|---|
-| **Frame limit** | Off, 30, 60, 90, 120, or Custom from 20 to 240 |
+| **Frame limit** | Off, 30, 60, 90, 120, or Custom from 20 up to your display's refresh rate |
 | **Framerate smoothing** | Chooses the limit from the frame time and keeps 8 % of the GPU's time spare. Fewer stutters and dips; it can't remove all of them |
 
 Smoothing works whether the GPU or the processor limits the game. It lowers the limit after a second of late frames and raises it after five seconds of a

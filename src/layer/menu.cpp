@@ -314,6 +314,7 @@ void Menu::window(const MenuInfo& i, Settings& s) {
 
     const float top = ImGui::GetCursorPosY();
     char line[160];
+    const float top_fps = i.refresh > 0 ? std::round(i.refresh) : 240;   // more than the display shows is no use
     if (page_ == 0) {
         text(kText, "Quality");
         ImGui::PushID("quality");
@@ -372,11 +373,12 @@ void Menu::window(const MenuInfo& i, Settings& s) {
             ImGui::SetCursorPosY(y + (38 * k - ImGui::GetTextLineHeight()) / 2); text(kText, "Multiplier");
             ImGui::SetCursorPos(ImVec2(130 * k, y));
             const int at = s.fg_auto ? 3 : s.fg_multiplier - 2;
-            if (const int hit = pills(times, 4, at, k); hit >= 0 && hit != at) { s.fg_auto = hit == 3; if (s.fg_auto) s.fg_now = 2; else s.fg_multiplier = hit + 2; set(); }
+            if (const int hit = pills(times, 4, at, k); hit >= 0 && hit != at) { s.fg_auto = hit == 3; if (s.fg_auto) { s.fg_now = 2; if (!s.fg_target_own && i.refresh > 0) { s.fg_target = std::max(30, int((i.refresh - 3) / 5) * 5); s.fg_target_own = true; } } else   // just inside VRR
+                 s.fg_multiplier = hit + 2; set(); }
         }
         if (s.fg_auto) {
             float p = float(s.fg_target);
-            if (slider("Target", &p, 30, 240, "%.0f fps", k, "Frames shown per second. Set it at or below your display's refresh rate.", 1)) { s.fg_target = int(std::lround(p)); changed(); s.fg_own = true; }
+            if (slider("Target", &p, 30, top_fps, "%.0f fps", k, "Frames shown per second.", 1)) { s.fg_target = int(std::lround(p)); changed(); s.fg_own = s.fg_target_own = true; }
         }
         float p = s.fg_flow * 100;
         if (slider("Flow scale", &p, 25, 100, "%.0f%%", k, "Lower costs less GPU time.")) { s.fg_flow = std::round(p) / 100; set(); }
@@ -385,7 +387,7 @@ void Menu::window(const MenuInfo& i, Settings& s) {
         if (!can) { ImGui::PushFont(nullptr, small); ImGui::PushTextWrapPos(0); text(kWarn, problem.c_str()); ImGui::PopTextWrapPos(); ImGui::PopFont(); }
         else {
             if (save_fg_) std::snprintf(line, sizeof line, "Applying");
-            else if (on && s.fg_auto) std::snprintf(line, sizeof line, "%.0f fps  ·  %dx  ·  shown at %.0f", fps_shown_, s.fg_now, std::min(float(s.fg_target), fps_shown_ * float(s.fg_now)));
+            else if (on && s.fg_auto) std::snprintf(line, sizeof line, "%.0f fps  ·  %dx  ·  shown at %.0f", fps_shown_, s.fg_now, std::min(std::min(float(s.fg_target), top_fps), fps_shown_ * float(s.fg_now)));
             else if (on) std::snprintf(line, sizeof line, "%.0f fps  ·  shown at up to %.0f", fps_shown_, fps_shown_ * float(s.fg_multiplier));
             else line[0] = 0;
             if (line[0]) muted(line, small);
@@ -412,7 +414,7 @@ void Menu::window(const MenuInfo& i, Settings& s) {
         tip("Holds the game to this frame rate.", k);
         if (at == 5) {
             float p = float(s.limit);
-            if (slider("Custom", &p, 20, 240, "%.0f fps", k, nullptr, 1)) { s.limit = int(std::lround(p)); custom_ = true; changed(); }
+            if (slider("Custom", &p, 20, top_fps, "%.0f fps", k, nullptr, 1)) { s.limit = int(std::lround(p)); custom_ = true; changed(); }
         }
         ImGui::EndDisabled();
         if (switch_row("Framerate smoothing", "smooth", &s.smooth, full, k, "Chooses the limit from the frame time and keeps some GPU time spare. Fewer stutters and dips; it can't remove all of them.")) changed();
@@ -463,7 +465,7 @@ void Menu::window(const MenuInfo& i, Settings& s) {
         const float bw = std::ceil(ImGui::CalcTextSize("Reset").x + 28 * k);
         ImGui::SetCursorPos(ImVec2(full - 20 * k - bw - 14 * k - ImGui::CalcTextSize(hint).x, y + (bh - th) / 2)); text(kMuted, hint);
         ImGui::SetCursorPos(ImVec2(full - 20 * k - bw, y));
-        if (pill("Reset", false, ImVec2(bw, bh), k)) { const Settings def; if (page_ == 1) { s.passes = def.passes; s.pass2_performance = def.pass2_performance; s.pass2_strength = def.pass2_strength; s.pass2_colours = def.pass2_colours; } else if (page_ == 2) { s.fg_multiplier = def.fg_multiplier; s.fg_flow = def.fg_flow; s.fg_performance = def.fg_performance; s.fg_auto = def.fg_auto; s.fg_target = def.fg_target; s.fg_own = save_fg_ = true; } else if (page_ == 4) { s.limit = def.limit; s.smooth = def.smooth; custom_ = false; } else { s.quality = def.quality; s.strength = def.strength; s.steady = def.steady; s.spread = def.spread; s.foveated = def.foveated; s.paper_white = def.paper_white; compare = 0; } changed(); }
+        if (pill("Reset", false, ImVec2(bw, bh), k)) { const Settings def; if (page_ == 1) { s.passes = def.passes; s.pass2_performance = def.pass2_performance; s.pass2_strength = def.pass2_strength; s.pass2_colours = def.pass2_colours; } else if (page_ == 2) { s.fg_multiplier = def.fg_multiplier; s.fg_flow = def.fg_flow; s.fg_performance = def.fg_performance; s.fg_auto = def.fg_auto; s.fg_target = def.fg_target; s.fg_target_own = false; s.fg_own = save_fg_ = true; } else if (page_ == 4) { s.limit = def.limit; s.smooth = def.smooth; custom_ = false; } else { s.quality = def.quality; s.strength = def.strength; s.steady = def.steady; s.spread = def.spread; s.foveated = def.foveated; s.paper_white = def.paper_white; compare = 0; } changed(); }
         ImGui::PopFont();
     }
     space(12);

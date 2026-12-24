@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <memory>
@@ -75,11 +76,13 @@ struct Device {
     Network failed;           // the request that did not work: not tried again until it changes
     std::chrono::steady_clock::time_point last{};
 
+    float refresh = 0;                 // the display's, 0: unknown
+    int upto(int fps) const { return refresh > 0 ? std::min(fps, int(std::lround(refresh))) : fps; }   // more than the display shows is no use
     // The frame limiter. All but pacer.pace() under queue_mutex
     Pacer pacer; Smoother smoother; Ladder ladder; unsigned turn = 0;
     std::atomic<bool> fg_can{false};   // lsfg-vk is there
     bool fg_auto() const { return settings.fg && settings.fg_auto && fg_can; }
-    double limit_now() const { return fg_auto() ? double(settings.fg_target) / settings.fg_now : settings.smooth ? smoother.fps : settings.limit; }   // frames per second to hold the game to, 0: none
+    double limit_now() const { return fg_auto() ? double(upto(settings.fg_target)) / settings.fg_now : settings.smooth ? smoother.fps : upto(settings.limit); }   // frames per second to hold the game to, 0: none
     void steer() {   // takes the pacer's new numbers in
         unsigned t; const Pacer::Stats s = pacer.stats(&t);
         const bool fg = fg_auto(), smooth = settings.smooth && !fg;
@@ -89,10 +92,10 @@ struct Device {
         turn = t;
         static const bool log = [] { const char* e = own_env("PACE_LOG"); return e && *e == '1'; }();   // a line every five seconds, for measuring
         if (log && t % 10 == 0 && s.period_ms > 0) LOG("pace: limit %.1f, %.1f fps, frame %.2f ms (mean %.2f), GPU %.0f%%, late %.1f%%, could hold %.1f", limit_now(), 1000 / s.period_ms, s.work_ms, s.work_mean, 100 * s.busy, 100 * s.missed, s.sustain);
-        if (fg) if (const int m = ladder.step(s, settings.fg_target, settings.fg_now, Pacer::clock::now()); m != settings.fg_now) {
+        if (fg) if (const int m = ladder.step(s, upto(settings.fg_target), settings.fg_now, Pacer::clock::now()); m != settings.fg_now) {
             settings.fg_now = m; lsfg().write(settings);
             pacer.reset();   // the numbers so far are the old multiplier's
-            LOG("frame generation %dx for %d fps (could hold %.0f: frame %.1f ms, GPU %.0f%%)", m, settings.fg_target, s.sustain, s.work_ms, 100 * s.busy);
+            LOG("frame generation %dx for %d fps (could hold %.0f: frame %.1f ms, GPU %.0f%%)", m, upto(settings.fg_target), s.sustain, s.work_ms, 100 * s.busy);
         }
         if (smooth && smoother.step(s, Pacer::clock::now()) && smoother.fps)
             LOG("frame limit %d (frame %.1f ms, GPU %.0f%%, %.1f%% late)", smoother.fps, s.work_ms, 100 * s.busy, 100 * s.missed);
@@ -386,6 +389,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateSwapchain(VkDevice h, const VkSwapchainCrea
     for (VkImage i : im) s->slots.push_back(Slot{i});
     LOG("swapchain %ux%u, format %d, colour space %d (%s)%s", s->extent.width, s->extent.height, int(s->format), int(ci->imageColorSpace),
         s->space == VK_COLOR_SPACE_HDR10_ST2084_EXT ? "HDR10" : s->space == VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT ? "scRGB" : "SDR", usable ? "" : ": cannot be processed");
+    d->refresh = display_refresh();
     d->pacer.reset(); d->fg_can = lsfg().problem().empty();
     std::lock_guard g(d->lock); d->menu_on = *out; d->swapchains[*out] = std::move(s);
     return r;
@@ -512,7 +516,7 @@ bool process(Device& d, Swapchain& s, uint32_t index, VkQueue q, uint32_t family
             const auto t = std::chrono::steady_clock::now();
             const float dt = d.last.time_since_epoch().count() ? std::chrono::duration<float>(t - d.last).count() : 0.016f; d.last = t;
             InputFrame in; input().poll(s.surface, in);
-            MenuInfo i; i.extent = s.extent; i.space = space; i.signal = s.space; i.hdr = pq || scrgb; i.running = run; i.building = d.busy; i.limit_fps = float(d.limit_now()); i.by_fg = d.fg_auto();
+            MenuInfo i; i.extent = s.extent; i.space = space; i.signal = s.space; i.hdr = pq || scrgb; i.running = run; i.building = d.busy; i.limit_fps = float(d.limit_now()); i.by_fg = d.fg_auto(); i.refresh = d.refresh;
             { const Pacer::Stats p = d.pacer.stats(); i.work_ms = p.work_ms; i.gpu_busy = p.busy; i.missed = p.missed; }
             i.problem = !known ? "This game's colour format isn't supported." : d.problem;
             if (run) { i.gpu_ms = amdnr_get_last_gpu_time_ms(d.now.ctx); amdnr_get_last_gpu_split_ms(d.now.ctx, i.split); amdnr_get_work_extent(d.now.ctx, &i.work_w, &i.work_h); amdnr_get_pass2_extent(d.now.ctx, &i.pass2_w, &i.pass2_h); }
