@@ -17,7 +17,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 PROF = ROOT / "build" / "prof"
 UP = ROOT / "upstream"
-MODEL = Path.home() / ".local/share/amdnr/weights/310.9.16/CC_SMALL_FP8.bin"
+MODEL = Path.home() / ".local/share/everlit/weights/310.9.16/CC_SMALL_FP8.bin"
 
 
 def inputs(w, h):

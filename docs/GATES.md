@@ -585,3 +585,9 @@ Real runs with `layer_test`, NR off, five minutes:
 
 A heavy moment of 100 frames: 150 -> 76 -> 149 fps. With the final waiting times (15 s first), 55 s with both side by side: even 95 and 0.0 % late;
 own limit of 30 on a grid 29, tries at 5 and about 30 s, back at 29 each time. layer_test waits for the GPU every frame, so "GPU busy near 92 %" is also only shown there, not in a game.
+
+## The project becomes Everlit (2026-12-24)
+
+Layer `VK_LAYER_EVERLIT_neural`, `libVkLayer_everlit.so`, `~/.config/everlit`, `~/.local/share/everlit`, `EVERLIT=1` and `EVERLIT_*`. The old switches
+are still read where the new ones aren't set, and the old folders while the installer hasn't moved them. The C library keeps its names. Entries above
+stay as they were written.

@@ -18,6 +18,7 @@
 #include <time.h>
 #include <unistd.h>
 #include <utility>
+#include "../env.hpp"
 
 namespace amdnr {
 // How busy the GPU is, 0..1, a mean over the last second. 1 where the driver doesn't say: the frame time alone decides then.
@@ -135,9 +136,9 @@ private:
         if (settled) s.sustain = sustain(s);
         std::lock_guard g(stats_lock_); stats_ = s; ++turn_;
     }
-    // The GPU time kept spare. AMDNR_HEADROOM: another share, for testing.
+    // The GPU time kept spare. EVERLIT_HEADROOM: another share, for testing.
     static float headroom() {
-        static const float h = [] { const char* e = std::getenv("AMDNR_HEADROOM"); const float v = e ? std::strtof(e, nullptr) : 0.08f; return v >= 0 && v <= 0.3f ? v : 0.08f; }();
+        static const float h = [] { const char* e = own_env("HEADROOM"); const float v = e ? std::strtof(e, nullptr) : 0.08f; return v >= 0 && v <= 0.3f ? v : 0.08f; }();
         return h;
     }
     static void sleep_until(clock::time_point t) {

@@ -5,7 +5,8 @@
 # network's weights; it is never run and not needed afterwards. Steps already done are skipped, so it can be run again.
 set -euo pipefail
 here=$(cd -- "$(dirname -- "$0")/.." && pwd)
-data=$HOME/.local/share/amdnr; W=$data/weights/310.9.16; up=$here/upstream
+data=$HOME/.local/share/everlit; W=$data/weights/310.9.16; up=$here/upstream
+bash "$here/tools/move_old.sh"
 dll=${1:-}
 if [[ ! -f $W/CC_SMALL_FP8_OPTIMIZED_INT4_SINK.bin ]]; then
   [[ -f $dll ]] || { echo "usage: tools/setup.sh /path/to/nvngx_dlssnr.dll (version 310.9.16)" >&2; exit 2; }
@@ -50,7 +51,7 @@ if [[ ! -f $W/CC_SMALL_FP8_OPTIMIZED_INT4_SINK.bin ]]; then
 fi
 
 echo "== 4/5 build"
-cmake -S "$here" -B "$here/build" -G Ninja >/dev/null
+cmake -S "$here" -B "$here/build" -G Ninja -DAMDNR_ROOT="$data/root" >/dev/null
 ninja -C "$here/build" amdnr_layer | tail -1
 
 echo "== 5/5 install"

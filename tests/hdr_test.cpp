@@ -76,7 +76,7 @@ int main(int argc, char** argv) try {
     nrvk::Context ctx; ctx.create();
     const VkFormat format = !pq ? VK_FORMAT_R16G16B16A16_SFLOAT : bgr ? VK_FORMAT_A2R10G10B10_UNORM_PACK32 : VK_FORMAT_A2B10G10R10_UNORM_PACK32;
     auto image = ctx.image(W, H, format, true, true, !pq);
-    const std::string root = arg("--root", home + "/.local/share/amdnr/root"), weights = home + "/.local/share/amdnr/weights/310.9.16";
+    const std::string root = arg("--root", home + "/.local/share/everlit/root"), weights = home + "/.local/share/everlit/weights/310.9.16";
     AmdnrDevice dev{}; dev.instance = ctx.instance; dev.physical_device = ctx.physical; dev.device = ctx.device; dev.queue = ctx.queue; dev.queue_family = ctx.family;
     AmdnrConfig cfg{}; cfg.frame_format = format; cfg.weights_dir = weights.c_str(); cfg.shaders_dir = root.c_str(); cfg.temporal_cadence = 1;
     cfg.preset = arg("--preset", "balanced") == "native" ? AMDNR_PRESET_NATIVE : arg("--preset", "balanced") == "fast" ? AMDNR_PRESET_FAST : AMDNR_PRESET_BALANCED;

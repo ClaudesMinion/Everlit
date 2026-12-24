@@ -1,5 +1,5 @@
-// VK_LAYER_AMDNR_neural: libamdnr_vk.so at vkQueuePresentKHR, every frame, plus the menu.
-//   vkNegotiateLoaderLayerInterfaceVersion declines in every process not asked for (AMDNR=1, or enabled in its profile)
+// VK_LAYER_EVERLIT_neural: libamdnr_vk.so at vkQueuePresentKHR, every frame, plus the menu.
+//   vkNegotiateLoaderLayerInterfaceVersion declines in every process not asked for (EVERLIT=1, or enabled in its profile)
 //   vkCreateDevice adds what the network needs; a device that cannot have it is created as asked and left alone
 //   vkCreateSwapchainKHR adds TRANSFER_SRC / DST and COLOR_ATTACHMENT usage
 //   vkQueuePresentKHR: [game's frame] -> network -> compare split -> menu -> next layer (frame generation, HUD, driver)
@@ -32,7 +32,7 @@ typedef struct { VkStructureType sType; const void* pNext; VkFlags flags; Displa
 typedef VkResult (VKAPI_PTR* PFN_XlibSurface)(VkInstance, const XlibSurfaceInfo*, const VkAllocationCallbacks*, VkSurfaceKHR*);
 
 namespace {
-#define LOG(...) (std::fprintf(stderr, "[amdnr] " __VA_ARGS__), std::fputc('\n', stderr))
+#define LOG(...) (std::fprintf(stderr, "[everlit] " __VA_ARGS__), std::fputc('\n', stderr))
 
 void* key(const void* h) { return *reinterpret_cast<void* const*>(h); }
 
@@ -87,7 +87,7 @@ struct Device {
         if (!fg) ladder = {};
         if (t == turn) return;
         turn = t;
-        static const bool log = env("AMDNR_PACE_LOG") == "1";   // a line every five seconds, for measuring
+        static const bool log = [] { const char* e = own_env("PACE_LOG"); return e && *e == '1'; }();   // a line every five seconds, for measuring
         if (log && t % 10 == 0 && s.period_ms > 0) LOG("pace: limit %.1f, %.1f fps, frame %.2f ms (mean %.2f), GPU %.0f%%, late %.1f%%, could hold %.1f", limit_now(), 1000 / s.period_ms, s.work_ms, s.work_mean, 100 * s.busy, 100 * s.missed, s.sustain);
         if (fg) if (const int m = ladder.step(s, settings.fg_target, settings.fg_now, Pacer::clock::now()); m != settings.fg_now) {
             settings.fg_now = m; lsfg().write(settings);
@@ -639,7 +639,7 @@ EXPORT VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL amdnr_layer_GetInstanceProcAddr(
 }
 // Asked by games before vkCreateInstance, and so before lsfg-vk is loaded: the loader loads layers from the driver up, so
 // by our vkNegotiate... it has read its config already.
-EXPORT VKAPI_ATTR VkResult VKAPI_CALL amdnr_layer_EnumerateInstanceExtensionProperties(const VkEnumerateInstanceExtensionPropertiesChain* c, const char* layer, uint32_t* n, VkExtensionProperties* p) {
+EXPORT VKAPI_ATTR VkResult VKAPI_CALL everlit_layer_EnumerateInstanceExtensionProperties(const VkEnumerateInstanceExtensionPropertiesChain* c, const char* layer, uint32_t* n, VkExtensionProperties* p) {
     if (wanted_here()) lsfg().start();
     return c->pfnNextLayer(c->pNextLink, layer, n, p);
 }

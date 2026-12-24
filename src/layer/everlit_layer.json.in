@@ -1,15 +1,15 @@
 {
     "file_format_version": "1.2.0",
     "layer": {
-        "name": "VK_LAYER_AMDNR_neural",
+        "name": "VK_LAYER_EVERLIT_neural",
         "type": "GLOBAL",
         "library_path": "@AMDNR_LAYER_LIBRARY@",
         "library_arch": "64",
         "api_version": "1.4.300",
         "implementation_version": "1",
-        "description": "Linux AMD NR: neural rendering at present, with an in-game menu",
+        "description": "Everlit: neural lighting on every frame, with an in-game menu",
         "functions": { "vkNegotiateLoaderLayerInterfaceVersion": "vkNegotiateLoaderLayerInterfaceVersion" },
-        "pre_instance_functions": { "vkEnumerateInstanceExtensionProperties": "amdnr_layer_EnumerateInstanceExtensionProperties" },
-        "disable_environment": { "AMDNR_DISABLE": "1" }
+        "pre_instance_functions": { "vkEnumerateInstanceExtensionProperties": "everlit_layer_EnumerateInstanceExtensionProperties" },
+        "disable_environment": { "EVERLIT_DISABLE": "1" }
     }
 }

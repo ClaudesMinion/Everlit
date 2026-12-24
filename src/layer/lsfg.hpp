@@ -1,6 +1,6 @@
 // Frame generation by lsfg-vk 2, the layer after ours, controlled from our menu.
 // lsfg-vk re-reads its config file while the game runs, but only for a game the file listed at its start. So each game
-// gets a file of ours, ~/.config/amdnr/lsfg/<exe>.toml, named to lsfg-vk by LSFGVK_CONFIG before it looks: always one
+// gets a file of ours, ~/.config/everlit/lsfg/<exe>.toml, named to lsfg-vk by LSFGVK_CONFIG before it looks: always one
 // profile for this game, multiplier 1 = off. The user's own ~/.config/lsfg-vk/conf.toml is read, never written: a game
 // not yet set here starts from its profile there.
 #pragma once
@@ -20,8 +20,8 @@ public:
         if (loaded()) { problem_ = "This game loads lsfg-vk too early to set it here. Use lsfg-vk's own app for it."; return; }
         // a launcher's children inherit our LSFGVK_CONFIG: what the user had is kept beside it
         std::string theirs = env("LSFGVK_CONFIG");
-        if (theirs.rfind((config_dir() / "lsfg").string(), 0) == 0) theirs = env("AMDNR_LSFGVK_CONFIG");
-        else if (!theirs.empty()) setenv("AMDNR_LSFGVK_CONFIG", theirs.c_str(), 1);
+        if (theirs.rfind((config_dir() / "lsfg").string(), 0) == 0) { const char* v = own_env("LSFGVK_CONFIG"); theirs = v ? v : ""; }
+        else if (!theirs.empty()) setenv("EVERLIT_LSFGVK_CONFIG", theirs.c_str(), 1);
         import(theirs);
         if (dll_.empty()) find_dll();
         Settings s; load(s);
@@ -44,8 +44,8 @@ public:
         std::error_code ec;
         const bool on = s.fg && !dll_.empty() && fs::is_regular_file(dll_, ec);
         char n[96]; std::snprintf(n, sizeof n, "multiplier = %d\nflow_scale = %.2f\n", on ? s.multiplier() : 1, s.fg_flow);
-        std::string t = "# lsfg-vk settings of this game, written by Linux AMD NR's menu\nversion = 2\n\n[global]\n" + global_ + (dll_.empty() ? "" : "dll = " + quote(dll_) + "\n") +
-                        "\n[[profile]]\nname = \"Linux AMD NR\"\nactive_in = [ " + quote(game_name()) + " ]\n" + n + "performance_mode = " + (s.fg_performance ? "true" : "false") +
+        std::string t = "# lsfg-vk settings of this game, written by Everlit's menu\nversion = 2\n\n[global]\n" + global_ + (dll_.empty() ? "" : "dll = " + quote(dll_) + "\n") +
+                        "\n[[profile]]\nname = \"Everlit\"\nactive_in = [ " + quote(game_name()) + " ]\n" + n + "performance_mode = " + (s.fg_performance ? "true" : "false") +
                         "\noverride_present_mode = " + (on && override_ ? "true" : "false") + "\n" + profile_;   // the override would hold the game to vsync even when off
         return write_file(file(), t);
     }

@@ -3,8 +3,8 @@
 // --spikes: that work uneven (spread S, one frame in 50 40 % longer). --cap: the game's own frame limit, from frame to frame or on a grid.
 // --cpu: that much more work on the CPU in every frame from FROM up to TO.
 // --from: opens in that space and goes over to --space at --recreate, as a game does that turns HDR on after its first pictures.
-// Knows nothing of the layer: run it with AMDNR=1 and the layer's manifest on the loader's path. In HDR the shot is
-// tone-mapped back (paper white 203) so it can be looked at. GLFW_PLATFORM: AMDNR_X11=1 asks for X11.
+// Knows nothing of the layer: run it with EVERLIT=1 and the layer's manifest on the loader's path. In HDR the shot is
+// tone-mapped back (paper white 203) so it can be looked at. GLFW_PLATFORM: EVERLIT_X11=1 asks for X11.
 #define GLFW_INCLUDE_VULKAN
 #include <GLFW/glfw3.h>
 #include <algorithm>
@@ -36,7 +36,7 @@ int main(int argc, char** argv) {
         else if (a == "--warm") warm = atof(argv[++i]); else if (a == "--immediate") mode = VK_PRESENT_MODE_IMMEDIATE_KHR; else if (a == "--api") { ++i; api = VK_API_VERSION_1_0; } else if (a == "--shot") { const int f = atoi(argv[++i]); shots[f] = argv[++i]; }
     }
     std::ifstream file(argv[1], std::ios::binary); const std::vector<uint8_t> in((std::istreambuf_iterator<char>(file)), {}); if (in.size() != size_t(W) * H * 4) return 2;
-    if (std::getenv("AMDNR_X11")) glfwInitHint(GLFW_PLATFORM, GLFW_PLATFORM_X11);
+    if (std::getenv("EVERLIT_X11")) glfwInitHint(GLFW_PLATFORM, GLFW_PLATFORM_X11);
     if (!glfwInit()) return 1;
     glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API); glfwWindowHint(GLFW_DECORATED, 0); glfwWindowHint(GLFW_SCALE_FRAMEBUFFER, 0);
     GLFWwindow* win = glfwCreateWindow(int(W), int(H), "amdnr layer test", nullptr, nullptr);

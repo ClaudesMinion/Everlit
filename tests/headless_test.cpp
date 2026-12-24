@@ -51,8 +51,8 @@ int main(int argc, char** argv) try {
                       model = arg(argc, argv, "--model", "ultra");
     const int frames = atoi(arg(argc, argv, "--frames", "1").c_str());
     const std::string home = std::getenv("HOME") ? std::getenv("HOME") : ".";
-    const std::string root = arg(argc, argv, "--root", (home + "/.local/share/amdnr/root").c_str());
-    const std::string weights = arg(argc, argv, "--weights", (home + "/.local/share/amdnr/weights/310.9.16").c_str());
+    const std::string root = arg(argc, argv, "--root", (home + "/.local/share/everlit/root").c_str());
+    const std::string weights = arg(argc, argv, "--weights", (home + "/.local/share/everlit/weights/310.9.16").c_str());
 
     VkFormat format = VK_FORMAT_R16G16B16A16_SFLOAT;
     if (fmt == "rgba8") format = VK_FORMAT_R8G8B8A8_UNORM;

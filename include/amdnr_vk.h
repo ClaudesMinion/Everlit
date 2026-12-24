@@ -1,4 +1,4 @@
-/* amdnr_vk.h - Linux AMD NR RDNA 3: DLSS Neural Rendering on RADV, as a C library.
+/* amdnr_vk.h - Everlit: DLSS Neural Rendering on RADV, as a C library.
  *
  * libamdnr_vk.so runs NVIDIA's 310.9.16 neural-rendering network (its weights extracted offline, never shipped)
  * on an AMD RDNA 3 / 3.5 GPU through the DLSSNR-RDNA3 engine, on the caller's own VkDevice. It records into the

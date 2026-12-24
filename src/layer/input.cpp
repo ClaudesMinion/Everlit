@@ -1,3 +1,4 @@
+#include "../env.hpp"
 #include "input.hpp"
 
 #include <cstdio>
@@ -158,9 +159,9 @@ std::mutex g_lock;
 struct Attached { wl_display* display = nullptr; uint32_t window = 0; std::unique_ptr<Source> source; };
 std::map<VkSurfaceKHR, Attached> g_surfaces;
 
-// AMDNR_TEST_KEYS="Insert@30,Down@40": presses at those frames, for the tests
+// EVERLIT_TEST_KEYS="Insert@30,Down@40": presses at those frames, for the tests
 void scripted(InputFrame& out) {
-    static const char* const script = std::getenv("AMDNR_TEST_KEYS");
+    static const char* const script = own_env("TEST_KEYS");
     if (!script) return;
     static int frame = 0; ++frame;
     std::string s = script;

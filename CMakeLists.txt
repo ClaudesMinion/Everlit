@@ -160,7 +160,7 @@ foreach(f vkGetPhysicalDeviceProperties vkGetPhysicalDeviceProperties2 vkGetPhys
   list(APPEND AMDNR_WRAPS -Wl,--wrap=${f})
 endforeach()
 
-# ---- VK_LAYER_AMDNR_neural: the library at vkQueuePresentKHR, with the menu ---------------------------------------
+# ---- VK_LAYER_EVERLIT_neural: the library at vkQueuePresentKHR, with the menu ---------------------------------------
 set(IMGUI ${CMAKE_SOURCE_DIR}/third_party/imgui)
 if(NOT EXISTS ${IMGUI}/imgui.cpp)
   message(FATAL_ERROR "third_party/imgui is missing: git clone --depth 1 --branch v1.93.1 https://github.com/ocornut/imgui third_party/imgui")
@@ -194,12 +194,12 @@ target_include_directories(amdnr_layer PRIVATE ${UPSTREAM}/toolchain/Vulkan-Head
 target_compile_definitions(amdnr_layer PRIVATE VK_USE_PLATFORM_WAYLAND_KHR VK_USE_PLATFORM_XCB_KHR IMGUI_IMPL_VULKAN_NO_PROTOTYPES IMGUI_DISABLE_OBSOLETE_FUNCTIONS IMGUI_DISABLE_DEMO_WINDOWS)
 target_include_directories(amdnr_layer PRIVATE ${CMAKE_SOURCE_DIR}/include)
 target_link_libraries(amdnr_layer PRIVATE nr_upstream_core_int4 PkgConfig::XCB PkgConfig::WAYLAND Threads::Threads)
-set_target_properties(amdnr_layer PROPERTIES OUTPUT_NAME VkLayer_amdnr CXX_VISIBILITY_PRESET hidden C_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON
+set_target_properties(amdnr_layer PROPERTIES OUTPUT_NAME VkLayer_everlit CXX_VISIBILITY_PRESET hidden C_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON
                       BUILD_RPATH_USE_ORIGIN ON INSTALL_RPATH "$ORIGIN")
 # -Bsymbolic: a game with its own ImGui keeps to its own, and so do we
 target_link_options(amdnr_layer PRIVATE ${AMDNR_WRAPS} -Wl,--exclude-libs,ALL -Wl,--no-undefined -Wl,-Bsymbolic)
-set(AMDNR_LAYER_LIBRARY ${CMAKE_BINARY_DIR}/libVkLayer_amdnr.so)
-configure_file(src/layer/amdnr_layer.json.in ${CMAKE_BINARY_DIR}/layer/amdnr_layer.json @ONLY)
+set(AMDNR_LAYER_LIBRARY ${CMAKE_BINARY_DIR}/libVkLayer_everlit.so)
+configure_file(src/layer/everlit_layer.json.in ${CMAKE_BINARY_DIR}/layer/everlit_layer.json @ONLY)
 
 # layer_test: a window (GLFW) showing a picture through a real swapchain
 find_package(glfw3 REQUIRED)
@@ -234,7 +234,7 @@ enable_testing()
 add_executable(pacer_test tests/pacer_test.cpp)
 target_link_libraries(pacer_test PRIVATE Threads::Threads)
 add_test(NAME pacer COMMAND pacer_test)
-set(AMDNR_ROOT $ENV{HOME}/.local/share/amdnr/root CACHE PATH "shader tree from tools/assemble_root.sh")
+set(AMDNR_ROOT $ENV{HOME}/.local/share/everlit/root CACHE PATH "shader tree from tools/assemble_root.sh")
 set(AMDNR_TEST_PNG ${UPSTREAM}/docs/ngx-verification/310.9.16/renodx-style-stack/input/witcher3_1920x1080.png)
 set(AMDNR_TEST_IN ${CMAKE_BINARY_DIR}/test_1920x1200.rgba8)
 add_test(NAME prepare_input COMMAND python3 -c

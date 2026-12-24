@@ -1,25 +1,31 @@
 // Settings on disk, TOML with plain `key = value` lines:
-//   ~/.config/amdnr/config.toml          hotkeys (evdev key names)
-//   ~/.config/amdnr/games/<exe>.toml     enabled, nr, quality, strength, paper_white, limit, smoothing; frame_generation, fg_* (fg_auto, fg_target: Auto FG) once set in the menu
+//   ~/.config/everlit/config.toml          hotkeys (evdev key names)
+//   ~/.config/everlit/games/<exe>.toml     enabled, nr, quality, strength, paper_white, limit, smoothing; frame_generation, fg_* (fg_auto, fg_target: Auto FG) once set in the menu
 #pragma once
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <map>
 #include <string>
+#include "../env.hpp"
 #include "input.hpp"
 
 namespace amdnr {
 namespace fs = std::filesystem;
 
 inline std::string env(const char* n) { const char* v = std::getenv(n); return v ? v : ""; }
+// Our folder in there; the one of the project's first name while the installer hasn't moved it
+inline fs::path named(const fs::path& in) {
+    std::error_code ec;
+    return !fs::exists(in / "everlit", ec) && fs::exists(in / "amdnr", ec) ? in / "amdnr" : in / "everlit";
+}
 inline fs::path config_dir() {
     const std::string x = env("XDG_CONFIG_HOME");
-    return (x.empty() ? fs::path(env("HOME")) / ".config" : fs::path(x)) / "amdnr";
+    return named(x.empty() ? fs::path(env("HOME")) / ".config" : fs::path(x));
 }
 inline fs::path data_dir() {
-    const std::string x = env("AMDNR_DATA");
-    return x.empty() ? fs::path(env("HOME")) / ".local/share/amdnr" : fs::path(x);
+    const char* x = own_env("DATA");
+    return x && *x ? fs::path(x) : named(fs::path(env("HOME")) / ".local/share");
 }
 
 // The game: under Wine the .exe of the command line, else the program itself.
@@ -111,21 +117,22 @@ struct Settings {
         char n[320]; std::snprintf(n, sizeof n, "strength = %.2f\npaper_white = %.0f\npasses = %d\nmulti_pass_performance = %s\nmulti_pass_strength = %.2f\nmulti_pass_keep_colours = %s\nlimit = %d\nsmoothing = %s\n", strength, paper_white, passes, pass2_performance ? "true" : "false", pass2_strength, pass2_colours ? "true" : "false", limit, smooth ? "true" : "false");
         char l[192] = "";
         if (fg_own) std::snprintf(l, sizeof l, "frame_generation = %s\nfg_multiplier = %d\nfg_flow_scale = %.2f\nfg_performance = %s\nfg_auto = %s\nfg_target = %d\n", fg ? "true" : "false", fg_multiplier, fg_flow, fg_performance ? "true" : "false", fg_auto ? "true" : "false", fg_target);
-        return write_file(game_file(), "# Linux AMD NR, settings of this game (written by its menu)\nenabled = " + std::string(enabled ? "true" : "false") +
+        return write_file(game_file(), "# Everlit, settings of this game (written by its menu)\nenabled = " + std::string(enabled ? "true" : "false") +
                                            "\nnr = " + (on ? "true" : "false") + "\nquality = \"" + kQuality[quality] + "\"\nsteady_light = " + (steady ? "true" : "false") + "\nspread = " + std::to_string(spread) + "\nfoveated = " + (foveated ? "true" : "false") + "\n" + n + l);
     }
     bool save_keys() const {
-        return write_file(config_dir() / "config.toml", "# Linux AMD NR, hotkeys of every game\nmenu = \"" + key_name(key_menu) +
+        return write_file(config_dir() / "config.toml", "# Everlit, hotkeys of every game\nmenu = \"" + key_name(key_menu) +
                                                              "\"\ntoggle = \"" + key_name(key_toggle) + "\"\n");
     }
 };
 
 // Whether this process is one to run in. Everything else never sees the layer (vkNegotiate... declines).
 inline bool wanted_here() {
-    const std::string e = env("AMDNR"), g = game_name();
+    if (!env("AMDNR_DISABLE").empty()) return false;   // the manifest knows EVERLIT_DISABLE only
+    const char* v = own_env(""); const std::string e = v ? v : "", g = game_name();
     for (const char* no : {"kwin_wayland", "kwin_x11", "plasmashell", "Xwayland", "gamescope", "gamescope-wl", "steam", "steamwebhelper", "explorer.exe"})
         if (g == no) return false;
-    if (g.rfind("python", 0) == 0) return false;   // launchers (Faugus, Lutris): their games inherit AMDNR=1
+    if (g.rfind("python", 0) == 0) return false;   // launchers (Faugus, Lutris): their games inherit EVERLIT=1
     if (e == "0") return false;
     if (e == "1") return true;
     const Toml t = read_toml(Settings::game_file());

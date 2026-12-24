@@ -6,11 +6,12 @@
 #   <out>/dlssnr-amd/CC_SMALL_FP8_OPTIMIZED[-performance|-ultra]/...
 # Generic shaders only (the turbo profile loses fidelity on gfx1151, docs/GATES.md). Missing shader builds are made.
 # Weights are not copied: the library links them in from AmdnrConfig.weights_dir on first use.
-#   tools/assemble_root.sh [out]      default ~/.local/share/amdnr/root
+#   tools/assemble_root.sh [out]      default ~/.local/share/everlit/root
 set -euo pipefail
 here=$(cd -- "$(dirname -- "$0")/.." && pwd)
+bash "$here/tools/move_old.sh"
 up=$here/upstream
-out=$(realpath -m -- "${1:-$HOME/.local/share/amdnr/root}")
+out=$(realpath -m -- "${1:-$HOME/.local/share/everlit/root}")
 S=$up/build/linux/rdna3
 export PATH=$up/toolchain/glslang/bin:$PATH
 

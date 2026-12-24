@@ -10,6 +10,7 @@
 //   `frame` -> the game's image (back through the twin for sRGB)
 // with timestamps around all of it.
 #include "amdnr_vk.h"
+#include "../env.hpp"
 #include "amdnr_fovea0_spv.h"
 #include "amdnr_fovea1_spv.h"
 #include "amdnr_fovea2_spv.h"
@@ -312,9 +313,9 @@ struct AmdnrContext_T {
     float last_ms = 0.0f, last_frame_ms = 0.0f, split[5] = {};
     std::string error = "no error";
 
-    static float env_float(const char* name, float otherwise) { const char* e = std::getenv(name); return e && *e ? float(std::atof(e)) : otherwise; }
+    static float env_float(const char* name, float otherwise) { const char* e = amdnr::own_env(name); return e && *e ? float(std::atof(e)) : otherwise; }
     static std::chrono::milliseconds stale_after() {   // so long without a frame: what was kept is of another picture (AMDNR_STALE_MS: slow offline replays)
-        static const std::chrono::milliseconds ms(int(env_float("AMDNR_STALE_MS", 250.0f))); return ms;
+        static const std::chrono::milliseconds ms(int(env_float("STALE_MS", 250.0f))); return ms;
     }
     void run(VkCommandBuffer cmd, const nr::ColourFrame& net, nr::Controls k, nr::NetworkSplit* split = nullptr) {
         k.temporal.enabled = false; k.temporal.interval = 1; k.reuse_every = 0;   // never a frame left out
@@ -745,7 +746,7 @@ struct AmdnrContext_T {
         cut_step = 0; cut_wait = 0; for (float& p : phase_ms) p = 0.0f;
         cut = std::min(cut, cuts.size() - 1); thirds = false;
     }
-    static double first_cut() { const char* e = std::getenv("AMDNR_CUT"); return e && *e ? std::atof(e) : 0.4; }
+    static double first_cut() { const char* e = amdnr::own_env("CUT"); return e && *e ? std::atof(e) : 0.4; }
     struct Reuse { uint32_t pass; int32_t w, h; uint32_t now, then, which, from; float scale, older; uint32_t sdr, still; float keep = 0.0f, step = 0.0f; uint32_t back = 0, tone_now = 0, tone_then = 0, tone_last = 0, flip = 0, past = 0; };
     static void settle(VkCommandBuffer cmd) {   // one compute pass before the next
         const VkMemoryBarrier b{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT};
@@ -864,13 +865,13 @@ struct AmdnrContext_T {
         free_images();
         W = width; H = height;
         snap_extent(W, H, preset_scale(config.preset, config.internal_scale), &w, &h);
-        if (const char* x = std::getenv("AMDNR_WORK_SIZE"); x && *x) std::sscanf(x, "%ux%u", &w, &h);   // exactly this size, for measuring
+        if (const char* x = amdnr::own_env("WORK_SIZE"); x && *x) std::sscanf(x, "%ux%u", &w, &h);   // exactly this size, for measuring
         nw = w; nh = h;
         if (config.foveated) {
-            const char* e = std::getenv("AMDNR_FOVEA");   // the squeezed picture's share of the width and height, for measuring
+            const char* e = amdnr::own_env("FOVEA");   // the squeezed picture's share of the width and height, for measuring
             const float share = e && *e ? float(std::atof(e)) : 0.85f;
             snap_extent(w, h, std::clamp(share, 0.7f, 1.0f), &nw, &nh, W);
-            if (const char* x = std::getenv("AMDNR_FOVEA_SIZE"); x && *x) std::sscanf(x, "%ux%u", &nw, &nh);   // exactly this size, for measuring
+            if (const char* x = amdnr::own_env("FOVEA_SIZE"); x && *x) std::sscanf(x, "%ux%u", &nw, &nh);   // exactly this size, for measuring
             if ((w - nw) % 2 || (h - nh) % 2 || nw > w || nh > h) { nw = w; nh = h; }   // the middle has to stay pixel to pixel
         }
 
@@ -993,7 +994,7 @@ AMDNR_API AmdnrResult amdnr_create(const AmdnrDevice* device, const AmdnrConfig*
         nr::set_log_sink([](const char* line) {
             const bool check = std::strstr(line, "check") != nullptr;
             if (std::strstr(line, kWaitFailed)) g_wait_failed = true;
-            std::fprintf(check ? stderr : stdout, "%s%s\n", check ? "[amdnr] " : "", line);
+            std::fprintf(check ? stderr : stdout, "%s%s\n", check ? "[everlit] " : "", line);
             std::fflush(check ? stderr : stdout);
         });
         ctx->dev = *device;
@@ -1228,7 +1229,7 @@ static uint8_t spread_run(AmdnrContext_T& c, VkCommandBuffer cmd, nr::ColourFram
     return phase;
 }
 
-static float fade_share() { static const char* e = std::getenv("AMDNR_FADE"); return e ? float(std::atof(e)) : 0.5f; }
+static float fade_share() { static const char* e = amdnr::own_env("FADE"); return e ? float(std::atof(e)) : 0.5f; }
 // The newest answer's edit where the picture is now -> `edit`; on its first frame half of the one before's is still in it
 static void spread_edit(AmdnrContext_T& c, VkCommandBuffer cmd, bool sdr) {
     using Reuse = AmdnrContext_T::Reuse;
@@ -1236,7 +1237,7 @@ static void spread_edit(AmdnrContext_T& c, VkCommandBuffer cmd, bool sdr) {
     const uint32_t old = c.newest ^ 1u;
     const bool still = c.answer[c.newest].at == c.tick, fade = !still && c.answers > 1 && !c.answer[c.newest].field;
     k.still = still ? 1u : 0u; k.older = fade ? fade_share() : 0.0f; k.tone_now = c.now_tone; k.tone_last = c.last_tone; k.flip = c.flip; k.past = c.tick > 1 && c.held_at + 1 == c.tick ? 1u : 0u;
-    static const float keep = [] { const char* e = std::getenv("AMDNR_KEEP"); return e && *e ? std::clamp(float(std::atof(e)), 0.0f, 0.97f) : 0.0f; }();
+    static const float keep = [] { const char* e = amdnr::own_env("KEEP"); return e && *e ? std::clamp(float(std::atof(e)), 0.0f, 0.97f) : 0.0f; }();
     // more passes make the detail waver more: held longer
     const float hold = keep > 0.0f ? keep : c.inner ? 0.93f : c.thirds && c.controls.spread == 3 ? 0.87f : 0.85f;
     if (!still) { k.keep = hold; k.back = c.newest; k.step = 1.0f / float(c.tick - c.answer[c.newest].at); }   // the last frame is that part of the way back
@@ -1359,7 +1360,7 @@ AMDNR_API AmdnrResult amdnr_record_dispatch(AmdnrContext ctx, VkCommandBuffer cm
             s.transfer_strength = c.controls.strength;
             if (hdr) s.white_point_scale = c.controls.paper_white_nits / 80.0f;
             // Upstream's ColourLimit costs 1.1-1.6 points on Witcher and brightens saturated blue (docs/GATES.md, HDR)
-            static const bool limit = std::getenv("AMDNR_COLOUR_LIMIT") && *std::getenv("AMDNR_COLOUR_LIMIT") == '1';
+            static const bool limit = amdnr::own_env("COLOUR_LIMIT") && *amdnr::own_env("COLOUR_LIMIT") == '1';
             s.colour_limit = limit;
             w2::Constants constants = w2::resolve_constants(s, w2::Constants{}, !hdr, c.W, c.H, float(c.w) / float(c.W));
             if (hdr || track) constants.padding[3] = pq ? 1u : hdr ? 0u : 2u;   // amdnr_hdr.comp
@@ -1379,7 +1380,7 @@ AMDNR_API AmdnrResult amdnr_record_dispatch(AmdnrContext ctx, VkCommandBuffer cm
                         VK_ACCESS_TRANSFER_WRITE_BIT, kXfer, VK_ACCESS_TRANSFER_READ_BIT);
             }
             barrier(cmd, c.proxy.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, kAll, kRW, kXfer, VK_ACCESS_TRANSFER_WRITE_BIT);
-            static const bool one_tap = std::getenv("AMDNR_ONE_TAP") != nullptr;   // for measuring
+            static const bool one_tap = amdnr::own_env("ONE_TAP") != nullptr;   // for measuring
             if (track && c.reduced() && !one_tap) {
                 barrier(cmd, source.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL, kXfer, VK_ACCESS_TRANSFER_READ_BIT, cs, VK_ACCESS_SHADER_READ_BIT);
                 barrier(cmd, c.proxy.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL, kXfer, VK_ACCESS_TRANSFER_WRITE_BIT, cs, VK_ACCESS_SHADER_WRITE_BIT);
@@ -1488,9 +1489,9 @@ AMDNR_API float amdnr_get_last_gpu_time_ms(AmdnrContext ctx) {
             for (uint32_t i = 0; i < 5; ++i) ctx->split[i] = ms(i, i + 1);
             ctx->last_frame_ms = ctx->last_ms;
             if (ctx->phase_of[slot] && ctx->phase_ms[0] > 0.0f && ctx->phase_ms[1] > 0.0f) ctx->last_ms = 0.5f * (ctx->phase_ms[0] + ctx->phase_ms[1]);   // of a run's two frames
-            static const bool profile = std::getenv("AMDNR_PROFILE") && *std::getenv("AMDNR_PROFILE") == '1';
+            static const bool profile = amdnr::own_env("PROFILE") && *amdnr::own_env("PROFILE") == '1';
             if (profile)
-                std::fprintf(stderr, "[amdnr] phase %u cut %zu/%zu %.2f ms: in %.2f shrink %.2f network %.2f (runtime timer %.2f) resolve %.2f out %.2f\n", ctx->phase_of[slot], ctx->cut, ctx->cuts.size(), ctx->last_frame_ms,
+                std::fprintf(stderr, "[everlit] phase %u cut %zu/%zu %.2f ms: in %.2f shrink %.2f network %.2f (runtime timer %.2f) resolve %.2f out %.2f\n", ctx->phase_of[slot], ctx->cut, ctx->cuts.size(), ctx->last_frame_ms,
                              ms(0, 1), ms(1, 2), ms(2, 3), ctx->runtime->last_gpu_ms(), ms(3, 4), ms(4, 5));
             return ctx->last_ms;
         }

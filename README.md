@@ -1,8 +1,17 @@
-# Linux AMD NR for RDNA 3
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/everlit-logo.svg">
+  <img src="docs/images/everlit-logo-light.svg" alt="Everlit" height="72">
+</picture>
+
+# Everlit
+
+*Neural lighting on every frame.*
+
+Formerly linux-amdnr-rdna3: `AMDNR=1` and old settings keep working.
 
 Native Linux neural rendering for AMD's RDNA 3.5 graphics. It runs NVIDIA's DLSS Neural Rendering network
 on a **Radeon 8060S** (Strix Halo, `gfx1151`) with Mesa's RADV driver, as a Vulkan layer that works in games with
-one environment variable: `AMDNR=1`. It has its own in-game menu, supports HDR, and uses no Windows code at run time.
+one environment variable: `EVERLIT=1`. It has its own in-game menu, supports HDR, and uses no Windows code at run time.
 
 ![The same frame with NR off and on](docs/images/before-after.jpg)
 
@@ -108,8 +117,8 @@ sudo pacman -S --needed git curl base-devel cmake ninja glslang vulkan-headers v
 ## Install
 
 ```bash
-git clone https://github.com/ClaudesMinion/linux-amdnr-rdna3.git
-cd linux-amdnr-rdna3
+git clone https://github.com/ClaudesMinion/Everlit.git
+cd Everlit
 tools/setup.sh "/path/to/nvngx_dlssnr.dll"
 ```
 
@@ -117,14 +126,16 @@ This fetches the pinned sources it builds on, compiles the shaders, makes the we
 against known checksums) and installs the layer for your user. No root. It downloads about 1 GB and took about 8 minutes here, most of it
 downloading. It can be run again; finished steps are skipped.
 
-To remove the layer: `tools/install_layer.sh --remove`. Weights and shaders stay in `~/.local/share/amdnr`, settings in `~/.config/amdnr`.
+To remove the layer: `tools/install_layer.sh --remove`. Weights and shaders stay in `~/.local/share/everlit`, settings in `~/.config/everlit`.
+
+Coming from linux-amdnr-rdna3: run `tools/install_layer.sh` with no game open. It takes the old layer out and moves its settings, shaders and weights.
 
 ## Use
 
-Add `AMDNR=1` to the game, start it, and press **Delete** to turn NR on:
+Add `EVERLIT=1` to the game, start it, and press **Delete** to turn NR on:
 
-- **Steam:** launch options `AMDNR=1 %command%`
-- **Faugus, Lutris, Heroic:** the environment variable `AMDNR` with the value `1`
+- **Steam:** launch options `EVERLIT=1 %command%`
+- **Faugus, Lutris, Heroic:** the environment variable `EVERLIT` with the value `1`
 
 | Key | |
 |---|---|
@@ -136,7 +147,7 @@ Add `AMDNR=1` to the game, start it, and press **Delete** to turn NR on:
 The keys can be changed in the menu. **The very first start takes about a minute to show NR:** the driver compiles the
 network's shaders while you see the game's own picture. After that they are kept.
 
-`AMDNR=0` keeps the layer out of a game.
+`EVERLIT=0` keeps the layer out of a game.
 
 ### Frame generation (optional)
 
@@ -171,7 +182,7 @@ Smoothing takes the place of the chosen limit, and Auto on the LSFG page takes t
 
 ## If something is wrong
 
-- **Nothing happens:** NR starts off in a new game, press Delete. Give the first start a minute or two. Then check that the game is 64-bit and uses Vulkan or Proton, and that `AMDNR=1` reaches it.
+- **Nothing happens:** NR starts off in a new game, press Delete. Give the first start a minute or two. Then check that the game is 64-bit and uses Vulkan or Proton, and that `EVERLIT=1` reaches it.
 - **Flicker or shimmer:** keep Steady lighting on. Object outlines still flicker a little.
 - **Muzzle flashes and other very short lights:** on 1/2 and 1/3 the flash itself can show slightly wrong colours, because it is gone before
   the network has answered. All avoids most of it.

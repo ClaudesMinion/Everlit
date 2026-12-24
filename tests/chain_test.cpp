@@ -66,7 +66,7 @@ std::string arg(int argc, char** argv, const char* name, const char* def) {
 }  // namespace
 
 int main(int argc, char** argv) try {
-    setenv("AMDNR_STALE_MS", "60000", 0);   // frames come slower here than in a game
+    setenv("EVERLIT_STALE_MS", "60000", 0);   // frames come slower here than in a game
     if (argc < 4) { std::fprintf(stderr, "usage: headless_test <in.rgba8> <W> <H> [options]\n"); return 2; }
     const uint32_t W = uint32_t(atoi(argv[2])), H = uint32_t(atoi(argv[3]));
     std::ifstream file(argv[1], std::ios::binary);
@@ -78,8 +78,8 @@ int main(int argc, char** argv) try {
     const int frames = atoi(arg(argc, argv, "--frames", "1").c_str());
     const int passes = atoi(arg(argc, argv, "--passes", "1").c_str());
     const std::string home = std::getenv("HOME") ? std::getenv("HOME") : ".";
-    const std::string root = arg(argc, argv, "--root", (home + "/.local/share/amdnr/root").c_str());
-    const std::string weights = arg(argc, argv, "--weights", (home + "/.local/share/amdnr/weights/310.9.16").c_str());
+    const std::string root = arg(argc, argv, "--root", (home + "/.local/share/everlit/root").c_str());
+    const std::string weights = arg(argc, argv, "--weights", (home + "/.local/share/everlit/weights/310.9.16").c_str());
 
     VkFormat format = VK_FORMAT_R16G16B16A16_SFLOAT;
     if (fmt == "rgba8") format = VK_FORMAT_R8G8B8A8_UNORM;

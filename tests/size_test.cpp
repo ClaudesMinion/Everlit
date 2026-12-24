@@ -18,7 +18,7 @@
 
 int main(int argc, char** argv) try {
     if (argc < 4) { std::fprintf(stderr, "usage: size_test <W> <H> <a.rgba8,b.rgba8,..> < sizes\n"); return 2; }
-    setenv("AMDNR_STALE_MS", "60000", 0);
+    setenv("EVERLIT_STALE_MS", "60000", 0);
     const uint32_t W = uint32_t(atoi(argv[1])), H = uint32_t(atoi(argv[2])); const size_t n = size_t(W) * H * 4;
     std::vector<std::vector<uint8_t>> in, ref;
     std::stringstream names(argv[3]);
@@ -28,13 +28,13 @@ int main(int argc, char** argv) try {
     }
     nrvk::Context ctx; ctx.create();
     auto image = ctx.image(W, H, VK_FORMAT_R8G8B8A8_UNORM, true, true, false);
-    const std::string home = std::getenv("HOME"), root = home + "/.local/share/amdnr/root", weights = home + "/.local/share/amdnr/weights/310.9.16";
+    const std::string home = std::getenv("HOME"), root = home + "/.local/share/everlit/root", weights = home + "/.local/share/everlit/weights/310.9.16";
     AmdnrDevice dev{}; dev.instance = ctx.instance; dev.physical_device = ctx.physical; dev.device = ctx.device; dev.queue = ctx.queue; dev.queue_family = ctx.family;
     AmdnrFrame frame{}; frame.image = image.handle; frame.format = VK_FORMAT_R8G8B8A8_UNORM; frame.width = W; frame.height = H; frame.layout_before = frame.layout_after = image.layout;
     // every picture's answer at this size; the median time of the frames after the first picture
     const auto run = [&](AmdnrModel model, uint32_t w, uint32_t h, uint32_t nw, uint32_t nh, float& ms) {
         const std::string a = std::to_string(w) + "x" + std::to_string(h), b = std::to_string(nw) + "x" + std::to_string(nh);
-        setenv("AMDNR_WORK_SIZE", a.c_str(), 1); setenv("AMDNR_FOVEA_SIZE", b.c_str(), 1);
+        setenv("EVERLIT_WORK_SIZE", a.c_str(), 1); setenv("EVERLIT_FOVEA_SIZE", b.c_str(), 1);
         AmdnrConfig cfg{}; cfg.frame_format = VK_FORMAT_R8G8B8A8_UNORM; cfg.weights_dir = weights.c_str(); cfg.shaders_dir = root.c_str(); cfg.model_id = model; cfg.temporal_cadence = 1;
         cfg.preset = AMDNR_PRESET_NATIVE; cfg.foveated = nw != w || nh != h;
         AmdnrContext nr = nullptr;
@@ -55,7 +55,7 @@ int main(int argc, char** argv) try {
     };
     // the reference: native, unless that extent itself answers oddly (2560x1440 has no zero padding: AMDNR_REF_SIZE=2352x1328)
     uint32_t rw = W, rh = H;
-    if (const char* x = std::getenv("AMDNR_REF_SIZE")) std::sscanf(x, "%ux%u", &rw, &rh);
+    if (const char* x = std::getenv("EVERLIT_REF_SIZE")) std::sscanf(x, "%ux%u", &rw, &rh);
     float ms = 0; ref = run(AMDNR_MODEL_OPT_ULTRA, rw, rh, rw, rh, ms);
     std::printf("native %ux%u %.2f\n", rw, rh, ms); std::fflush(stdout);
     for (std::string line; std::getline(std::cin, line);) {
