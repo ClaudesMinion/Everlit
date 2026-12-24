@@ -17,6 +17,7 @@ struct MenuInfo {              // what the layer tells the menu each frame
     bool running = false, building = false, hdr = false;
     float limit_fps = 0;       // the frame limit in use, 0: none
     float refresh = 0;         // the display's, Hz, 0: unknown
+    bool expanding = false, hdr_offered = false;   // Auto HDR is at work; the display takes HDR10
     bool by_fg = false;        // set by Auto FG
     float work_ms = 0, gpu_busy = 0, missed = 0;   // the pacer's numbers: a frame's need, and shares 0..1
     std::string problem;       // why it is not running
@@ -38,7 +39,7 @@ public:
     // One frame of input and layout. True: there is something to draw (draw()).
     bool frame(const InputFrame& in, const MenuInfo& info, Settings& s, float dt);
     void draw(VkCommandBuffer cmd);   // inside a rendering scope on the image
-    bool take_repace() { const bool r = repace_; repace_ = false; return r; }   // frame generation went on or off: the game should make a new swapchain
+    bool take_repace() { const bool r = repace_; repace_ = false; return r; }   // frame generation or Auto HDR went on or off: the game should make a new swapchain
     float compare = 0.0f;             // the split's place, 0 (off) .. 1
 private:
     void style(float scale);
@@ -50,7 +51,7 @@ private:
     bool custom_ = false;             // the limit is being chosen on the slider
     int page_ = 0, bind_ = 0;         // bind_: 1 menu key, 2 on/off key being chosen
     float toast_ = 0, save_ = 0, saved_note_ = 0;
-    bool save_fg_ = false, repace_ = false, fg_was_ = false, fg_seen_ = false;
+    bool save_fg_ = false, repace_ = false, hdr_was_ = false, fg_was_ = false, fg_seen_ = false;
     bool save_game_ = false, save_keys_ = false, failed_save_ = false;
     float history_[120] = {}; int head_ = 0;
     float cx_ = 0, cy_ = 0; bool cursor_ = false;

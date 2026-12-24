@@ -37,10 +37,10 @@ int main(int argc, char** argv) {
     }
     std::ifstream file(argv[1], std::ios::binary); const std::vector<uint8_t> in((std::istreambuf_iterator<char>(file)), {}); if (in.size() != size_t(W) * H * 4) return 2;
     if (std::getenv("EVERLIT_X11")) glfwInitHint(GLFW_PLATFORM, GLFW_PLATFORM_X11);
-    if (!glfwInit()) return 1;
+    if (!glfwInit()) return 77;   // no desktop
     glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API); glfwWindowHint(GLFW_DECORATED, 0); glfwWindowHint(GLFW_SCALE_FRAMEBUFFER, 0);
     GLFWwindow* win = glfwCreateWindow(int(W), int(H), "amdnr layer test", nullptr, nullptr);
-    uint32_t n = 0; const char** ge = glfwGetRequiredInstanceExtensions(&n); std::vector<const char*> ie(ge, ge + n); ie.push_back("VK_EXT_swapchain_colorspace");
+    uint32_t n = 0; const char** ge = glfwGetRequiredInstanceExtensions(&n); std::vector<const char*> ie(ge, ge + n); if (!std::getenv("EVERLIT_TEST_PLAIN")) ie.push_back("VK_EXT_swapchain_colorspace");   // PLAIN: a game that knows of no HDR
     VkApplicationInfo ai{VK_STRUCTURE_TYPE_APPLICATION_INFO}; ai.apiVersion = api;
     VkInstanceCreateInfo ici{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO}; ici.pApplicationInfo = &ai; ici.enabledExtensionCount = uint32_t(ie.size()); ici.ppEnabledExtensionNames = ie.data();
     VkInstance inst; CK(vkCreateInstance(&ici, nullptr, &inst));
@@ -57,6 +57,7 @@ int main(int argc, char** argv) {
     if (from == "sdr") sf = {VK_FORMAT_B8G8R8A8_UNORM, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR}; else if (from == "pq") sf = {VK_FORMAT_A2B10G10R10_UNORM_PACK32, VK_COLOR_SPACE_HDR10_ST2084_EXT};
     vkGetPhysicalDeviceSurfaceFormatsKHR(phys, surf, &n, nullptr); std::vector<VkSurfaceFormatKHR> fs(n); vkGetPhysicalDeviceSurfaceFormatsKHR(phys, surf, &n, fs.data());
     bool found = false; for (auto& f : fs) found |= f.format == sf.format && f.colorSpace == sf.colorSpace;
+    if (std::getenv("EVERLIT_TEST_PLAIN")) for (auto& f : fs) if (f.colorSpace != VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) { std::fprintf(stderr, "offered a colour space it did not ask for\n"); return 1; }
     if (!found) { std::fprintf(stderr, "surface has no %s format\n", space.c_str()); return 77; }
     const size_t px = size_t(W) * H, bpp = sc ? 8 : 4; std::vector<uint8_t> data(px * bpp);
     for (size_t i = 0; i < px; ++i) {

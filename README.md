@@ -33,7 +33,7 @@ less: a little more contrast on metal and in the shadows. Faces, daylight and ol
 
 - Runs on the finished picture of a Vulkan game, or a DirectX game through Proton (DXVK, VKD3D-Proton).
 - Works out its own resolution from the game's, at any shape. Tested at 16:10 (1920×1200, 2560×1600) and 16:9 (1920×1080, 2560×1440).
-- SDR, HDR10 and scRGB. HDR is recognised by itself, also under Proton.
+- SDR, HDR10 and scRGB. HDR is recognised by itself, also under Proton. **Auto HDR** shows SDR games in HDR10.
 - Settings are saved per game.
 
 ![The in-game menu](docs/images/menu.png)
@@ -165,6 +165,19 @@ Your own lsfg-vk configuration is only read, never changed.
 Auto holds the game to the target divided by the multiplier, so real and generated frames come evenly. It goes up a step when the game can't
 keep up and down again when there is time to spare, at most every four seconds. If 4x isn't enough either, fewer frames than the target are shown.
 On a busy GPU a change can take one longer frame (49 ms in a test).
+
+### Auto HDR
+
+The **HDR** page can show an SDR game in HDR. Turn HDR on in the desktop first. It works with NR on or off and with frame generation.
+
+| Setting | What it is for |
+|---|---|
+| **Auto HDR** | Off by default. Brightens the top of the picture and leaves the rest as it was |
+| **Peak** | Your display's brightest white, 300 to 2000 nits |
+| **Paper white** | How bright the game's normal white is. In a game with HDR of its own: tells NR the same |
+
+The game needs Wayland: windows on X11 or XWayland are not offered HDR. Under Proton that means `PROTON_ENABLE_WAYLAND=1`. White text in
+menus goes to the peak as well; lower Peak if it is too bright. Settings files call these `auto_hdr`, `peak_nits` and `paper_white`.
 
 ### Frame limiter
 

@@ -216,13 +216,14 @@ void Menu::flush(const Settings& s) {
         if (s.fg != fg_was_ && lsfg().paced()) repace_ = true;
         fg_was_ = s.fg;
     }
+    if (s.auto_hdr != hdr_was_) { hdr_was_ = s.auto_hdr; repace_ = true; }
     save_game_ = save_keys_ = save_fg_ = false;
 }
 void Menu::changed(bool keys) { (keys ? save_keys_ : save_game_) = true; save_ = 0.4f; }
 
 bool Menu::frame(const InputFrame& in, const MenuInfo& info, Settings& s, float dt) {
     ImGuiIO& io = ImGui::GetIO();
-    if (!fg_seen_) { fg_seen_ = true; fg_was_ = s.fg; }
+    if (!fg_seen_) { fg_seen_ = true; fg_was_ = s.fg; hdr_was_ = s.auto_hdr; }
     dt = std::clamp(dt, 0.0005f, 0.25f);
     fps_ += (1.0f / dt - fps_) * std::min(1.0f, dt * 3.0f);
     if ((fps_age_ += dt) > 0.5f) { fps_age_ = 0; fps_shown_ = fps_; }   // a number that changes every frame smears in generated ones
@@ -399,9 +400,17 @@ void Menu::window(const MenuInfo& i, Settings& s) {
         }
     } else if (page_ == 3) {
         ImGui::AlignTextToFramePadding(); text(kText, "Signal"); ImGui::SameLine(130 * k);
-        text(kText, i.signal == VK_COLOR_SPACE_HDR10_ST2084_EXT ? "HDR10" : i.hdr ? "scRGB (HDR)" : "SDR");
-        if (slider("Paper white", &s.paper_white, 80, 500, "%.0f nits", k, "The same value as the game's own paper white or menu brightness. Used when the game runs in HDR."))
+        text(kText, i.expanding ? "SDR to HDR10" : i.signal == VK_COLOR_SPACE_HDR10_ST2084_EXT ? "HDR10" : i.hdr ? "scRGB (HDR)" : "SDR");
+        const bool own_hdr = i.hdr && !i.expanding, can = i.hdr_offered && !own_hdr;
+        ImGui::BeginDisabled(!can);
+        bool on = s.auto_hdr && can;
+        if (switch_row("Auto HDR", "autohdr", &on, full, k, "Shows an SDR game in HDR.") && can) { s.auto_hdr = on; changed(); }
+        ImGui::BeginDisabled(!on);
+        if (float p = s.peak; slider("Peak", &p, 300, 2000, "%.0f nits", k, "Your display's brightest white.", 10)) { s.peak = std::round(p / 10) * 10; changed(); }
+        ImGui::EndDisabled(); ImGui::EndDisabled();
+        if (slider("Paper white", &s.paper_white, 80, 500, "%.0f nits", k, "The same value as the game's own paper white or menu brightness. Used when the game runs in HDR. With Auto HDR: how bright the game's white is."))
             { s.paper_white = std::round(s.paper_white); changed(); }
+        if (!can) { ImGui::PushFont(nullptr, small); text(kWarn, own_hdr ? "This game is already in HDR" : "HDR is off on this display"); ImGui::PopFont(); }
     } else if (page_ == 4) {
         static const char* const kLimits[6] = {"Off", "30", "60", "90", "120", "Custom"}; static const int kFps[5] = {0, 30, 60, 90, 120};
         int at = 5; if (!custom_) for (int n = 0; n < 5; ++n) if (s.limit == kFps[n]) at = n;
@@ -465,7 +474,7 @@ void Menu::window(const MenuInfo& i, Settings& s) {
         const float bw = std::ceil(ImGui::CalcTextSize("Reset").x + 28 * k);
         ImGui::SetCursorPos(ImVec2(full - 20 * k - bw - 14 * k - ImGui::CalcTextSize(hint).x, y + (bh - th) / 2)); text(kMuted, hint);
         ImGui::SetCursorPos(ImVec2(full - 20 * k - bw, y));
-        if (pill("Reset", false, ImVec2(bw, bh), k)) { const Settings def; if (page_ == 1) { s.passes = def.passes; s.pass2_performance = def.pass2_performance; s.pass2_strength = def.pass2_strength; s.pass2_colours = def.pass2_colours; } else if (page_ == 2) { s.fg_multiplier = def.fg_multiplier; s.fg_flow = def.fg_flow; s.fg_performance = def.fg_performance; s.fg_auto = def.fg_auto; s.fg_target = def.fg_target; s.fg_target_own = false; s.fg_own = save_fg_ = true; } else if (page_ == 4) { s.limit = def.limit; s.smooth = def.smooth; custom_ = false; } else { s.quality = def.quality; s.strength = def.strength; s.steady = def.steady; s.spread = def.spread; s.foveated = def.foveated; s.paper_white = def.paper_white; compare = 0; } changed(); }
+        if (pill("Reset", false, ImVec2(bw, bh), k)) { const Settings def; if (page_ == 1) { s.passes = def.passes; s.pass2_performance = def.pass2_performance; s.pass2_strength = def.pass2_strength; s.pass2_colours = def.pass2_colours; } else if (page_ == 2) { s.fg_multiplier = def.fg_multiplier; s.fg_flow = def.fg_flow; s.fg_performance = def.fg_performance; s.fg_auto = def.fg_auto; s.fg_target = def.fg_target; s.fg_target_own = false; s.fg_own = save_fg_ = true; } else if (page_ == 3) { s.auto_hdr = def.auto_hdr; s.peak = def.peak; s.paper_white = def.paper_white; } else if (page_ == 4) { s.limit = def.limit; s.smooth = def.smooth; custom_ = false; } else { s.quality = def.quality; s.strength = def.strength; s.steady = def.steady; s.spread = def.spread; s.foveated = def.foveated; s.paper_white = def.paper_white; compare = 0; } changed(); }
         ImGui::PopFont();
     }
     space(12);

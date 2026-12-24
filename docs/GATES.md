@@ -591,3 +591,22 @@ own limit of 30 on a grid 29, tries at 5 and about 30 s, back at 29 each time. l
 Layer `VK_LAYER_EVERLIT_neural`, `libVkLayer_everlit.so`, `~/.config/everlit`, `~/.local/share/everlit`, `EVERLIT=1` and `EVERLIT_*`. The old switches
 are still read where the new ones aren't set, and the old folders while the installer hasn't moved them. The C library keeps its names. Entries above
 stay as they were written.
+
+## The display's refresh rate, and Auto HDR (2026-12-24)
+
+Target and Custom stop at the display's rate (165 here), read on a Wayland connection of our own when a swapchain is made; 240 when unknown.
+
+Auto HDR differs from its brief in one thing. The brief gives the game 8-bit views of the real 10-bit images (a mutable-format swapchain). Then a clear or
+a copy by the game writes bits of the wrong format, and frame generation above has to carry the flags along. Here the game gets 8-bit images of our own,
+and each is drawn into the real HDR10 image. That costs one extra image per swapchain image and 0.047 ms at 2560x1600.
+
+| Check | Result |
+|---|---|
+| Colours (`auto_hdr_colours`), paper white 203, peak 600 | half grey 44.0 nits, white 598; worst 1.7 % off the formula (10-bit steps) |
+| `auto_hdr`: UNORM, sRGB, a game without the colour space extension, 200 frames each | no validation message, synchronization included |
+| SDR to HDR10 with NR on, Auto HDR off and on | no freeze, longest frame 243 and 226 ms (the change itself, display asleep) |
+| Switched ten times: alone, with NR (both under validation), with lsfg-vk 2x | ten new swapchains, no message |
+| D3D11 (DXVK) under GE-Proton11-17, Wayland | shown in HDR10; X11: not offered, as expected |
+
+DXVK makes its swapchain with flags for present id, wait and timing (0x2C0). They are passed on; refusing them had kept Auto HDR off in every DXVK game.
+All of this ran with the display asleep: the picture itself has not been judged by eye, nor in a real game.

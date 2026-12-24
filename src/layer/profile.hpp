@@ -1,6 +1,6 @@
 // Settings on disk, TOML with plain `key = value` lines:
 //   ~/.config/everlit/config.toml          hotkeys (evdev key names)
-//   ~/.config/everlit/games/<exe>.toml     enabled, nr, quality, strength, paper_white, limit, smoothing; frame_generation, fg_* (fg_auto, fg_target: Auto FG) once set in the menu
+//   ~/.config/everlit/games/<exe>.toml     enabled, nr, quality, strength, paper_white, limit, smoothing, auto_hdr, peak_nits; frame_generation, fg_* (fg_auto, fg_target: Auto FG) once set in the menu
 #pragma once
 #include <cstdlib>
 #include <cstring>
@@ -87,6 +87,7 @@ struct Settings {
     int fg_now = 2;                              // the one it has chosen; never saved
     int multiplier() const { return fg_auto ? fg_now : fg_multiplier; }
     int limit = 0;            // frames per second the game is held to; 0: off
+    bool auto_hdr = false; float peak = 600;   // Auto HDR: an SDR game shown in HDR10, its brightest white in nits
     bool smooth = false;      // Framerate smoothing: the limit is chosen from the frame time
     int key_menu = 110, key_toggle = 111;   // Insert, Delete
 
@@ -107,6 +108,8 @@ struct Settings {
         paper_white = number(g, "paper_white", 203.0f, 80.0f, 500.0f);
         limit = int(number(g, "limit", 0, 0, 240)); if (limit < 20) limit = 0;
         smooth = flag("smoothing", false);
+        auto_hdr = flag("auto_hdr", false); peak = number(g, "peak_nits", 600, 300, 2000);
+        if (const char* e = own_env("AUTO_HDR"); e && *e == '1') auto_hdr = true;   // for tests
         if ((fg_own = g.count("frame_generation"))) {
             fg = flag("frame_generation", false); fg_performance = flag("fg_performance", true);
             fg_multiplier = int(number(g, "fg_multiplier", 2, 2, 20)); fg_flow = number(g, "fg_flow_scale", 0.8f, 0.25f, 1.0f);
@@ -116,7 +119,7 @@ struct Settings {
         key("menu", key_menu); key("toggle", key_toggle);
     }
     bool save_game() const {
-        char n[320]; std::snprintf(n, sizeof n, "strength = %.2f\npaper_white = %.0f\npasses = %d\nmulti_pass_performance = %s\nmulti_pass_strength = %.2f\nmulti_pass_keep_colours = %s\nlimit = %d\nsmoothing = %s\n", strength, paper_white, passes, pass2_performance ? "true" : "false", pass2_strength, pass2_colours ? "true" : "false", limit, smooth ? "true" : "false");
+        char n[400]; std::snprintf(n, sizeof n, "strength = %.2f\npaper_white = %.0f\npasses = %d\nmulti_pass_performance = %s\nmulti_pass_strength = %.2f\nmulti_pass_keep_colours = %s\nlimit = %d\nsmoothing = %s\nauto_hdr = %s\npeak_nits = %.0f\n", strength, paper_white, passes, pass2_performance ? "true" : "false", pass2_strength, pass2_colours ? "true" : "false", limit, smooth ? "true" : "false", auto_hdr ? "true" : "false", peak);
         char l[192] = "";
         if (fg_own) std::snprintf(l, sizeof l, "frame_generation = %s\nfg_multiplier = %d\nfg_flow_scale = %.2f\nfg_performance = %s\nfg_auto = %s\n", fg ? "true" : "false", fg_multiplier, fg_flow, fg_performance ? "true" : "false", fg_auto ? "true" : "false");
         if (fg_own && fg_target_own) std::snprintf(l + std::strlen(l), sizeof l - std::strlen(l), "fg_target = %d\n", fg_target);
