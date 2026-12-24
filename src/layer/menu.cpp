@@ -1,6 +1,7 @@
 #include "menu.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <linux/input-event-codes.h>
@@ -22,7 +23,7 @@ constexpr ImU32 kSolid = IM_COL32(32, 32, 34, 255), kBack = IM_COL32(32, 32, 34,
                 kBars = IM_COL32(150, 150, 156, 255);
 constexpr float kMargin = 10.0f;   // from the screen's top and right edges, in its own pixels
 const char* const kNames[5] = {"Fastest", "Fast", "Balanced", "High", "Native"};
-const char* const kPages[6] = {"Picture", "Multi-Pass", "LSFG", "HDR", "Performance", "Hotkeys"};
+const char* const kPages[7] = {"Picture", "Multi-Pass", "LSFG", "HDR", "Limiter", "Performance", "Hotkeys"};
 
 ImGuiKey nav_key(int c) {
     switch (c) {
@@ -119,9 +120,9 @@ static bool switch_row(const char* name, const char* id, bool* v, float full, fl
     ImGui::SetCursorPosY(y + h + ImGui::GetStyle().ItemSpacing.y);
     return hit;
 }
-static bool slider(const char* label, float* v, float lo, float hi, const char* format, float k, const char* what = nullptr, float column = 130) {
+static bool slider(const char* label, float* v, float lo, float hi, const char* format, float k, const char* what = nullptr, float step = 0) {
     ImGui::AlignTextToFramePadding(); text(kText, label);
-    ImGui::SameLine(column * k);
+    ImGui::SameLine(130 * k);
     char value[32]; std::snprintf(value, sizeof value, format, *v);
     const float vw = 84 * k;
     ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - vw);
@@ -129,12 +130,15 @@ static bool slider(const char* label, float* v, float lo, float hi, const char* 
     const ImVec2 p = ImGui::GetCursorScreenPos(); const float w = ImGui::CalcItemWidth(), h = ImGui::GetFrameHeight(), grab = 18 * k;
     ImDrawList* d = ImGui::GetWindowDrawList();
     d->ChannelsSplit(2); d->ChannelsSetCurrent(1);
+    const float before = *v;
     const bool hit = ImGui::SliderFloat("##v", v, lo, hi, "", ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_NoInput);
+    // An arrow key moves ImGui's slider by a hundredth of its range: where every value counts, by one step instead
+    if (hit && step > 0 && ImGui::GetCurrentContext()->ActiveIdSource == ImGuiInputSource_Keyboard) *v = std::clamp(before + (*v > before ? step : -step), lo, hi);
     ImGui::PopID();
     tip(what, k);
     // our own look over ImGui's: a thin track, filled up to a round grab
     d->ChannelsSetCurrent(1);
-    const float t = (*v - lo) / (hi - lo), x = p.x + grab / 2 + t * (w - grab), y = p.y + h / 2, th = 3 * k;
+    const float t = std::clamp((*v - lo) / (hi - lo), 0.0f, 1.0f), x = p.x + grab / 2 + t * (w - grab), y = p.y + h / 2, th = 3 * k;
     d->AddRectFilled(p, ImVec2(p.x + w, p.y + h), kSolid);
     d->AddRectFilled(ImVec2(p.x, y - th), ImVec2(p.x + w, y + th), kLine, th);
     if (t > 0) d->AddRectFilled(ImVec2(p.x, y - th), ImVec2(x, y + th), kAccent, th);
@@ -236,8 +240,8 @@ bool Menu::frame(const InputFrame& in, const MenuInfo& info, Settings& s, float 
         if (down && code == s.key_menu) { open_ = !open_; cursor_ = false; bind_ = 0; compare = open_ ? compare : 0.0f; continue; }
         if (down && code == s.key_toggle) { s.on = !s.on; changed(); toast_ = open_ ? 0.0f : 2.0f; continue; }
         if (!open_) continue;
-        if (down && code == KEY_RIGHTBRACE) page_ = (page_ + 1) % 6;
-        else if (down && code == KEY_LEFTBRACE) page_ = (page_ + 5) % 6;
+        if (down && code == KEY_RIGHTBRACE) page_ = (page_ + 1) % 7;
+        else if (down && code == KEY_LEFTBRACE) page_ = (page_ + 6) % 7;
         else if (const ImGuiKey k = nav_key(code)) io.AddKeyEvent(k, down);
     }
     if (save_ > 0 && (save_ -= dt) <= 0) {
@@ -305,7 +309,7 @@ void Menu::window(const MenuInfo& i, Settings& s) {
     }
     space(10);
     { const float y = ImGui::GetCursorScreenPos().y + 40 * k; d->AddLine(ImVec2(w.x, y), ImVec2(w.x + full, y), kLine, std::max(1.0f, k)); }
-    if (const int hit = tabs(kPages, 6, page_, k); hit >= 0) page_ = hit;
+    if (const int hit = tabs(kPages, 7, page_, k); hit >= 0) page_ = hit;
     space(20);
 
     const float top = ImGui::GetCursorPosY();
@@ -391,6 +395,20 @@ void Menu::window(const MenuInfo& i, Settings& s) {
         if (slider("Paper white", &s.paper_white, 80, 500, "%.0f nits", k, "The same value as the game's own paper white or menu brightness. Used when the game runs in HDR."))
             { s.paper_white = std::round(s.paper_white); changed(); }
     } else if (page_ == 4) {
+        static const char* const kLimits[6] = {"Off", "30", "60", "90", "120", "Custom"}; static const int kFps[5] = {0, 30, 60, 90, 120};
+        int at = 5; if (!custom_) for (int n = 0; n < 5; ++n) if (s.limit == kFps[n]) at = n;
+        const float y0 = ImGui::GetCursorPosY();
+        ImGui::SetCursorPosY(y0 + (38 * k - ImGui::GetTextLineHeight()) / 2); text(kText, "Frame limit");
+        ImGui::SetCursorPos(ImVec2(130 * k, y0));
+        if (const int hit = pills(kLimits, 6, at, k); hit >= 0 && hit != at) { custom_ = hit == 5; if (!custom_) s.limit = kFps[hit]; else if (!s.limit) s.limit = 60; at = hit; changed(); }
+        tip("Holds the game to this frame rate.", k);
+        if (at == 5) {
+            float p = float(s.limit);
+            if (slider("Custom", &p, 20, 240, "%.0f fps", k, nullptr, 1)) { s.limit = int(std::lround(p)); custom_ = true; changed(); }
+        }
+        if (i.limit_fps > 0) std::snprintf(line, sizeof line, "%.0f fps", i.limit_fps); else std::snprintf(line, sizeof line, "Off");
+        muted(line, small);
+    } else if (page_ == 5) {
         ImGui::AlignTextToFramePadding(); text(kText, "GPU time"); ImGui::SameLine(130 * k);
         std::snprintf(line, sizeof line, i.running && s.on ? "%.1f ms" : "Off", i.gpu_ms); text(kText, line);
         std::snprintf(line, sizeof line, "%.0f fps", fps_shown_);
@@ -433,7 +451,7 @@ void Menu::window(const MenuInfo& i, Settings& s) {
         const float bw = std::ceil(ImGui::CalcTextSize("Reset").x + 28 * k);
         ImGui::SetCursorPos(ImVec2(full - 20 * k - bw - 14 * k - ImGui::CalcTextSize(hint).x, y + (bh - th) / 2)); text(kMuted, hint);
         ImGui::SetCursorPos(ImVec2(full - 20 * k - bw, y));
-        if (pill("Reset", false, ImVec2(bw, bh), k)) { const Settings def; if (page_ == 1) { s.passes = def.passes; s.pass2_performance = def.pass2_performance; s.pass2_strength = def.pass2_strength; s.pass2_colours = def.pass2_colours; } else if (page_ == 2) { s.fg_multiplier = def.fg_multiplier; s.fg_flow = def.fg_flow; s.fg_performance = def.fg_performance; s.fg_own = save_fg_ = true; } else { s.quality = def.quality; s.strength = def.strength; s.steady = def.steady; s.spread = def.spread; s.foveated = def.foveated; s.paper_white = def.paper_white; compare = 0; } changed(); }
+        if (pill("Reset", false, ImVec2(bw, bh), k)) { const Settings def; if (page_ == 1) { s.passes = def.passes; s.pass2_performance = def.pass2_performance; s.pass2_strength = def.pass2_strength; s.pass2_colours = def.pass2_colours; } else if (page_ == 2) { s.fg_multiplier = def.fg_multiplier; s.fg_flow = def.fg_flow; s.fg_performance = def.fg_performance; s.fg_own = save_fg_ = true; } else if (page_ == 4) { s.limit = def.limit; custom_ = false; } else { s.quality = def.quality; s.strength = def.strength; s.steady = def.steady; s.spread = def.spread; s.foveated = def.foveated; s.paper_white = def.paper_white; compare = 0; } changed(); }
         ImGui::PopFont();
     }
     space(12);

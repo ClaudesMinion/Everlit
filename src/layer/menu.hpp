@@ -15,6 +15,7 @@ struct MenuInfo {              // what the layer tells the menu each frame
     uint32_t work_w = 0, work_h = 0, pass2_w = 0, pass2_h = 0;
     float gpu_ms = 0, split[5] = {};
     bool running = false, building = false, hdr = false;
+    float limit_fps = 0;       // the frame limit in use, 0: none
     std::string problem;       // why it is not running
 };
 
@@ -43,6 +44,7 @@ private:
     void changed(bool keys = false);
     bool ready_ = false, open_ = false, context_ = false;
     VkFormat format_ = VK_FORMAT_UNDEFINED; int space_ = 0; float scale_ = 0;
+    bool custom_ = false;             // the limit is being chosen on the slider
     int page_ = 0, bind_ = 0;         // bind_: 1 menu key, 2 on/off key being chosen
     float toast_ = 0, save_ = 0, saved_note_ = 0;
     bool save_fg_ = false, repace_ = false, fg_was_ = false, fg_seen_ = false;

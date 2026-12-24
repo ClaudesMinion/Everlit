@@ -87,7 +87,7 @@ int main(int argc, char** argv) {
     VkBufferImageCopy bc{}; bc.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}; bc.imageExtent = {W, H, 1};
     const auto submit = [&](bool sem, uint32_t i) { VkSubmitInfo s{VK_STRUCTURE_TYPE_SUBMIT_INFO}; s.commandBufferCount = 1; s.pCommandBuffers = &cmd; if (sem) { s.signalSemaphoreCount = 1; s.pSignalSemaphores = &done[i]; }
         VkResult r = vkQueueSubmit(q, 1, &s, fence); vkWaitForFences(dev, 1, &fence, 1, UINT64_MAX); vkResetFences(dev, 1, &fence); return r; };
-    VkCommandBufferBeginInfo cb{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO}; std::map<uint32_t, std::string> want; double longest = 0; auto t0 = std::chrono::steady_clock::now(), start = t0; int shown = 0;
+    VkCommandBufferBeginInfo cb{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO}; std::map<uint32_t, std::string> want; double longest = 0; std::vector<double> times; auto t0 = std::chrono::steady_clock::now(), start = t0; int shown = 0;
     for (int f = 1; f <= frames && !glfwWindowShouldClose(win); ++f) {
         glfwPollEvents();
         if (f == recreate) { sf = last; vkDeviceWaitIdle(dev); want.clear(); CK(make()); }
@@ -108,9 +108,10 @@ int main(int argc, char** argv) {
         if (r == VK_SUBOPTIMAL_KHR) { std::printf("suboptimal at frame %d: new swapchain\n", f); vkDeviceWaitIdle(dev); want.clear(); CK(make()); t0 = std::chrono::steady_clock::now(); continue; }
         if (shots.count(f)) want[i] = shots[f];
         const auto t = std::chrono::steady_clock::now(); if (warm > 0) { t0 = t; if (std::chrono::duration<double>(t - start).count() < warm) f = 0; else { warm = 0; f = 0; start = t; } continue; }
-        if (f > 5) longest = std::max(longest, std::chrono::duration<double, std::milli>(t - t0).count()); t0 = t;
+        if (f > 5) { times.push_back(std::chrono::duration<double, std::milli>(t - t0).count()); longest = std::max(longest, times.back()); } t0 = t;
     }
-    std::printf("%s: %d frames, %.1f ms mean, %.1f ms longest, %d of %zu shots\n", space.c_str(), frames, std::chrono::duration<double, std::milli>(t0 - start).count() / frames, longest, shown, shots.size());
+    std::sort(times.begin(), times.end()); const auto at = [&](double q) { return times.empty() ? 0 : times[size_t(q * double(times.size() - 1))]; };
+    std::printf("%s: %d frames, %.2f ms mean, 1st to 99th percentile %.2f to %.2f, %.1f ms longest, %d of %zu shots\n", space.c_str(), frames, std::chrono::duration<double, std::milli>(t0 - start).count() / frames, at(.01), at(.99), longest, shown, shots.size());
     vkDeviceWaitIdle(dev); vkDestroySwapchainKHR(dev, swap, nullptr); for (int i = 0; i < 2; ++i) { vkDestroyBuffer(dev, buf[i], nullptr); vkFreeMemory(dev, mem[i], nullptr); } for (auto s : done) vkDestroySemaphore(dev, s, nullptr); vkDestroyFence(dev, fence, nullptr); vkDestroyCommandPool(dev, pool, nullptr);
     vkDestroyDevice(dev, nullptr); vkDestroySurfaceKHR(inst, surf, nullptr); vkDestroyInstance(inst, nullptr); glfwDestroyWindow(win); glfwTerminate();
     return shown == int(shots.size()) ? 0 : 1;

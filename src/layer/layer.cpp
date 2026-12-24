@@ -23,6 +23,7 @@ typedef unsigned long XWindow;
 #include <vulkan/vk_layer.h>
 #include "amdnr_vk.h"
 #include "menu.hpp"
+#include "pacer.hpp"
 
 using namespace amdnr;
 
@@ -73,6 +74,9 @@ struct Device {
     std::thread worker; std::atomic<bool> busy{false}, finished{false}; Network made; std::string made_problem;
     Network failed;           // the request that did not work: not tried again until it changes
     std::chrono::steady_clock::time_point last{};
+
+    Pacer pacer;
+    double limit_now() const { return settings.limit; }   // frames per second to hold the game to, 0: none. Under queue_mutex
 };
 
 std::mutex g_lock;
@@ -362,6 +366,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateSwapchain(VkDevice h, const VkSwapchainCrea
     for (VkImage i : im) s->slots.push_back(Slot{i});
     LOG("swapchain %ux%u, format %d, colour space %d (%s)%s", s->extent.width, s->extent.height, int(s->format), int(ci->imageColorSpace),
         s->space == VK_COLOR_SPACE_HDR10_ST2084_EXT ? "HDR10" : s->space == VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT ? "scRGB" : "SDR", usable ? "" : ": cannot be processed");
+    d->pacer.reset();
     std::lock_guard g(d->lock); d->menu_on = *out; d->swapchains[*out] = std::move(s);
     return r;
 }
@@ -487,7 +492,7 @@ bool process(Device& d, Swapchain& s, uint32_t index, VkQueue q, uint32_t family
             const auto t = std::chrono::steady_clock::now();
             const float dt = d.last.time_since_epoch().count() ? std::chrono::duration<float>(t - d.last).count() : 0.016f; d.last = t;
             InputFrame in; input().poll(s.surface, in);
-            MenuInfo i; i.extent = s.extent; i.space = space; i.signal = s.space; i.hdr = pq || scrgb; i.running = run; i.building = d.busy;
+            MenuInfo i; i.extent = s.extent; i.space = space; i.signal = s.space; i.hdr = pq || scrgb; i.running = run; i.building = d.busy; i.limit_fps = float(d.limit_now());
             i.problem = !known ? "This game's colour format isn't supported." : d.problem;
             if (run) { i.gpu_ms = amdnr_get_last_gpu_time_ms(d.now.ctx); amdnr_get_last_gpu_split_ms(d.now.ctx, i.split); amdnr_get_work_extent(d.now.ctx, &i.work_w, &i.work_h); amdnr_get_pass2_extent(d.now.ctx, &i.pass2_w, &i.pass2_h); }
             menu = d.menu.frame(in, i, d.settings, dt);
@@ -556,9 +561,11 @@ VKAPI_ATTR VkResult VKAPI_CALL QueuePresent(VkQueue q, const VkPresentInfoKHR* p
     auto d = device_of(q);
     std::unique_lock queue(d->queue_mutex);
     if (!d->ready || pi->swapchainCount != 1) return d->QueuePresentKHR(q, pi);
+    bool paced = false;   // only the game's main swapchain
     VkPresentInfoKHR mine = *pi; VkSemaphore done = VK_NULL_HANDLE;
     {
         std::lock_guard g(d->lock);
+        paced = pi->pSwapchains[0] == d->menu_on;
         const auto s = d->swapchains.find(pi->pSwapchains[0]); const auto f = d->queues.find(q);
         if (s != d->swapchains.end() && f != d->queues.end() && process(*d, *s->second, pi->pImageIndices[0], q, f->second, *pi)) {
             done = s->second->slots[pi->pImageIndices[0]].done;
@@ -567,7 +574,11 @@ VKAPI_ATTR VkResult VKAPI_CALL QueuePresent(VkQueue q, const VkPresentInfoKHR* p
     }
     const VkResult r = d->QueuePresentKHR(q, &mine);   // lsfg-vk takes changed settings in here
     // a new swapchain gives it the present mode it paces with; "suboptimal" asks the game for one without failing anything
-    return r == VK_SUCCESS && d->menu.take_repace() ? VK_SUBOPTIMAL_KHR : r;
+    const bool repace = r == VK_SUCCESS && d->menu.take_repace();
+    const double fps = d->limit_now();
+    queue.unlock();   // never sleep with it: the worker waits for it
+    if (paced) d->pacer.pace(fps, false);
+    return repace ? VK_SUBOPTIMAL_KHR : r;
 }
 
 PFN_vkVoidFunction device_hook(const char* n) {
