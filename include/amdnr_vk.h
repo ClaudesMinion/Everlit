@@ -49,8 +49,8 @@ typedef enum AmdnrModel {
 typedef enum AmdnrPreset {
     AMDNR_PRESET_CUSTOM = 0,
     AMDNR_PRESET_NATIVE = 1,     /* 1.00 */
-    AMDNR_PRESET_HIGH = 2,       /* 0.85 */
-    AMDNR_PRESET_BALANCED = 3,   /* 0.73 */
+    AMDNR_PRESET_HIGH = 2,       /* 0.85; 1472x1040, never foveated, on 16:10 and 16:9 screens 2560 to 2880 wide */
+    AMDNR_PRESET_BALANCED = 3,   /* 0.73; 1344x832, never foveated, on 16:10 and 16:9 screens 2560 to 2880 wide */
     AMDNR_PRESET_FAST = 4,       /* 0.59 */
     AMDNR_PRESET_FASTEST = 5,    /* 640x384, never foveated; other shapes and small frames 0.40 */
     AMDNR_PRESET_FASTER = 6      /* 832x528 at 16:10, 960x544 at 16:9, never foveated; other shapes and small frames 0.50 */

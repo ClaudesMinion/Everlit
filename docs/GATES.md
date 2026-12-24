@@ -634,3 +634,36 @@ the new default, and **Fastest** 640x384. GPU ms at 2560x1600, SDR, mains, perfo
 
 2560x1440, one set: Fast 65 %, 960x544 66 % (5.9 ms), 640x384 49 % (3.8 ms). 1920x1200, one set: 832x528 73 %, 640x384 58 %.
 Shimmer on a sliding picture (`chain_test --pan`, 1/2): Faster about like Fast, Fastest about twice as much. Golden gates: Faster 80, Fastest 67.
+
+## Balanced comes down (2026-12-24)
+
+There was nothing between Fast (8.5 ms) and Balanced (19.2 ms). 25 sizes in between, then these on both sets, 2560x1600, whole network each frame:
+
+| Picture, network | ms | Match with Native | Worst picture |
+|---|---|---|---|
+| 1280x800 | 10.0 | 75 / 62 % | 36 / 19 % |
+| **1344x832** | 10.8 | 81 / 72 % | 50 / 49 % |
+| 1552x960, 1344x832 (foveated) | 11.0 | 77 / 68 % (middle 84 / 76) | 29 / 8 % |
+| 1552x960 | 14.2 | 82 % (first set) | 56 % |
+| 1856x1168, 1728x1088 (Balanced before) | 17.8 | 86 / 81 % | 68 / 55 % |
+
+Balanced is now 1344x832, not foveated, on 16:10 and 16:9 screens 2560 to 2880 wide: 11.3 ms on All, 6.5 on 1/2, 5.8 on 1/3. 2560x1440, one set: 84 %, as
+good as 1408x800 and a little cheaper. It is what Fast is at 2560x1600 with Foveated off. Smaller screens keep the size they had (1920x1200: 8.8 ms).
+Shimmer on a sliding picture is about 15 % below Fast's.
+
+## High comes down to 15.5 ms (2026-12-24)
+
+High cost 23.1 ms, and the Balanced it replaced matched almost as well for 19.2. 17 sizes around 15 ms, then the best on both sets, 2560x1600:
+
+| Picture, network | ms | Match with Native | Worst picture |
+|---|---|---|---|
+| 1600x896 | 13.3 | 84 / 76 % | 56 / 54 % |
+| 1600x960 | 14.1 | 83 / 77 % | 65 / 59 % |
+| **1472x1040** | 14.7 | 84 / 78 % | 61 / 60 % |
+| 1552x960 | 14.1 | 82 / 76 % | 56 / 51 % |
+| 1856x1168, 1552x960 (foveated) | 14.5 | 77 % (first set; middle 85) | 24 % |
+| 2112x1328, 1856x1168 (High before) | 21.0 | 86 / 82 % | 66 / 54 % |
+
+High is now 1472x1040, not foveated, on the same screens as Balanced: 15.5 ms on All, 8.8 on 1/2, 8.0 on 1/3. 2560x1440, one set: 87 %. Its shape is not the
+screen's; it still matched best at both. Shimmer on a sliding picture is about 23 % below Balanced's. Whole-picture colour differences are in the README;
+High before: mean 0.9, 5 % over 2.3, 0.3 % over 5.

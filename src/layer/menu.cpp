@@ -339,7 +339,7 @@ void Menu::window(const MenuInfo& i, Settings& s) {
             if (const int hit = pills(kShares, 3, s.spread - 1, k); hit >= 0 && hit != s.spread - 1) { s.spread = hit + 1; changed(); }
             tip("How much of the network runs each frame. Less costs less, and its light follows the game a frame or two later.", k);
         }
-        if (switch_row("Foveated", "foveated", &s.foveated, full, k, "Full detail in the middle, a little coarser towards the edges. No effect on Fastest and Faster.")) changed();
+        if (switch_row("Foveated", "foveated", &s.foveated, full, k, "Full detail in the middle, a little coarser towards the edges. For Fast and Native; Balanced and High only on small screens.")) changed();
         if (switch_row("Steady lighting", "steady", &s.steady, full, k, "Keeps the network's light from flickering.")) changed();
         p = compare * 100;
         if (slider("Compare", &p, 0, 100, p < 0.5f ? "Off" : "%.0f%%", k, "A line across the screen: the game's own picture on its left.")) compare = std::round(p) / 100;

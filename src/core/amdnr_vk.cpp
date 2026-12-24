@@ -179,11 +179,16 @@ void snap_extent(uint32_t W, uint32_t H, float scale, uint32_t* ow, uint32_t* oh
 }
 
 // Faster: the smallest extents that still answer like native as well as Fast, Foveated does. Fastest: the smallest that still does a
-// useful part of it; below, the time hardly falls (docs/GATES.md). The same on every screen they are at most half as wide as, and never
-// foveated: squeezing them further only loses. False: another preset or shape, or a small frame.
-bool low_extent(AmdnrPreset p, uint32_t W, uint32_t H, uint32_t* ow, uint32_t* oh) {
+// useful part of it; below, the time hardly falls (docs/GATES.md). The same on every screen they are at most half as wide as. Balanced and
+// High, on screens around 2560 wide: even steps between Fast and Native. None is ever foveated: squeezing them further only loses. False: another preset or shape, or a small frame.
+bool fixed_extent(AmdnrPreset p, uint32_t W, uint32_t H, uint32_t* ow, uint32_t* oh) {
     const auto shape = [&](double s) { return std::fabs(double(W) / double(H) / s - 1.0) <= 0.015; };
     const bool tall = shape(1.6), wide = shape(16.0 / 9.0);
+    if ((p == AMDNR_PRESET_BALANCED || p == AMDNR_PRESET_HIGH) && (tall || wide) && W >= 2560 && W <= 2880) {
+        const Extent e = p == AMDNR_PRESET_HIGH ? Extent{1472, 1040, 0} : Extent{1344, 832, 0};
+        *ow = e.w; *oh = e.h;
+        return true;
+    }
     if ((p != AMDNR_PRESET_FASTER && p != AMDNR_PRESET_FASTEST) || (!tall && !wide)) return false;
     const Extent e = p == AMDNR_PRESET_FASTEST ? Extent{640, 384, 0} : tall ? Extent{832, 528, 0} : Extent{960, 544, 0};
     if (e.w * 2 > W) return false;
@@ -878,7 +883,7 @@ struct AmdnrContext_T {
         runtime.reset();
         free_images();
         W = width; H = height;
-        const bool least = low_extent(config.preset, W, H, &w, &h);
+        const bool least = fixed_extent(config.preset, W, H, &w, &h);
         if (!least) snap_extent(W, H, preset_scale(config.preset, config.internal_scale), &w, &h);
         if (const char* x = amdnr::own_env("WORK_SIZE"); x && *x) std::sscanf(x, "%ux%u", &w, &h);   // exactly this size, for measuring
         nw = w; nh = h;
