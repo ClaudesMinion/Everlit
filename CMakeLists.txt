@@ -230,6 +230,10 @@ target_include_directories(hdr_test PRIVATE ${UPSTREAM}/toolchain/Vulkan-Headers
 target_compile_options(hdr_test PRIVATE ${NR_RDNA3_DEFINES} -DNR_INT4=1)
 target_link_libraries(hdr_test PRIVATE amdnr_vk Vulkan::Vulkan)
 enable_testing()
+# What the limiter decides, against a game that exists only as numbers
+add_executable(pacer_test tests/pacer_test.cpp)
+target_link_libraries(pacer_test PRIVATE Threads::Threads)
+add_test(NAME pacer COMMAND pacer_test)
 set(AMDNR_ROOT $ENV{HOME}/.local/share/amdnr/root CACHE PATH "shader tree from tools/assemble_root.sh")
 set(AMDNR_TEST_PNG ${UPSTREAM}/docs/ngx-verification/310.9.16/renodx-style-stack/input/witcher3_1920x1080.png)
 set(AMDNR_TEST_IN ${CMAKE_BINARY_DIR}/test_1920x1200.rgba8)

@@ -75,8 +75,17 @@ struct Device {
     Network failed;           // the request that did not work: not tried again until it changes
     std::chrono::steady_clock::time_point last{};
 
-    Pacer pacer;
-    double limit_now() const { return settings.limit; }   // frames per second to hold the game to, 0: none. Under queue_mutex
+    // The frame limiter. All but pacer.pace() under queue_mutex
+    Pacer pacer; Smoother smoother; unsigned turn = 0;
+    double limit_now() const { return settings.smooth ? smoother.fps : settings.limit; }   // frames per second to hold the game to, 0: none
+    void steer() {   // takes the pacer's new numbers in
+        unsigned t; const Pacer::Stats s = pacer.stats(&t);
+        if (!settings.smooth) smoother = {};
+        if (t == turn) return;
+        turn = t;
+        if (settings.smooth && smoother.step(s, Pacer::clock::now()) && smoother.fps)
+            LOG("frame limit %d (frame %.1f ms, GPU %.0f%%, %.1f%% late)", smoother.fps, s.work_ms, 100 * s.busy, 100 * s.missed);
+    }
 };
 
 std::mutex g_lock;
@@ -493,6 +502,7 @@ bool process(Device& d, Swapchain& s, uint32_t index, VkQueue q, uint32_t family
             const float dt = d.last.time_since_epoch().count() ? std::chrono::duration<float>(t - d.last).count() : 0.016f; d.last = t;
             InputFrame in; input().poll(s.surface, in);
             MenuInfo i; i.extent = s.extent; i.space = space; i.signal = s.space; i.hdr = pq || scrgb; i.running = run; i.building = d.busy; i.limit_fps = float(d.limit_now());
+            { const Pacer::Stats p = d.pacer.stats(); i.work_ms = p.work_ms; i.gpu_busy = p.busy; i.missed = p.missed; }
             i.problem = !known ? "This game's colour format isn't supported." : d.problem;
             if (run) { i.gpu_ms = amdnr_get_last_gpu_time_ms(d.now.ctx); amdnr_get_last_gpu_split_ms(d.now.ctx, i.split); amdnr_get_work_extent(d.now.ctx, &i.work_w, &i.work_h); amdnr_get_pass2_extent(d.now.ctx, &i.pass2_w, &i.pass2_h); }
             menu = d.menu.frame(in, i, d.settings, dt);
@@ -575,9 +585,10 @@ VKAPI_ATTR VkResult VKAPI_CALL QueuePresent(VkQueue q, const VkPresentInfoKHR* p
     const VkResult r = d->QueuePresentKHR(q, &mine);   // lsfg-vk takes changed settings in here
     // a new swapchain gives it the present mode it paces with; "suboptimal" asks the game for one without failing anything
     const bool repace = r == VK_SUCCESS && d->menu.take_repace();
-    const double fps = d->limit_now();
+    d->steer();
+    const double fps = d->limit_now(); const bool gpu = d->settings.smooth || fps > 0;
     queue.unlock();   // never sleep with it: the worker waits for it
-    if (paced) d->pacer.pace(fps, false);
+    if (paced) d->pacer.pace(fps, gpu);
     return repace ? VK_SUBOPTIMAL_KHR : r;
 }
 

@@ -6,6 +6,7 @@
 #include <atomic>
 #include <cerrno>
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <fcntl.h>
 #include <fstream>
@@ -13,6 +14,7 @@
 #include <string>
 #include <time.h>
 #include <unistd.h>
+#include <utility>
 
 namespace amdnr {
 // How busy the GPU is, 0..1, a mean over the last second. 1 where the driver doesn't say: the frame time alone decides then.
@@ -59,8 +61,9 @@ public:
         std::unique_lock g(lock_, std::try_to_lock);
         if (!g) return;   // a second presenting thread: let it through
         const auto now = clock::now();
-        if (reset_.exchange(false) || (begun_ && now - last_ > std::chrono::seconds(1))) forget();
-        const bool timed = begun_;
+        const bool fresh = reset_.exchange(false) || !begun_ || now - last_ > std::chrono::seconds(1) || (gpu && !gpu_);
+        if (fresh) forget(now);
+        const bool timed = !fresh; gpu_ = gpu;
         const float work = timed ? ms(now - last_) : 0;
         const float busy = gpu ? busy_.read(now) : 0;   // before the sleep, which hides the up to 2 ms the driver takes for it
         bool late = false;
@@ -75,17 +78,18 @@ public:
         if (timed) {
             work_[head_] = work; period_[head_] = ms(end - last_); missed_[head_] = late;
             head_ = (head_ + 1) % kRing; have_ = std::min(have_ + 1, kRing);
-        } else { since_ = end; told_ = end; }
+        }
         last_ = end; begun_ = true;
         if (end - told_ >= std::chrono::milliseconds(500)) { told_ = end; tell(gpu ? busy : 1.0f, gpu && end - since_ >= std::chrono::seconds(2)); }
     }
     void reset() { reset_ = true; }   // what was measured no longer counts
     // The last half second's numbers; `turn` changes with each new set
     Stats stats(unsigned* turn = nullptr) const { std::lock_guard g(stats_lock_); if (turn) *turn = turn_; return stats_; }
+    static float sustain(const Stats& s) { return std::clamp(1000.0f / std::max(s.busy * s.period_ms / (1 - headroom()), s.work_ms * 1.02f), 20.0f, 240.0f); }
 private:
     static constexpr int kRing = 120;
     static float ms(clock::duration d) { return std::chrono::duration<float, std::milli>(d).count(); }
-    void forget() { begun_ = false; have_ = head_ = 0; deadline_ = {}; busy_.reset(); std::lock_guard g(stats_lock_); stats_ = {}; ++turn_; }
+    void forget(clock::time_point now) { have_ = head_ = 0; since_ = told_ = now; busy_.reset(); std::lock_guard g(stats_lock_); stats_ = {}; ++turn_; }
     void tell(float busy, bool settled) {
         Stats s; s.busy = busy;
         float w[kRing], sum = 0; int late = 0;
@@ -94,7 +98,7 @@ private:
         const int at = std::min(have_ - 1, have_ * 95 / 100);
         std::nth_element(w, w + at, w + have_);
         s.work_ms = w[at]; s.period_ms = sum / float(have_); s.missed = float(late) / float(have_);
-        if (settled) s.sustain = std::clamp(1000.0f / std::max(s.busy * s.period_ms / (1 - headroom()), s.work_ms * 1.02f), 20.0f, 240.0f);
+        if (settled) s.sustain = sustain(s);
         std::lock_guard g(stats_lock_); stats_ = s; ++turn_;
     }
     // The GPU time kept spare. AMDNR_HEADROOM: another share, for testing.
@@ -108,9 +112,34 @@ private:
         while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, nullptr) == EINTR) {}
         while (clock::now() < t) __builtin_ia32_pause();
     }
-    std::mutex lock_; clock::time_point last_{}, deadline_{}, since_{}, told_{}; bool begun_ = false;
+    std::mutex lock_; clock::time_point last_{}, deadline_{}, since_{}, told_{}; bool begun_ = false, gpu_ = false;
     float work_[kRing] = {}, period_[kRing] = {}; bool missed_[kRing] = {}; int head_ = 0, have_ = 0;
     GpuBusy busy_; std::atomic<bool> reset_{false};
     mutable std::mutex stats_lock_; Stats stats_; unsigned turn_ = 0;
+};
+
+// Framerate smoothing: a limit that follows what the game can hold. step() with every new set of numbers.
+struct Smoother {
+    using clock = Pacer::clock;
+    int fps = 0;   // the limit, 0 until measured
+    bool step(const Pacer::Stats& s, clock::time_point now) {
+        if (s.sustain <= 0) { off_ = begun_ = {}; return std::exchange(fps, 0) != 0; }
+        if (begun_ == clock::time_point{}) begun_ = now;
+        if (!fps && s.work_ms > 1.5f * s.period_ms && now - begun_ < std::chrono::seconds(10)) return false;   // still loading: not what the game needs
+        // Frames that come late though the GPU has time wait for something else, mostly the screen. A lower limit hides that
+        // wait from the numbers, and they would ask for more again at once: what was reached holds for a minute.
+        const float got = 1000 / std::max(s.period_ms, 1.0f);
+        if (s.busy < 0.9f && s.work_ms < 1.1f * s.period_ms && (!fps || (s.missed > 0.5f && got < float(fps) * 0.99f))) { ceiling_ = got / 1.02f; until_ = now + std::chrono::seconds(60); }
+        const float want = now < until_ ? std::min(s.sustain, ceiling_) : s.sustain;
+        if (!fps) { fps = at(want); return true; }
+        if (std::abs(want - float(fps)) <= 0.08f * float(fps)) { off_ = {}; return false; }
+        if (off_ == clock::time_point{}) off_ = now;
+        if (now - off_ < std::chrono::seconds(5)) return false;
+        off_ = {}; fps = at(want);
+        return true;
+    }
+private:
+    static int at(float f) { return std::clamp(int(std::lround(f)), 20, 240); }
+    float ceiling_ = 0; clock::time_point off_{}, until_{}, begun_{};
 };
 }  // namespace amdnr

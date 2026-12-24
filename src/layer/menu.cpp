@@ -397,6 +397,7 @@ void Menu::window(const MenuInfo& i, Settings& s) {
     } else if (page_ == 4) {
         static const char* const kLimits[6] = {"Off", "30", "60", "90", "120", "Custom"}; static const int kFps[5] = {0, 30, 60, 90, 120};
         int at = 5; if (!custom_) for (int n = 0; n < 5; ++n) if (s.limit == kFps[n]) at = n;
+        ImGui::BeginDisabled(s.smooth);
         const float y0 = ImGui::GetCursorPosY();
         ImGui::SetCursorPosY(y0 + (38 * k - ImGui::GetTextLineHeight()) / 2); text(kText, "Frame limit");
         ImGui::SetCursorPos(ImVec2(130 * k, y0));
@@ -406,7 +407,9 @@ void Menu::window(const MenuInfo& i, Settings& s) {
             float p = float(s.limit);
             if (slider("Custom", &p, 20, 240, "%.0f fps", k, nullptr, 1)) { s.limit = int(std::lround(p)); custom_ = true; changed(); }
         }
-        if (i.limit_fps > 0) std::snprintf(line, sizeof line, "%.0f fps", i.limit_fps); else std::snprintf(line, sizeof line, "Off");
+        ImGui::EndDisabled();
+        if (switch_row("Framerate smoothing", "smooth", &s.smooth, full, k, "Chooses the limit from the frame time and keeps some GPU time spare. Fewer stutters and dips; it can't remove all of them.")) changed();
+        if (i.limit_fps > 0) std::snprintf(line, sizeof line, "%.0f fps", i.limit_fps); else if (s.smooth) std::snprintf(line, sizeof line, "Measuring"); else std::snprintf(line, sizeof line, "Off");
         muted(line, small);
     } else if (page_ == 5) {
         ImGui::AlignTextToFramePadding(); text(kText, "GPU time"); ImGui::SameLine(130 * k);
@@ -422,6 +425,7 @@ void Menu::window(const MenuInfo& i, Settings& s) {
         ImGui::Dummy(ImVec2(gw, gh));
         std::snprintf(line, sizeof line, "Network %.1f  ·  Enlarge %.1f  ·  Prepare %.1f  ·  Copies %.1f", i.split[2], i.split[3], i.split[1], i.split[0] + i.split[4]);
         if (i.running && s.on) muted(line, small);
+        if (i.limit_fps > 0) { std::snprintf(line, sizeof line, "Frame %.1f ms  ·  GPU %.0f%%  ·  missed %.1f%%", i.work_ms, 100 * i.gpu_busy, 100 * i.missed); muted(line, small); }
     } else {
         const auto row = [&](const char* name, int which, int key) {
             ImGui::PushID(which);
@@ -451,7 +455,7 @@ void Menu::window(const MenuInfo& i, Settings& s) {
         const float bw = std::ceil(ImGui::CalcTextSize("Reset").x + 28 * k);
         ImGui::SetCursorPos(ImVec2(full - 20 * k - bw - 14 * k - ImGui::CalcTextSize(hint).x, y + (bh - th) / 2)); text(kMuted, hint);
         ImGui::SetCursorPos(ImVec2(full - 20 * k - bw, y));
-        if (pill("Reset", false, ImVec2(bw, bh), k)) { const Settings def; if (page_ == 1) { s.passes = def.passes; s.pass2_performance = def.pass2_performance; s.pass2_strength = def.pass2_strength; s.pass2_colours = def.pass2_colours; } else if (page_ == 2) { s.fg_multiplier = def.fg_multiplier; s.fg_flow = def.fg_flow; s.fg_performance = def.fg_performance; s.fg_own = save_fg_ = true; } else if (page_ == 4) { s.limit = def.limit; custom_ = false; } else { s.quality = def.quality; s.strength = def.strength; s.steady = def.steady; s.spread = def.spread; s.foveated = def.foveated; s.paper_white = def.paper_white; compare = 0; } changed(); }
+        if (pill("Reset", false, ImVec2(bw, bh), k)) { const Settings def; if (page_ == 1) { s.passes = def.passes; s.pass2_performance = def.pass2_performance; s.pass2_strength = def.pass2_strength; s.pass2_colours = def.pass2_colours; } else if (page_ == 2) { s.fg_multiplier = def.fg_multiplier; s.fg_flow = def.fg_flow; s.fg_performance = def.fg_performance; s.fg_own = save_fg_ = true; } else if (page_ == 4) { s.limit = def.limit; s.smooth = def.smooth; custom_ = false; } else { s.quality = def.quality; s.strength = def.strength; s.steady = def.steady; s.spread = def.spread; s.foveated = def.foveated; s.paper_white = def.paper_white; compare = 0; } changed(); }
         ImGui::PopFont();
     }
     space(12);

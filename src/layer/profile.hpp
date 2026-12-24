@@ -1,6 +1,6 @@
 // Settings on disk, TOML with plain `key = value` lines:
 //   ~/.config/amdnr/config.toml          hotkeys (evdev key names)
-//   ~/.config/amdnr/games/<exe>.toml     enabled, nr, quality, strength, paper_white, limit; frame_generation, fg_* once set in the menu
+//   ~/.config/amdnr/games/<exe>.toml     enabled, nr, quality, strength, paper_white, limit, smoothing; frame_generation, fg_* once set in the menu
 #pragma once
 #include <cstdlib>
 #include <filesystem>
@@ -76,6 +76,7 @@ struct Settings {
     bool fg = false, fg_performance = true, fg_own = false;   // frame generation (lsfg.hpp); fg_own: set in our menu
     int fg_multiplier = 2; float fg_flow = 0.8f;
     int limit = 0;            // frames per second the game is held to; 0: off
+    bool smooth = false;      // Framerate smoothing: the limit is chosen from the frame time
     int key_menu = 110, key_toggle = 111;   // Insert, Delete
 
     static fs::path game_file() { return config_dir() / "games" / (game_name() + ".toml"); }
@@ -94,6 +95,7 @@ struct Settings {
         pass2_strength = number(g, "multi_pass_strength", pass2_strength, 0.0f, 1.0f); pass2_colours = flag("multi_pass_keep_colours", true);
         paper_white = number(g, "paper_white", 203.0f, 80.0f, 500.0f);
         limit = int(number(g, "limit", 0, 0, 240)); if (limit < 20) limit = 0;
+        smooth = flag("smoothing", false);
         if ((fg_own = g.count("frame_generation"))) {
             fg = flag("frame_generation", false); fg_performance = flag("fg_performance", true);
             fg_multiplier = int(number(g, "fg_multiplier", 2, 2, 20)); fg_flow = number(g, "fg_flow_scale", 0.8f, 0.25f, 1.0f);
@@ -102,7 +104,7 @@ struct Settings {
         key("menu", key_menu); key("toggle", key_toggle);
     }
     bool save_game() const {
-        char n[256]; std::snprintf(n, sizeof n, "strength = %.2f\npaper_white = %.0f\npasses = %d\nmulti_pass_performance = %s\nmulti_pass_strength = %.2f\nmulti_pass_keep_colours = %s\nlimit = %d\n", strength, paper_white, passes, pass2_performance ? "true" : "false", pass2_strength, pass2_colours ? "true" : "false", limit);
+        char n[320]; std::snprintf(n, sizeof n, "strength = %.2f\npaper_white = %.0f\npasses = %d\nmulti_pass_performance = %s\nmulti_pass_strength = %.2f\nmulti_pass_keep_colours = %s\nlimit = %d\nsmoothing = %s\n", strength, paper_white, passes, pass2_performance ? "true" : "false", pass2_strength, pass2_colours ? "true" : "false", limit, smooth ? "true" : "false");
         char l[128] = "";
         if (fg_own) std::snprintf(l, sizeof l, "frame_generation = %s\nfg_multiplier = %d\nfg_flow_scale = %.2f\nfg_performance = %s\n", fg ? "true" : "false", fg_multiplier, fg_flow, fg_performance ? "true" : "false");
         return write_file(game_file(), "# Linux AMD NR, settings of this game (written by its menu)\nenabled = " + std::string(enabled ? "true" : "false") +
