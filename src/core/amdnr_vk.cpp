@@ -141,6 +141,7 @@ struct AmdnrContext_T {
     // its network into half_tail; 2: from there on; 0: all), `halfway` the first pass's that one is under way
     int half = 0; VkCommandBuffer half_tail = VK_NULL_HANDLE; uint32_t half_step = 0; bool halfway = false, second_done = false; size_t own_cuts = 0;
     AmdnrContext_T* inner = nullptr;   // the second pass, on this one's finished picture before it is enlarged
+    AmdnrContext_T* outer = nullptr;   // the pass before this one: at the same size its weights are used (build())
     uint32_t W = 0, H = 0, w = 0, h = 0;
     uint32_t nw = 0, nh = 0;        // what the network runs at: w x h, foveated less
     VkPhysicalDeviceMemoryProperties mem{};
@@ -1039,6 +1040,8 @@ struct AmdnrContext_T {
         rc.colour_format = kF16;
         rc.network = network[config.model_id];
         rc.layers = layers[config.model_id];
+        // One set of weights for passes of one size. Working buffers of its own: a pass spread over frames stops halfway, and the next one runs in between
+        if (outer) if (rc.share = outer->runtime->share_for(nw, nh); rc.share) rc.own_act = true;
         runtime = std::make_unique<nr::Runtime>(host, rc);
         if (config.model_id <= AMDNR_MODEL_OPT_QUALITY && !runtime->small_fp8_optimized())
             throw Failure(AMDNR_ERROR_FILES, "the optimized network did not load (CC_SMALL_FP8_OPTIMIZED*.bin or its shaders missing)");
@@ -1120,8 +1123,8 @@ AMDNR_API const char* const* amdnr_device_extensions(VkPhysicalDevice physical, 
     return list.data();
 }
 
-AMDNR_API AmdnrResult amdnr_create(const AmdnrDevice* device, const AmdnrConfig* config, uint32_t width, uint32_t height,
-                                   AmdnrContext* out) {
+// outer: the pass before this one, null for the first
+static AmdnrResult create(const AmdnrDevice* device, const AmdnrConfig* config, uint32_t width, uint32_t height, AmdnrContext_T* outer, AmdnrContext* out) {
     if (out) *out = nullptr;
     if (!device || !config || !out || !width || !height || !config->weights_dir || !config->shaders_dir) {
         g_create_error = "amdnr_create: null argument or zero extent";
@@ -1155,7 +1158,7 @@ AMDNR_API AmdnrResult amdnr_create(const AmdnrDevice* device, const AmdnrConfig*
             std::fflush(check ? stderr : stdout);
         });
         ctx->dev = *device;
-        ctx->config = *config;
+        ctx->config = *config; ctx->outer = outer;
         ctx->weights_dir = config->weights_dir;
         ctx->root = config->shaders_dir;
         ctx->host.instance = device->instance;
@@ -1202,13 +1205,17 @@ AMDNR_API AmdnrResult amdnr_create(const AmdnrDevice* device, const AmdnrConfig*
         // Each further pass works on the picture of the one before it, a third at the second's own size
         AmdnrContext_T* at = ctx.get();
         for (uint32_t pass = 2; pass <= config->passes; ++pass, at = at->inner, k.internal_scale = 1.0f)
-            if (const AmdnrResult r = amdnr_create(device, &k, at->w, at->h, &at->inner); r != AMDNR_OK) {
+            if (const AmdnrResult r = create(device, &k, at->w, at->h, at, &at->inner); r != AMDNR_OK) {
                 if (ctx->inner) amdnr_destroy(ctx->inner);
                 ctx->inner = nullptr; ctx->release(); return r;
             }
     }
     *out = ctx.release();
     return AMDNR_OK;
+}
+
+AMDNR_API AmdnrResult amdnr_create(const AmdnrDevice* device, const AmdnrConfig* config, uint32_t width, uint32_t height, AmdnrContext* out) {
+    return create(device, config, width, height, nullptr, out);
 }
 
 AMDNR_API AmdnrResult amdnr_resize(AmdnrContext ctx, uint32_t width, uint32_t height) {

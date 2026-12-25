@@ -3,6 +3,7 @@
 //              [--pan N: slides the picture and measures what still jumps] [--toggle 1: changes every setting mid-run] [--dump-raw out]
 //              [--look style 0..2,light,detail,skin,colour] [--steady 0|1] [--spread 1|2] [--foveated 0|1] [--dump-frames out [--last 12]: the last frames, RGBA16F]
 //              [--flash x,y: from frame 24 on a burst of blue muzzle flashes there (0..1 of the frame), HDR10 in RGBA16F; dump with --last 16]
+//              [--memory 1: MB the driver holds at the end]
 //              [--passes N: that many separate contexts in a row, for comparison]
 // Exit 0: the result is finite, changed, and keeps the frame's own alpha.
 #include "amdnr_vk.h"
@@ -12,7 +13,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
+#include <map>
 #include <iterator>
 #include <string>
 #include <thread>
@@ -220,6 +223,11 @@ int main(int argc, char** argv) try {
     for (size_t i = times.size() / 2 / chain.size() * chain.size(); i + chain.size() <= times.size(); i += chain.size()) { m1 += times[i]; m2 += times[i + chain.size() - 1]; ++n; }
     for (auto c : {chain.front(), chain.back()}) { amdnr_get_last_gpu_split_ms(c, sp); std::printf("SPLIT %.2f %.2f %.2f %.2f %.2f\n", sp[0], sp[1], sp[2], sp[3], sp[4]); }
     std::printf("RESULT pass1 %ux%u %.2f ms  pass2 %ux%u %.2f ms\n", ww, wh, m1 / n, w2, h2, m2 / n);
+    if (arg(argc, argv, "--memory", "0") == "1") {   // what the driver holds for this process, the test's own copies included
+        std::map<std::string, long> kept;
+        for (const auto& e : std::filesystem::directory_iterator("/proc/self/fdinfo")) { std::ifstream f(e.path()); std::string l, id; long kb = 0; while (std::getline(f, l)) { if (!l.rfind("drm-client-id:", 0)) id = l; else if (!l.rfind("drm-total-vram:", 0) || !l.rfind("drm-total-gtt:", 0)) kb += std::atol(l.c_str() + l.find(':') + 1); } if (!id.empty()) kept[id] = kb; }
+        long all = 0; for (const auto& [k, v] : kept) all += v; std::printf("MEMORY %.0f MB\n", all / 1024.0);
+    }
     if (seen) { uint64_t c = 0; size_t b = 0; while (b < 2047 && double(c += hist[b]) < 0.99 * seen) ++b; std::printf("SHIMMER mean %.3f, worst 1 %% above %.2f\n", shimmer / seen, b / 16.0); }
     const double px = double(W) * H;
     std::printf("frame %ux%u %s | work %ux%u | gpu ms:", W, H, fmt.c_str(), ww, wh);

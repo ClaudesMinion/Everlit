@@ -866,7 +866,18 @@ MB, counted at every allocation, 2560x1600; the test's own copies are left out.
 - **Sharing buffers between blocks**: the engine does it already, 43 MB instead of 201 (Native 320 instead of 1610), before the FP16 copy, which triples both.
 - **What would save memory**: the passes run one after the other with the same weights, yet each holds its own. One set of weights saves 745 MB with 3 passes, one set of
   working buffers another 252 MB (Native 1840), and the output would stay the same to the bit. The engine can already hand working buffers to another network; weights need a
-  small change in how a network is built. With one pass nothing is saved. Not done: to be decided.
+  small change in how a network is built. With one pass nothing is saved.
+- **Done (2026-12-25): one set of weights for passes of one size**, with what the engine had for it already (`RuntimeConfig::share`, `own_act`). MB the driver holds for `chain_test
+  --memory 1`, the test's own copies included, before and after:
+
+  | 2560x1600 | 1 pass | 2 passes | 3 passes |
+  |---|---|---|---|
+  | Performance | 659 | 1146 | 1633, now 1258 |
+  | Native | 1569 | 2897, now 2519 | 4225, now 3470 |
+
+  At Performance the first pass has a size of its own and keeps its copy: 375 MB saved, not the 745 expected above. Lending across sizes would rewrite shared records twice a frame, with
+  a spread pass stopped halfway. Working buffers stay one set a pass for the same reason. Frames identical to the byte at every quality with 2 and 3 passes, with Multi-Pass
+  Performance, All and 1/3; GPU time unchanged at Performance (7.7 ms), within 2 % at Native; synchronization validation 0, with every setting and the size changed while running.
 
 ## Five quality levels (2026-12-25)
 
