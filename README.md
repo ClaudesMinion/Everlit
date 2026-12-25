@@ -70,7 +70,7 @@ start at Performance, 100 % strength, with Per frame at 1/2, and Foveated and St
 | **Scenery detail** | Its fine texture on everything but skin, 0 to 100 %. Lower is steadier in motion: 50 % about halves the flicker, and faces keep theirs |
 | **Skin detail** | The same for faces, arms and hands, which the network finds by itself |
 | **Colour** | 0 % keeps the game's own colours and takes only light and detail |
-| **AMD CAS** | Off by default. Sharpens only what the network adds; the game's own picture stays as it is. Fine texture shimmers a little more in motion |
+| **Sharpen** | Off by default, 0 to 30 %. Sharpens only what the network adds; the game's own picture stays as it is. Fine texture shimmers a little more in motion, 21 to 23 % at the top |
 
 ![Light at 0 and 200 %, Scenery detail, Skin detail and Colour at 0 %](docs/images/look-sliders.jpg)
 

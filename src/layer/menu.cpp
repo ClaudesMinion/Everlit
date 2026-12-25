@@ -417,7 +417,7 @@ void Menu::window(const MenuInfo& i, Settings& s) {
         percent("Scenery detail", &s.detail, 100, "The network's fine texture on everything but skin. Lower is steadier in motion.");   // above 100 % it takes the lighting away again
         percent("Skin detail", &s.skin, 100, "Its fine texture on faces, arms and hands, which it finds itself.");
         percent("Colour", &s.colour, 100, "0% keeps the game's own colours and takes only light and detail.");
-        percent("AMD CAS", &s.sharpen, 100, "Sharpens what the network adds. The game's own picture stays as it is.");
+        percent("Sharpen", &s.sharpen, 100 * Settings::kMaxSharpen, "Sharpens what the network adds. The game's own picture stays as it is.");
         }
     } else if (page_ == 2) {
         static const char* const kPasses[3] = {"1", "2", "3"};

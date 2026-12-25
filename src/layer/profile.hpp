@@ -113,7 +113,8 @@ struct Settings {
     int passes = 1; bool pass2_performance = false; float pass2_strength = 0.8f; bool pass2_colours = true;   // the further passes
     float strength = 1.0f, paper_white = 203.0f;
     int style = 0; float light = 1.0f, detail = 1.0f, skin = 1.0f, colour = 1.0f;   // the Look page; detail: of all but skin
-    float sharpen = 0;   // of what the network adds; "AMD CAS" in the menu
+    float sharpen = 0;   // of what the network adds
+    static constexpr float kMaxSharpen = 0.3f;   // above it fine texture shimmers over a quarter more in motion (docs/GATES.md)
     float edge_guard = 1; bool game_motion = true;   // with EVERLIT_GAME_DATA=1, once the game's depth and motion are found (probe.hpp)
     std::string depth_image, motion_image;           // which they were, for the next start
     bool fg = false, fg_performance = true, fg_own = false;   // frame generation (lsfg.hpp); fg_own: set in our menu
@@ -143,7 +144,7 @@ struct Settings {
         light = number(g, "light", 1.0f, 0.0f, 2.0f); detail = number(g, "detail", kStyleDetail[style], 0.0f, 1.0f);
         skin = number(g, "skin_detail", detail, 0.0f, 1.0f);   // none, or the -1 of earlier versions: as the rest
         colour = number(g, "colour", 1.0f, 0.0f, 1.0f);
-        sharpen = number(g, "sharpen", 0.0f, 0.0f, 1.0f);
+        sharpen = number(g, "sharpen", 0.0f, 0.0f, kMaxSharpen);
         edge_guard = number(g, "edge_guard", 1.0f, 0.0f, 1.0f); game_motion = flag("game_motion", true);
         for (const auto& [k, v] : {std::pair{"depth_image", &depth_image}, {"motion_image", &motion_image}}) if (const auto i = g.find(k); i != g.end()) *v = i->second;
         passes = int(number(g, "passes", 1, 1, 3)); pass2_performance = flag("multi_pass_performance", false);

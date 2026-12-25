@@ -755,8 +755,8 @@ Two faults it found: a frame without a depth candidate was scored as image 0, an
 
 ## Sharpening, a trial (2026-12-25)
 
-**Chosen by the owner from the stills: only Detail.** Picture, the whole-frame CAS pass measured below, is taken out again. The slider is called "AMD CAS" by the owner's wish; what it
-does is an unsharp mask on the network's change, not AMD's CAS. `amdnr_set_sharpen(ctx, amount)`, `sharpen` in a game's file, 0 % by default.
+**Chosen by the owner from the stills: only Detail.** Picture, the whole-frame CAS pass measured below, is taken out again. The slider is called **Sharpen** (at first "AMD CAS", but what it
+does is an unsharp mask on the network's change, not AMD's CAS) and goes to 30 %. `amdnr_set_sharpen(ctx, amount)`, `sharpen` in a game's file, 0 % by default.
 
 The trial: **Picture**: contrast adaptive (CAS) on
 the finished frame, before the HUD goes back over it. **Detail**: only the network's change of light, at its own size (it needs the carry step's path, so Steady lighting off
@@ -777,6 +777,20 @@ Faster, 1080p, Tomb Raider's bridge / The Witcher's tavern. No original RDR or G
 | Shimmer, sliding 3 px a frame | 0.217 / 0.163 | 0.254 / 0.183 | 0.343 / 0.244 | 0.297 / 0.226 | 0.375 / 0.284 |
 | Sky 1 to 3 px from a dark tree, codes brighter than further out | +12.9 | +19.7 | +31.0 | +9.8 | +7.2 |
 | the same at Light 200 % | +17.0 | +23.7 | | +13.1 | |
+
+**The top of the slider.** Shimmer of the finished setting at 1080p, Performance, 1/2 per frame, the same two pictures, and its rise against off:
+
+| Sharpen | 3 px a frame | rise | 12 px a frame | rise |
+|---|---|---|---|---|
+| Off | 0.217 / 0.163 | | 0.087 / 0.068 | |
+| 10 % | 0.232 / 0.175 | +7 / +7 % | 0.089 / 0.071 | +2 / +4 % |
+| 20 % | 0.247 / 0.187 | +14 / +15 % | 0.092 / 0.074 | +6 / +9 % |
+| **30 %** | 0.263 / 0.200 | +21 / +23 % | 0.095 / 0.077 | +9 / +13 % |
+| 40 % | 0.280 / 0.213 | +29 / +31 % | 0.098 / 0.080 | +13 / +18 % |
+| 50 % | 0.297 / 0.226 | +37 / +39 % | 0.101 / 0.083 | +16 / +22 % |
+| 100 % | 0.375 / 0.284 | +73 / +74 % | 0.115 / 0.098 | +32 / +44 % |
+
+30 % is the last step within a quarter of off. A saved higher value runs at 30 %. The owner has still to confirm it by eye in motion.
 
 **A halo is there before any sharpening** (+12.9 in the first 3 px, +7.0 to 6 px, +0.8 beyond 12): Picture adds to it, Detail takes from it. **Detail makes fine texture
 crawl more**, and for a third of Picture's visible effect.
