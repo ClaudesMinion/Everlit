@@ -753,7 +753,10 @@ Two faults it found: a frame without a depth candidate was scored as image 0, an
 
 ## Sharpening, a trial (2026-12-25)
 
-`amdnr_set_sharpen`, "Sharpen" on the Look page with the pills Picture and Detail, 0 % by default; the pills go once one is chosen. **Picture**: contrast adaptive (CAS) on
+**Chosen by the owner from the stills: only Detail.** Picture, the whole-frame CAS pass measured below, is taken out again. The slider is called "AMD CAS" by the owner's wish; what it
+does is an unsharp mask on the network's change, not AMD's CAS. `amdnr_set_sharpen(ctx, amount)`, `sharpen` in a game's file, 0 % by default.
+
+The trial: **Picture**: contrast adaptive (CAS) on
 the finished frame, before the HUD goes back over it. **Detail**: only the network's change of light, at its own size (it needs the carry step's path, so Steady lighting off
 with All per frame takes that path too). At 0 % the frames are the earlier build's to the byte. No validation errors with synchronization checks (switched mid-run, 2 passes, PQ).
 
@@ -778,7 +781,7 @@ crawl more**, and for a third of Picture's visible effect.
 
 - **HDR sparkle: found and fixed.** Picture at 100 % took bright edges up to 0.30 PQ past their brightest neighbour (the top from 0.76 to 0.98, thousands of nits), as HDR has no
   white to stop at. In HDR it now stays within its neighbours: 0.000 past them. Detail: 0.009 at most.
-- **Protect HUD** with either at 100 %: 94 to 96 % of the change on text and bars taken back, SDR and HDR10; `hud_check.py --gate` passes (`HUD_TEST_SHARPEN=1,0`).
+- **Protect HUD** with either at 100 %: 94 to 96 % of the change on text and bars taken back, SDR and HDR10; `hud_check.py --gate` passes (`HUD_TEST_SHARPEN=1`).
 - **Auto HDR**: the layer expands the game's frame first, then the library works on it, sharpening last.
 
 ## Highlight colours (2026-12-25)

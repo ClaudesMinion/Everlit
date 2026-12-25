@@ -149,13 +149,10 @@ foreach(pass 0 1 2)
     DEPENDS src/shaders/amdnr_hud.comp)
   list(APPEND AMDNR_HUD_SPV ${out})
 endforeach()
-foreach(pass 0 1)
-  set(out ${CMAKE_BINARY_DIR}/gen/amdnr_sharpen${pass}_spv.h)
-  add_custom_command(OUTPUT ${out}
-    COMMAND ${GLSLANG} -V --target-env vulkan1.3 -DPASS=${pass} --vn amdnr_sharpen${pass}_spv -o ${out} ${CMAKE_SOURCE_DIR}/src/shaders/amdnr_sharpen.comp
-    DEPENDS src/shaders/amdnr_sharpen.comp)
-  list(APPEND AMDNR_SHARPEN_SPV ${out})
-endforeach()
+set(AMDNR_SHARPEN_SPV ${CMAKE_BINARY_DIR}/gen/amdnr_sharpen_spv.h)
+add_custom_command(OUTPUT ${AMDNR_SHARPEN_SPV}
+  COMMAND ${GLSLANG} -V --target-env vulkan1.3 --vn amdnr_sharpen_spv -o ${AMDNR_SHARPEN_SPV} ${CMAKE_SOURCE_DIR}/src/shaders/amdnr_sharpen.comp
+  DEPENDS src/shaders/amdnr_sharpen.comp)
 add_library(amdnr_vk_code OBJECT src/core/amdnr_vk.cpp ${AMDNR_SHARPEN_SPV} ${AMDNR_HUD_SPV} ${AMDNR_KEEP_SPV} ${AMDNR_HDR_SPV} ${AMDNR_STEADY_SPV} ${AMDNR_REUSE_SPV} ${AMDNR_FOVEA_SPV})
 target_include_directories(amdnr_vk_code BEFORE PRIVATE ${CORE} ${CMAKE_BINARY_DIR}/gen ${CMAKE_SOURCE_DIR}/include)
 target_link_libraries(amdnr_vk_code PRIVATE nr_upstream_core_int4)

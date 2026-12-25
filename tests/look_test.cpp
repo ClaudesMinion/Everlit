@@ -1,5 +1,5 @@
 // look_test: pictures through the network at several looks (amdnr_set_look), one context for all of them.
-//   look_test <W> <H> <root> <preset 1..6> <a.rgba8,b.rgba8,..> <out dir> [model] < lines "name style light detail skin colour [sharpen 0..1, 1: only the network's detail]"
+//   look_test <W> <H> <root> <preset 1..6> <a.rgba8,b.rgba8,..> <out dir> [model] < lines "name style light detail skin colour [sharpen 0..1]"
 // A picture of 8 bytes a pixel is HDR10 in RGBA16F (all of them then), and so is its answer.
 // Each frame is worked on alone, by the path a game takes with Steady lighting on, twice; the second answer goes to <out dir>/<picture>_<name>.rgba8.
 // Prints each look's median GPU ms, mean change of the pictures (codes of 255) and change against the first look.
@@ -38,9 +38,9 @@ int main(int argc, char** argv) try {
     AmdnrControls k{}; k.strength = 1; k.paper_white_nits = 203; k.steady = 1; k.spread = 1; amdnr_set_controls(nr, &k);
     std::vector<std::vector<uint8_t>> first;
     for (std::string line; std::getline(std::cin, line);) {
-        std::istringstream s(line); std::string name; int style = 0, sharp_detail = 0; float sharp = 0; AmdnrLook l{};
+        std::istringstream s(line); std::string name; int style = 0; float sharp = 0; AmdnrLook l{};
         if (!(s >> name >> style >> l.light >> l.detail >> l.skin >> l.colour)) continue;
-        l.style = AmdnrStyle(style); s >> sharp >> sharp_detail; amdnr_set_sharpen(nr, sharp, sharp_detail);
+        l.style = AmdnrStyle(style); s >> sharp; amdnr_set_sharpen(nr, sharp);
         if (amdnr_set_look(nr, &l) != AMDNR_OK) throw std::runtime_error(amdnr_last_error(nr));
         std::vector<float> t; double change = 0, against = 0;
         for (size_t i = 0; i < in.size(); ++i) {

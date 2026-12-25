@@ -687,7 +687,7 @@ bool process(Device& d, Swapchain& s, uint32_t index, VkQueue q, uint32_t family
     if (run) {
         const AmdnrControls k{d.settings.strength, light.white, d.settings.steady ? 1.0f : 0.0f, uint32_t(d.settings.spread), d.settings.pass2_strength, d.settings.pass2_colours ? 1.0f : 0.0f}; amdnr_set_controls(d.now.ctx, &k);
         const AmdnrLook look{AmdnrStyle(d.settings.style), d.settings.light, d.settings.detail, d.settings.skin, d.settings.colour}; amdnr_set_look(d.now.ctx, &look);
-        amdnr_set_hud(d.now.ctx, d.settings.hud); amdnr_set_sharpen(d.now.ctx, d.settings.sharpen, d.settings.sharpen_detail);
+        amdnr_set_hud(d.now.ctx, d.settings.hud); amdnr_set_sharpen(d.now.ctx, d.settings.sharpen);
         AmdnrFrame f{}; f.image = x.image; f.format = s.format; f.width = s.extent.width; f.height = s.extent.height;
         f.layout_before = at; f.layout_after = VK_IMAGE_LAYOUT_GENERAL;
         f.colour_space = pq ? AMDNR_COLOUR_HDR10 : scrgb ? AMDNR_COLOUR_SCRGB : AMDNR_COLOUR_SDR;

@@ -165,9 +165,9 @@ AmdnrResult amdnr_set_look(AmdnrContext ctx, const AmdnrLook* look);
  * bottom while the picture around it moves. Known after about half a second. 0 [the default]: off. */
 AmdnrResult amdnr_set_hud(AmdnrContext ctx, int keep);
 
-/* Sharpening, 0 [the default]: off and free .. 1. detail 0: the finished picture (contrast adaptive); 1: only what the network adds.
+/* Sharpening, 0 [the default]: off and free .. 1: only what the network adds, never the game's own picture.
  * Never on a HUD that amdnr_set_hud keeps. */
-AmdnrResult amdnr_set_sharpen(AmdnrContext ctx, float amount, int detail);
+AmdnrResult amdnr_set_sharpen(AmdnrContext ctx, float amount);
 
 /* The motion the last recorded dispatch measures, for work recorded after it into the same command buffer (compute, behind a barrier;
  * read only). A vec4 per block, `first` on, `columns` x `rows` of them over the frame: xy times scale_x/y is where the block was one

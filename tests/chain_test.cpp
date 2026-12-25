@@ -136,10 +136,10 @@ int main(int argc, char** argv) try {
         chain.push_back(c);
     }
     AmdnrControls k0{}; k0.strength = 1; k0.paper_white_nits = 203; k0.steady = std::stof(arg(argc, argv, "--steady", full ? "0" : "1")); k0.spread = uint32_t(atoi(arg(argc, argv, "--spread", full ? "1" : "2").c_str())); k0.pass2_strength = std::stof(arg(argc, argv, "--strength2", "0.8")); k0.pass2_keep_colour = arg(argc, argv, "--colour", "1") == "1";
-    float sharp = 0; int sharp_detail = 0;   // --sharpen amount,detail
+    const float sharp = std::stof(arg(argc, argv, "--sharpen", "0"));
     const AmdnrLook look = look_of(arg(argc, argv, "--look", ""));
     for (auto c : chain) { amdnr_set_controls(c, &k0); if (amdnr_set_look(c, &look) != AMDNR_OK) { std::fprintf(stderr, "%s\n", amdnr_last_error(c)); return 1; } }
-    if (float a = 0; std::sscanf(arg(argc, argv, "--sharpen", "").c_str(), "%f,%d", &a, &sharp_detail) >= 1) for (auto c : chain) amdnr_set_sharpen(c, sharp = a, sharp_detail);
+    for (auto c : chain) amdnr_set_sharpen(c, sharp);
     uint32_t ww = 0, wh = 0;
     amdnr_get_work_extent(nr, &ww, &wh);
     uint32_t w2 = 0, h2 = 0; if (cfg.passes > 1) amdnr_get_pass2_extent(nr, &w2, &h2); else amdnr_get_work_extent(chain.back(), &w2, &h2);
@@ -156,12 +156,12 @@ int main(int argc, char** argv) try {
     for (int i = 0; i < frames; ++i) {
         AmdnrResult r = AMDNR_OK;
         if (arg(argc, argv, "--toggle", "0") == "1" && i < frames - 12) {   // every setting changed at every point of a run
-            amdnr_set_sharpen(nr, i / 3 % 4 == 0 ? 0.0f : 0.5f, i / 5 % 2);
+            amdnr_set_sharpen(nr, i / 3 % 4 == 0 ? 0.0f : 0.5f);
             AmdnrControls k = k0; k.spread = i % 7 < 5 ? 2 + uint32_t(i) / 9 % 2 : 1; k.steady = i % 11 < 8 ? 1.0f : 0.0f; k.pass2_strength = float(i % 5) / 4; k.pass2_keep_colour = float(i % 3) / 2; k.strength = i % 13 ? 1.0f : 0.5f;
             amdnr_set_controls(nr, &k);
             const AmdnrLook l{AmdnrStyle(i % 3), float(i % 5) / 2, float(i % 4) / 2, i % 2 ? -1.0f : float(i % 7) / 3, float(i % 6) / 5}; amdnr_set_look(nr, &l); amdnr_set_hud(nr, i % 10 > 3);
             if (i == 17 && (amdnr_resize(nr, W / 2, H / 2) != AMDNR_OK || amdnr_resize(nr, W, H) != AMDNR_OK)) { std::fprintf(stderr, "resize: %s\n", amdnr_last_error(nr)); return 1; }
-        } else if (arg(argc, argv, "--toggle", "0") == "1") { amdnr_set_controls(nr, &k0); amdnr_set_look(nr, &look); amdnr_set_hud(nr, 0); amdnr_set_sharpen(nr, sharp, sharp_detail); }
+        } else if (arg(argc, argv, "--toggle", "0") == "1") { amdnr_set_controls(nr, &k0); amdnr_set_look(nr, &look); amdnr_set_hud(nr, 0); amdnr_set_sharpen(nr, sharp); }
         // each frame processes the original again
         static constexpr char kBurst[] = "A..BB..A.B......";   // 16 frames, `.` between the shots
         const char shot = flash && i >= 24 ? kBurst[(i - 24) % 16] : '.';
