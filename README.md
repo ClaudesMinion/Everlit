@@ -34,7 +34,8 @@ less: a little more contrast on metal and in the shadows. Faces, daylight and ol
 - Runs on the finished picture of a Vulkan game, or a DirectX game through Proton (DXVK, VKD3D-Proton).
 - Works out its own resolution from the game's, at any shape. Tested at 16:10 (1920×1200, 2560×1600) and 16:9 (1920×1080, 2560×1440).
 - SDR, HDR10 and scRGB. HDR is recognised by itself, also under Proton. **Auto HDR** shows SDR games in HDR10, as bright as KDE's display settings say.
-- The look is yours: three styles, and sliders for light, detail, skin and colour.
+- The look is yours: three styles, and sliders for light, scenery detail, skin detail and colour.
+- **Protect HUD** can keep the game's own map, text and bars as they were drawn.
 - Settings are saved per game.
 
 ![The in-game menu](docs/images/menu.png)
@@ -46,6 +47,7 @@ less: a little more contrast on metal and in the shadows. Faces, daylight and ol
 | **Per frame** | How much of the network runs each frame: All, 1/2 or 1/3. Its light is carried along with the motion in between. 1/2 nearly halves the cost; 1/3 takes a little more off, and its light follows the game a frame later still |
 | **Foveated** | Works a little coarser towards the edges of the screen, at full detail in the middle. No effect on Fastest and Faster, nor on Balanced and High on screens around 2560 wide |
 | **Steady lighting** | Keeps the network's light from flickering, on still and moving surfaces |
+| **Protect HUD** | Off by default. Keeps the game's own map, text and bars: it finds what stands still in the corners and along the top and bottom while you move. About 0.2 ms at 2560×1600. Text over a sky that does not move at all is missed, and the middle of the screen is never protected |
 | **Compare** | A line across the screen: the game's own picture on its left |
 
 **A new game starts with NR off.** Turn it on with Delete or in the menu; the choice is kept for that game. The other settings
@@ -57,7 +59,7 @@ start at Faster, 100 % strength, with Per frame at 1/2, and Foveated and Steady 
 
 ![Tomb Raider with NR off and in the three styles](docs/images/styles-tomb-raider.jpg)
 
-*The Witcher 3 and Tomb Raider, 1920×1080 captures at Faster. Natural with its Detail at 60 %, as it starts.*
+*The Witcher 3 and Tomb Raider, 1920×1080 captures at Faster. Natural with both details at 60 %, as it starts.*
 
 <img src="docs/images/menu-look.png" alt="The Look page" width="430">
 
@@ -65,27 +67,27 @@ start at Faster, 100 % strength, with Per frame at 1/2, and Foveated and Steady 
 |---|---|
 | **Style** | **Standard**: the network's own look, and the default. **Natural**: softer contrast, sunlit places darker. **Cinematic**: muted colours, a little softer |
 | **Light** | How strongly the network relights the picture, 0 to 200 % |
-| **Detail** | Its fine texture, 0 to 100 %. Lower is steadier in motion: 50 % about halves the flicker |
-| **Skin detail** | The same for skin alone, which the network finds by itself. Auto: as Detail. A subtle one |
+| **Scenery detail** | Its fine texture on everything but skin, 0 to 100 %. Lower is steadier in motion: 50 % about halves the flicker, and faces keep theirs |
+| **Skin detail** | The same for faces, arms and hands, which the network finds by itself |
 | **Colour** | 0 % keeps the game's own colours and takes only light and detail |
 
-![Light at 0 and 200 %, Detail at 0 % and Colour at 0 %](docs/images/look-sliders.jpg)
+![Light at 0 and 200 %, Scenery detail, Skin detail and Colour at 0 %](docs/images/look-sliders.jpg)
 
 *Standard, with one slider moved in each picture.*
 
 Everything starts at the network's own values. None of it costs time that could be measured, except the two graded styles: 0.2 ms at most
 with the whole network in one frame.
 
-Natural flickers a quarter more than Standard at full detail, so choosing it sets Detail to 60 %, unless you have set your own. That makes it
-as steady as Standard. Detail at 100 % gives NVIDIA's Natural.
+Natural flickers a quarter more than Standard at full detail, so choosing it sets both details to 60 %, unless you have set your own. That makes it
+as steady as Standard. Both at 100 % give NVIDIA's Natural.
 
 Compared with pictures from NVIDIA's DLL on an RTX 5090, one Witcher 3 still at 1920×1080, as the share of its change that is reproduced:
 
 | | Native | Faster |
 |---|---|---|
 | Standard | 96 % | 84 % |
-| Natural, Detail 100 % | 96 % | 83 % |
-| Natural, Detail 60 % | 90 % | |
+| Natural, details at 100 % | 96 % | 83 % |
+| Natural, details at 60 % | 90 % | |
 | Cinematic | 97 % | 84 % |
 
 The reference is a JPEG; its compression noise, measured on the same file's unprocessed picture, is taken off.
@@ -268,7 +270,7 @@ Turning smoothing on sets the frame limit to Off. Auto on the LSFG page takes th
 ## If something is wrong
 
 - **Nothing happens:** NR starts off in a new game, press Delete. Give the first start a minute or two. Then check that the game is 64-bit and uses Vulkan or Proton, and that `EVERLIT=1` reaches it.
-- **Flicker or shimmer:** keep Steady lighting on, then lower Detail on the Look page. Object outlines still flicker a little.
+- **Flicker or shimmer:** keep Steady lighting on, then lower Scenery detail on the Look page. Object outlines still flicker a little.
 - **Muzzle flashes and other very short lights:** on 1/2 and 1/3 the flash itself can show slightly wrong colours, because it is gone before
   the network has answered. All avoids most of it.
 - **The frame rate slides down while the GPU is mostly idle:** try turning the game's AMD Anti-Lag 2 off. That cured it in one game (Longshot).

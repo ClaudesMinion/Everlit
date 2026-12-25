@@ -141,7 +141,15 @@ set(AMDNR_KEEP_SPV ${CMAKE_BINARY_DIR}/gen/amdnr_keep_spv.h)
 add_custom_command(OUTPUT ${AMDNR_KEEP_SPV}
   COMMAND ${GLSLANG} -V --target-env vulkan1.3 --vn amdnr_keep_spv -o ${AMDNR_KEEP_SPV} ${CMAKE_SOURCE_DIR}/src/shaders/amdnr_keep.comp
   DEPENDS src/shaders/amdnr_keep.comp)
-add_library(amdnr_vk_code OBJECT src/core/amdnr_vk.cpp ${AMDNR_KEEP_SPV} ${AMDNR_HDR_SPV} ${AMDNR_STEADY_SPV} ${AMDNR_REUSE_SPV} ${AMDNR_FOVEA_SPV})
+set(AMDNR_HUD_SPV)
+foreach(pass 0 1 2)
+  set(out ${CMAKE_BINARY_DIR}/gen/amdnr_hud${pass}_spv.h)
+  add_custom_command(OUTPUT ${out}
+    COMMAND ${GLSLANG} -V --target-env vulkan1.3 -DPASS=${pass} --vn amdnr_hud${pass}_spv -o ${out} ${CMAKE_SOURCE_DIR}/src/shaders/amdnr_hud.comp
+    DEPENDS src/shaders/amdnr_hud.comp)
+  list(APPEND AMDNR_HUD_SPV ${out})
+endforeach()
+add_library(amdnr_vk_code OBJECT src/core/amdnr_vk.cpp ${AMDNR_HUD_SPV} ${AMDNR_KEEP_SPV} ${AMDNR_HDR_SPV} ${AMDNR_STEADY_SPV} ${AMDNR_REUSE_SPV} ${AMDNR_FOVEA_SPV})
 target_include_directories(amdnr_vk_code BEFORE PRIVATE ${CORE} ${CMAKE_BINARY_DIR}/gen ${CMAKE_SOURCE_DIR}/include)
 target_link_libraries(amdnr_vk_code PRIVATE nr_upstream_core_int4)
 set_target_properties(amdnr_vk_code PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
@@ -235,6 +243,11 @@ target_include_directories(size_test PRIVATE ${UPSTREAM}/toolchain/Vulkan-Header
 target_compile_options(size_test PRIVATE ${NR_RDNA3_DEFINES} -DNR_INT4=1)
 target_link_libraries(size_test PRIVATE amdnr_vk Vulkan::Vulkan)
 
+# hud_test: a stream of frames with HUD protection off or on (tests/hud_check.py makes them and judges)
+add_executable(hud_test tests/hud_test.cpp)
+target_include_directories(hud_test PRIVATE ${UPSTREAM}/toolchain/Vulkan-Headers/include ${UPSTREAM}/linux/src/core)
+target_compile_options(hud_test PRIVATE ${NR_RDNA3_DEFINES} -DNR_INT4=1)
+target_link_libraries(hud_test PRIVATE amdnr_vk Vulkan::Vulkan)
 # look_test: pictures at several looks (amdnr_set_look), written out to be looked at
 add_executable(look_test tests/look_test.cpp)
 target_include_directories(look_test PRIVATE ${UPSTREAM}/toolchain/Vulkan-Headers/include ${UPSTREAM}/linux/src/core)
@@ -261,7 +274,7 @@ set(AMDNR_ROOT $ENV{HOME}/.local/share/everlit/root CACHE PATH "shader tree from
 set(AMDNR_TEST_PNG ${UPSTREAM}/docs/ngx-verification/310.9.16/renodx-style-stack/input/witcher3_1920x1080.png)
 set(AMDNR_TEST_IN ${CMAKE_BINARY_DIR}/test_1920x1200.rgba8)
 add_test(NAME prepare_input COMMAND python3 -c
-  "from PIL import Image; import numpy as np; im=Image.open('${AMDNR_TEST_PNG}').convert('RGBA').crop((96,0,1824,1080)).resize((1920,1200),Image.BICUBIC); np.asarray(im).tofile('${AMDNR_TEST_IN}')")
+  "from PIL import Image; import numpy as np; im=Image.open('${AMDNR_TEST_PNG}').convert('RGBA').crop((96,0,1824,1080)).resize((1920,1200),Image.BICUBIC); np.asarray(im).tofile('${AMDNR_TEST_IN}'); np.asarray(Image.open('${AMDNR_TEST_PNG}').convert('RGBA')).tofile('${CMAKE_BINARY_DIR}/test_1920x1080.rgba8')")
 set_tests_properties(prepare_input PROPERTIES FIXTURES_SETUP input)
 foreach(case "balanced;f16" "native;f16" "fast;srgb8" "high;bgra8" "faster;f16" "fastest;rgba8")
   list(GET case 0 preset)
@@ -276,6 +289,10 @@ foreach(case "pq;balanced" "pq;native" "pq2;balanced" "scrgb;balanced" "scrgb;na
   list(GET case 1 preset)
   add_test(NAME hdr_${space}_${preset} COMMAND hdr_test ${AMDNR_TEST_IN} 1920 1200 --space ${space} --preset ${preset} --root ${AMDNR_ROOT})
   set_tests_properties(hdr_${space}_${preset} PROPERTIES FIXTURES_REQUIRED input TIMEOUT 600 RUN_SERIAL ON)
+endforeach()
+foreach(kind rgba8 pq)   # a drawn HUD over a sliding picture: kept, and nothing else with it
+  add_test(NAME hud_${kind} COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/hud_check.py ${CMAKE_BINARY_DIR} ${AMDNR_ROOT} 6 ${kind} ${CMAKE_BINARY_DIR}/test_1920x1080.rgba8 --gate)
+  set_tests_properties(hud_${kind} PROPERTIES FIXTURES_REQUIRED input TIMEOUT 600 RUN_SERIAL ON)
 endforeach()
 foreach(spread 2 3)   # a run over two and over three frames: at rest, every setting changed in the middle of a run, and in HDR
   add_test(NAME spread_${spread} COMMAND chain_test ${AMDNR_TEST_IN} 1920 1200 --preset fast --format rgba8 --spread ${spread} --toggle 1 --frames 60 --root ${AMDNR_ROOT})

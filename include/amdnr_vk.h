@@ -161,6 +161,10 @@ typedef struct AmdnrLook {
 } AmdnrLook;
 AmdnrResult amdnr_set_look(AmdnrContext ctx, const AmdnrLook* look);
 
+/* 1: the game's own pixels stay where its HUD is, found by itself: what stands exactly still in the corners and along the top and
+ * bottom while the picture around it moves. Known after about half a second. 0 [the default]: off. */
+AmdnrResult amdnr_set_hud(AmdnrContext ctx, int keep);
+
 /* Records the whole processing of one frame into cmd (recording, on the context's queue family). Submits from one
  * context must go to one queue, in order; the recorded work waits for earlier work on the frame and on the
  * context's own images. */

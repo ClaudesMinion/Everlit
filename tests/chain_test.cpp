@@ -156,9 +156,9 @@ int main(int argc, char** argv) try {
         if (arg(argc, argv, "--toggle", "0") == "1" && i < frames - 12) {   // every setting changed at every point of a run
             AmdnrControls k = k0; k.spread = i % 7 < 5 ? 2 + uint32_t(i) / 9 % 2 : 1; k.steady = i % 11 < 8 ? 1.0f : 0.0f; k.pass2_strength = float(i % 5) / 4; k.pass2_keep_colour = float(i % 3) / 2; k.strength = i % 13 ? 1.0f : 0.5f;
             amdnr_set_controls(nr, &k);
-            const AmdnrLook l{AmdnrStyle(i % 3), float(i % 5) / 2, float(i % 4) / 2, i % 2 ? -1.0f : float(i % 7) / 3, float(i % 6) / 5}; amdnr_set_look(nr, &l);
+            const AmdnrLook l{AmdnrStyle(i % 3), float(i % 5) / 2, float(i % 4) / 2, i % 2 ? -1.0f : float(i % 7) / 3, float(i % 6) / 5}; amdnr_set_look(nr, &l); amdnr_set_hud(nr, i % 10 > 3);
             if (i == 17 && (amdnr_resize(nr, W / 2, H / 2) != AMDNR_OK || amdnr_resize(nr, W, H) != AMDNR_OK)) { std::fprintf(stderr, "resize: %s\n", amdnr_last_error(nr)); return 1; }
-        } else if (arg(argc, argv, "--toggle", "0") == "1") { amdnr_set_controls(nr, &k0); amdnr_set_look(nr, &look); }
+        } else if (arg(argc, argv, "--toggle", "0") == "1") { amdnr_set_controls(nr, &k0); amdnr_set_look(nr, &look); amdnr_set_hud(nr, 0); }
         // each frame processes the original again
         static constexpr char kBurst[] = "A..BB..A.B......";   // 16 frames, `.` between the shots
         const char shot = flash && i >= 24 ? kBurst[(i - 24) % 16] : '.';

@@ -77,12 +77,12 @@ inline const char* const kQuality[6] = {"fastest", "faster", "fast", "balanced",
 
 struct Settings {
     // A new game starts with NR off: the player turns it on, and that is kept for the game
-    bool enabled = true, on = false, steady = true, foveated = true;
+    bool enabled = true, on = false, steady = true, foveated = true, hud = false;
     int spread = 2;   // the frames a run of the network is spread over: 1, 2 or 3
     int quality = 1;
     int passes = 1; bool pass2_performance = false; float pass2_strength = 0.8f; bool pass2_colours = true;   // the further passes
     float strength = 1.0f, paper_white = 203.0f;
-    int style = 0; float light = 1.0f, detail = 1.0f, skin = -1.0f, colour = 1.0f;   // the Look page; skin below 0: as detail
+    int style = 0; float light = 1.0f, detail = 1.0f, skin = 1.0f, colour = 1.0f;   // the Look page; detail: of all but skin
     bool fg = false, fg_performance = true, fg_own = false;   // frame generation (lsfg.hpp); fg_own: set in our menu
     int fg_multiplier = 2; float fg_flow = 0.8f;
     bool fg_auto = false; int fg_target = 120;   // Auto FG: the multiplier is chosen to show this many frames per second
@@ -103,12 +103,13 @@ struct Settings {
     void load() {
         const Toml g = read_toml(game_file()), c = read_toml(config_dir() / "config.toml");
         const auto flag = [&](const char* k, bool d) { const auto i = g.find(k); return i == g.end() ? d : i->second == "true"; };
-        enabled = flag("enabled", true); on = flag("nr", on); steady = flag("steady_light", true); spread = flag("two_frames", true) ? 2 : 1; spread = int(number(g, "spread", float(spread), 1, 3)); foveated = flag("foveated", foveated);
+        enabled = flag("enabled", true); on = flag("nr", on); steady = flag("steady_light", true); spread = flag("two_frames", true) ? 2 : 1; spread = int(number(g, "spread", float(spread), 1, 3)); foveated = flag("foveated", foveated); hud = flag("protect_hud", false);
         if (const auto i = g.find("quality"); i != g.end()) for (int q = 0; q < 6; ++q) if (i->second == kQuality[q]) quality = q;
         strength = number(g, "strength", 1.0f, 0.0f, 1.0f);
         if (const auto i = g.find("style"); i != g.end()) for (int q = 0; q < 3; ++q) if (i->second == kStyle[q]) style = q;
         light = number(g, "light", 1.0f, 0.0f, 2.0f); detail = number(g, "detail", kStyleDetail[style], 0.0f, 1.0f);
-        skin = number(g, "skin_detail", -1.0f, -1.0f, 1.0f); colour = number(g, "colour", 1.0f, 0.0f, 1.0f);
+        skin = number(g, "skin_detail", detail, 0.0f, 1.0f);   // none, or the -1 of earlier versions: as the rest
+        colour = number(g, "colour", 1.0f, 0.0f, 1.0f);
         passes = int(number(g, "passes", 1, 1, 3)); pass2_performance = flag("multi_pass_performance", false);
         pass2_strength = number(g, "multi_pass_strength", pass2_strength, 0.0f, 1.0f); pass2_colours = flag("multi_pass_keep_colours", true);
         paper_white = number(g, "paper_white", 203.0f, 80.0f, 500.0f);
@@ -130,7 +131,7 @@ struct Settings {
         if (fg_own) std::snprintf(l, sizeof l, "frame_generation = %s\nfg_multiplier = %d\nfg_flow_scale = %.2f\nfg_performance = %s\nfg_auto = %s\n", fg ? "true" : "false", fg_multiplier, fg_flow, fg_performance ? "true" : "false", fg_auto ? "true" : "false");
         if (fg_own && fg_target_own) std::snprintf(l + std::strlen(l), sizeof l - std::strlen(l), "fg_target = %d\n", fg_target);
         return write_file(game_file(), "# Everlit, settings of this game (written by its menu)\nenabled = " + std::string(enabled ? "true" : "false") +
-                                           "\nnr = " + (on ? "true" : "false") + "\nquality = \"" + kQuality[quality] + "\"\nsteady_light = " + (steady ? "true" : "false") + "\nspread = " + std::to_string(spread) + "\nfoveated = " + (foveated ? "true" : "false") + "\n" + n + l);
+                                           "\nnr = " + (on ? "true" : "false") + "\nquality = \"" + kQuality[quality] + "\"\nsteady_light = " + (steady ? "true" : "false") + "\nspread = " + std::to_string(spread) + "\nfoveated = " + (foveated ? "true" : "false") + "\nprotect_hud = " + (hud ? "true" : "false") + "\n" + n + l);
     }
     bool save_keys() const {
         return write_file(config_dir() / "config.toml", "# Everlit, hotkeys of every game\nmenu = \"" + key_name(key_menu) +

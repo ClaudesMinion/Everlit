@@ -701,3 +701,28 @@ output's reference white, so paper white is 203 and the peak is max / reference 
 1100, white 199, so 1122. Changing the brightness while a game runs is not tested yet.
 
 28 of 28 tests, no validation errors with synchronization checks (settings changed mid-run, 2 passes, native, Natural, Auto HDR).
+
+## HUD protection (2026-12-24)
+
+`amdnr_set_hud`, "Protect HUD" on the Picture page, off by default. `amdnr_hud.comp`: a pixel that stands exactly still (one code) on an edge, while over 4 % of
+the picture around it changes, scores; enough of it makes it HUD, and the game's own pixels go back there after the network. Proof needed: 20 frames in the
+corners and along the top, 30 at the bottom, never in the middle. A tile with HUD on all four sides within a fortieth of the height in tiles is a map's inside.
+
+**Cost** at 2560x1600, Faster, 1/2 per frame: 3.20 ms off, 3.41 on. The first version took 0.92 ms more: the sums around a tile ran on one lane of its
+workgroup. They have a pass of their own now, and the frame before is kept in 32 bits a pixel, colours only beside HUD.
+
+**Share of the network's change taken back** (`tests/hud_check.py`, a drawn HUD over films and sliding stills, 1080p, SDR, PQ and scRGB, frame 210): text and
+bars 92 to 95 %, text on glass 96 to 100 %, the inside of a map 88 to 92 %. The world more than 24 pixels from the HUD: 0.000 % of its pixels.
+
+**Limits.** Nothing behind the HUD moves (a sky that stands still): not found, 0 % for text there. A number that changes several times a second: 5 to 80 %.
+See-through panels keep the network's change, only their text is protected. A real game's HUD is not tested yet.
+
+## Scenery detail and skin detail (2026-12-24)
+
+The menu's Detail and Skin detail (Auto) became two sliders of their own; the network's `local structure` and `skin structure` are what they were, a skin value
+equal to the detail gives the same picture to the byte as "as detail" did, and a saved -1 loads as the detail beside it.
+
+**Not used: upstream's SkinProtection** (skin by colour, `skin_weight`). It takes 38 to 49 % of our four test pictures for skin, a street's pavement and a wooden
+bridge with it. The network's own sense of skin follows faces and arms.
+
+Shimmer, sliding street, Faster (scenery / skin): 100/100 0.187, 50/100 0.104, 100/50 0.187, 50/50 0.103. No difference in time.

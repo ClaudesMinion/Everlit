@@ -341,6 +341,7 @@ void Menu::window(const MenuInfo& i, Settings& s) {
         }
         if (switch_row("Foveated", "foveated", &s.foveated, full, k, "Full detail in the middle, a little coarser towards the edges. For Fast and Native; Balanced and High only on small screens.")) changed();
         if (switch_row("Steady lighting", "steady", &s.steady, full, k, "Keeps the network's light from flickering.")) changed();
+        if (switch_row("Protect HUD", "hud", &s.hud, full, k, "Keeps the game's own maps, text and bars. It finds them in the corners and along the edges while you move.")) changed();
         p = compare * 100;
         if (slider("Compare", &p, 0, 100, p < 0.5f ? "Off" : "%.0f%%", k, "A line across the screen: the game's own picture on its left.")) compare = std::round(p) / 100;
     } else if (page_ == 1) {
@@ -349,7 +350,7 @@ void Menu::window(const MenuInfo& i, Settings& s) {
         text(kText, "Style");
         ImGui::PushID("style");
         if (const int hit = pills(kStyles, 3, s.style, k); hit >= 0 && hit != s.style) {
-            if (std::fabs(s.detail - kStyleDetail[s.style]) < 0.01f) s.detail = kStyleDetail[hit];   // not one of the player's own
+            for (float* v : {&s.detail, &s.skin}) if (std::fabs(*v - kStyleDetail[s.style]) < 0.01f) *v = kStyleDetail[hit];   // not one of the player's own
             s.style = hit; changed();
         }
         ImGui::PopID();
@@ -360,9 +361,8 @@ void Menu::window(const MenuInfo& i, Settings& s) {
             if (slider(name, &p, 0, top, "%.0f%%", k, what, 5)) { *v = std::round(p / 5) / 20; changed(); }
         };
         percent("Light", &s.light, 200, "How strongly the network relights the picture.");
-        percent("Detail", &s.detail, 100, "The network's fine texture. Lower is steadier in motion.");   // above 100 % it takes the lighting away again
-        float p = s.skin < 0 ? -5.0f : s.skin * 100;   // the left end: as Detail
-        if (slider("Skin detail", &p, -5, 100, p < -2.5f ? "Auto" : "%.0f%%", k, "Texture on skin. Auto: the same as Detail.", 5)) { s.skin = p < -2.5f ? -1.0f : std::round(p / 5) / 20; changed(); }
+        percent("Scenery detail", &s.detail, 100, "The network's fine texture on everything but skin. Lower is steadier in motion.");   // above 100 % it takes the lighting away again
+        percent("Skin detail", &s.skin, 100, "Its fine texture on faces, arms and hands, which it finds itself.");
         percent("Colour", &s.colour, 100, "0% keeps the game's own colours and takes only light and detail.");
     } else if (page_ == 2) {
         static const char* const kPasses[3] = {"1", "2", "3"};
@@ -505,7 +505,7 @@ void Menu::window(const MenuInfo& i, Settings& s) {
         const float bw = std::ceil(ImGui::CalcTextSize(reset).x + 28 * k);
         ImGui::SetCursorPos(ImVec2(full - 20 * k - bw - 14 * k - ImGui::CalcTextSize(hint).x, y + (bh - th) / 2)); text(kMuted, hint);
         ImGui::SetCursorPos(ImVec2(full - 20 * k - bw, y));
-        if (pill(reset, false, ImVec2(bw, bh), k)) { const Settings def; if (page_ == 1) { s.style = def.style; s.light = def.light; s.detail = def.detail; s.skin = def.skin; s.colour = def.colour; } else if (page_ == 2) { s.passes = def.passes; s.pass2_performance = def.pass2_performance; s.pass2_strength = def.pass2_strength; s.pass2_colours = def.pass2_colours; } else if (page_ == 3) { s.fg_multiplier = def.fg_multiplier; s.fg_flow = def.fg_flow; s.fg_performance = def.fg_performance; s.fg_auto = def.fg_auto; s.fg_target = def.fg_target; s.fg_target_own = false; s.fg_own = save_fg_ = true; } else if (page_ == 4) { s.auto_hdr = def.auto_hdr; s.desktop_light = def.desktop_light; s.peak = def.peak; s.paper_white = def.paper_white; } else if (page_ == 5) { s.limit = def.limit; s.smooth = def.smooth; custom_ = false; } else { s.quality = def.quality; s.strength = def.strength; s.steady = def.steady; s.spread = def.spread; s.foveated = def.foveated; s.paper_white = def.paper_white; compare = 0; } changed(); }
+        if (pill(reset, false, ImVec2(bw, bh), k)) { const Settings def; if (page_ == 1) { s.style = def.style; s.light = def.light; s.detail = def.detail; s.skin = def.skin; s.colour = def.colour; } else if (page_ == 2) { s.passes = def.passes; s.pass2_performance = def.pass2_performance; s.pass2_strength = def.pass2_strength; s.pass2_colours = def.pass2_colours; } else if (page_ == 3) { s.fg_multiplier = def.fg_multiplier; s.fg_flow = def.fg_flow; s.fg_performance = def.fg_performance; s.fg_auto = def.fg_auto; s.fg_target = def.fg_target; s.fg_target_own = false; s.fg_own = save_fg_ = true; } else if (page_ == 4) { s.auto_hdr = def.auto_hdr; s.desktop_light = def.desktop_light; s.peak = def.peak; s.paper_white = def.paper_white; } else if (page_ == 5) { s.limit = def.limit; s.smooth = def.smooth; custom_ = false; } else { s.quality = def.quality; s.strength = def.strength; s.steady = def.steady; s.spread = def.spread; s.foveated = def.foveated; s.hud = def.hud; s.paper_white = def.paper_white; compare = 0; } changed(); }
         ImGui::PopFont();
     }
     space(12);

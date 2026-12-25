@@ -1,0 +1,154 @@
+#version 460
+// HUD protection (libamdnr_vk.so): the game's own pixels where its HUD is. A HUD is what stays exactly the same while the picture
+// around it moves, in the places HUDs sit in: corners and top edge first, the bottom edge with more proof, the middle never.
+//   PASS 2, first, an invocation per tile: what the last frame knew around it
+//   PASS 0, before the network: `frame` against the frame before it -> a score per pixel, and what each 16x16 tile holds
+//   PASS 1, after it: the game's pixels back over `frame`; a tile with no HUD near it is left at once
+// `was`: a pixel in 32 bits: brightness (11) and red against blue (10) of the frame before, score (6), and the frames it has stood
+// still while things moved (5). `kept`: the game's own pixels, only in tiles that had HUD in or beside them a frame ago.
+#if PASS == 2
+layout(local_size_x = 8, local_size_y = 8) in;
+#else
+layout(local_size_x = 16, local_size_y = 16) in;
+#endif
+layout(set = 0, binding = 0) uniform sampler2D frame_in;
+layout(set = 0, binding = 1) uniform writeonly image2D frame_out;
+layout(set = 0, binding = 2, r32ui) uniform uimage2D was;
+layout(set = 0, binding = 4, rgba16f) uniform image2D kept;
+struct Tile { uint moved[2], cells[2], inside, flags; };   // per frame parity: pixels that changed, 4x4 cells with HUD; 0..32: enclosed by it
+const uint kSought = 1u, kStir = 2u, kSave = 4u;   // HUDs sit here; the picture around it moved; `kept` is this frame's
+layout(set = 0, binding = 3, std430) buffer Tiles { Tile tiles[]; };
+layout(push_constant) uniform K { ivec2 size; uint odd, fresh, linear; } k;
+
+const float kStill = 1.01 / 255.0, kMoved = 2.0 / 255.0, kEdge = 10.0 / 255.0;
+const vec3 kLuma = vec3(0.2126, 0.7152, 0.0722);
+ivec2 grid() { return (k.size + 15) / 16; }
+uint at(ivec2 t) { return uint(t.y * grid().x + t.x); }
+bool in_grid(ivec2 t) { return all(greaterThanEqual(t, ivec2(0))) && all(lessThan(t, grid())); }
+vec3 shown(vec3 v) { return k.linear != 0u ? sqrt(clamp(v, 0.0, 12.5) / 5.0) : v; }   // a step the eye sees, about
+vec3 game(ivec2 p) { return shown(texelFetch(frame_in, clamp(p, ivec2(0), k.size - 1), 0).rgb); }
+float lum(ivec2 p) { return dot(game(p), kLuma); }
+// How many frames of proof a place needs; above 60: never
+float need(vec2 uv) {
+    const float x = abs(uv.x - 0.5) * 2.0, down = 1.0 - uv.y;
+    const float top = 1.0 - smoothstep(0.14, 0.30, uv.y);
+    const float corner = smoothstep(0.40, 0.62, x) * (1.0 - smoothstep(0.32, 0.46, min(uv.y, down)));
+    const float bottom = 1.0 - smoothstep(0.10, 0.22, down);
+    const float side = max(top, corner);
+    return side <= 0.0 && bottom <= 0.0 ? 1000.0 : mix(mix(90.0, 30.0, bottom), 20.0, side);
+}
+
+bool sought(ivec2 t) {   // a tile with a place in it that HUDs sit in
+    const vec2 lo = vec2(t * 16) / vec2(k.size), hi = min(vec2(t * 16 + 16) / vec2(k.size), vec2(1.0));
+    return min(min(need(lo), need(hi)), min(need(vec2(lo.x, hi.y)), need(vec2(hi.x, lo.y)))) < 60.0;
+}
+
+#if PASS == 0
+shared uint s_moved, s_cells;
+void main() {
+    const ivec2 p = ivec2(gl_GlobalInvocationID.xy), t = ivec2(gl_WorkGroupID.xy);
+    const uint flags = tiles[at(t)].flags;
+    if ((flags & kSought) == 0u) return;
+    if (gl_LocalInvocationIndex == 0u) { s_moved = 0u; s_cells = 0u; }
+    memoryBarrierShared(); barrier();
+    if (all(lessThan(p, k.size))) {
+        const vec3 raw = texelFetch(frame_in, p, 0).rgb, c = shown(raw);
+        const float y = clamp(dot(c, kLuma), 0.0, 1.6), rb = clamp(c.r - c.b, -1.0, 1.0);
+        const uint seen = uint(y * 1275.0 + 0.5) << 21 | uint((rb + 1.0) * 510.0 + 0.5) << 11;
+        if ((flags & kSave) != 0u) imageStore(kept, p, vec4(raw, 1.0));
+        if (k.fresh != 0u) imageStore(was, p, uvec4(seen));
+        else {
+            const uint old = imageLoad(was, p).r, state = old & 2047u;
+            const float d = max(abs(y - float(old >> 21) / 1275.0), abs(rb + 1.0 - float(old >> 11 & 1023u) / 510.0));
+            float score = float(state >> 5);
+            uint run = state & 31u;
+            if (d > kMoved) atomicAdd(s_moved, 1u);
+            if (d <= kStill) {
+                if ((flags & kStir) != 0u) {
+                    run = min(run + 1u, 31u);
+                    if (score < 63.0 && max(abs(lum(p + ivec2(1, 0)) - lum(p - ivec2(1, 0))), abs(lum(p + ivec2(0, 1)) - lum(p - ivec2(0, 1)))) > kEdge) score += 1.0;
+                }
+            } else { run = 0u; score = floor(score * 0.3); }
+            if (score > need((vec2(p) + 0.5) / vec2(k.size))) atomicOr(s_cells, 1u << ((p.y & 12) + ((p.x >> 2) & 3)));
+            const uint next = seen | uint(score) << 5 | run;
+            if (next != old) imageStore(was, p, uvec4(next));
+        }
+    }
+    memoryBarrierShared(); barrier();
+    if (gl_LocalInvocationIndex == 0u) { tiles[at(t)].moved[k.odd] = s_moved; tiles[at(t)].cells[k.odd] = s_cells; }
+}
+#elif PASS == 1
+shared uint s_near[9];
+shared float s_in[9];
+shared bool s_any;
+bool cell(ivec2 c) {   // 4x4 cells counted from the tile to the upper left
+    const ivec2 t = c >> 2;
+    return (s_near[t.y * 3 + t.x] >> uint((c.y & 3) * 4 + (c.x & 3)) & 1u) != 0u;
+}
+void main() {
+    const ivec2 p = ivec2(gl_GlobalInvocationID.xy), t = ivec2(gl_WorkGroupID.xy), l = ivec2(gl_LocalInvocationID.xy);
+    if ((tiles[at(t)].flags & kSave) == 0u) return;
+    if (gl_LocalInvocationIndex == 0u) {
+        bool any_hud = false;
+        for (int i = 0; i < 9; ++i) {
+            const ivec2 q = t + ivec2(i % 3, i / 3) - 1;
+            const bool there = in_grid(q);
+            s_near[i] = there ? tiles[at(q)].cells[k.odd] : 0u;
+            s_in[i] = float(tiles[at(clamp(q, ivec2(0), grid() - 1))].inside) / 32.0;
+            any_hud = any_hud || s_near[i] != 0u || s_in[i] > 0.0;
+        }
+        s_any = any_hud;
+    }
+    memoryBarrierShared(); barrier();
+    if (!s_any || any(greaterThanEqual(p, k.size))) return;
+    // the inside of a map, smooth between tiles
+    const vec2 f = (vec2(l) + 0.5) / 16.0 + 0.5;
+    const ivec2 b = ivec2(floor(f)); const vec2 w = f - vec2(b); const int i = b.y * 3 + b.x;
+    float m = smoothstep(0.3, 0.9, mix(mix(s_in[i], s_in[i + 1], w.x), mix(s_in[i + 3], s_in[i + 4], w.x), w.y));
+    const float n = need((vec2(p) + 0.5) / vec2(k.size));
+    const uint own = imageLoad(was, p).r;
+    if (m < 1.0 && n < 60.0) {
+        const ivec2 c = (l >> 2) + 4;
+        bool near = false, next = false;
+        for (int y = -2; y <= 2; ++y) for (int x = -2; x <= 2; ++x) if (cell(c + ivec2(x, y))) { near = true; next = next || max(abs(x), abs(y)) <= 1; }
+        if (near) m = max(m, clamp((float(own & 31u) - 20.0) / 8.0, 0.0, 1.0));
+        if (next) for (int y = -1; y <= 1; ++y) for (int x = -1; x <= 1; ++x) {
+            const uint a = imageLoad(was, clamp(p + ivec2(x, y), ivec2(0), k.size - 1)).r;
+            m = max(m, clamp((float(a >> 5 & 63u) - n) / 4.0, 0.0, 1.0));
+        }
+    }
+    if (m <= 0.0) return;
+    const vec4 now = texelFetch(frame_in, p, 0);
+    imageStore(frame_out, p, vec4(mix(now.rgb, imageLoad(kept, p).rgb, m), now.a));
+}
+#else
+bool hud_tile(ivec2 t) { return in_grid(t) && tiles[at(t)].cells[1u - k.odd] != 0u; }
+int reach(ivec2 t, ivec2 d, int far) { for (int i = 0; i <= far; ++i) if (hud_tile(t + i * d)) return i; return -1; }
+void main() {
+    const ivec2 t = ivec2(gl_GlobalInvocationID.xy);
+    if (!in_grid(t)) return;
+    const uint last = 1u - k.odd;
+    const bool wanted = sought(t);
+    if (k.fresh != 0u) { tiles[at(t)] = Tile(uint[2](0u, 0u), uint[2](0u, 0u), 0u, wanted ? kSought : 0u); return; }
+    if (!wanted) return;
+    uint flags = kSought, sum = 0u, n = 0u;
+    const int r = max(k.size.y / 360, 2);
+    for (int y = -r; y <= r; ++y) for (int x = -r; x <= r; ++x) if (in_grid(t + ivec2(x, y))) {
+        const uint i = at(t + ivec2(x, y));
+        if ((tiles[i].flags & kSought) == 0u) continue;
+        sum += tiles[i].moved[last]; ++n;
+        if (max(abs(x), abs(y)) <= 1 && tiles[i].cells[last] != 0u) flags |= kSave;
+    }
+    if (sum * 25u > n * 256u) flags |= kStir;
+    // Inside a map: HUD on all four sides, and big enough not to be the gaps of a text
+    const int far = k.size.y / 40, least = k.size.y / 200;
+    bool in_hud = false;
+    if (need((vec2(t) * 16.0 + 8.0) / vec2(k.size)) < 25.0) {
+        const int l = reach(t, ivec2(-1, 0), far), r2 = l < 0 ? -1 : reach(t, ivec2(1, 0), far), u = r2 < 0 ? -1 : reach(t, ivec2(0, -1), far), d = u < 0 ? -1 : reach(t, ivec2(0, 1), far);
+        in_hud = d >= 0 && l + r2 >= least && u + d >= least;
+    }
+    const uint i = tiles[at(t)].inside, inside = in_hud ? min(i + 1u, 32u) : i - min(i, 1u);
+    if (inside != 0u) flags |= kSave;
+    tiles[at(t)].inside = inside; tiles[at(t)].flags = flags;
+}
+#endif
