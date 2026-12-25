@@ -581,7 +581,7 @@ struct AmdnrContext_T {
             VkDescriptorSetLayoutBinding b[4]{}; for (uint32_t i = 0; i < 4; ++i) b[i] = {i, i < 2 ? kSampled : kStored, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
             VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO}; li.bindingCount = 4; li.pBindings = b;
             if (!sh_layout) vk_check(vkCreateDescriptorSetLayout(v, &li, nullptr, &sh_layout), "vkCreateDescriptorSetLayout");
-            VkPushConstantRange pr{VK_SHADER_STAGE_COMPUTE_BIT, 0, 16};
+            VkPushConstantRange pr{VK_SHADER_STAGE_COMPUTE_BIT, 0, 20};
             VkPipelineLayoutCreateInfo pi{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO}; pi.setLayoutCount = 1; pi.pSetLayouts = &sh_layout; pi.pushConstantRangeCount = 1; pi.pPushConstantRanges = &pr;
             if (!sh_pipe_layout) vk_check(vkCreatePipelineLayout(v, &pi, nullptr, &sh_pipe_layout), "vkCreatePipelineLayout");
             VkDescriptorPoolSize ps[2]{{kSampled, 6}, {kStored, 6}};
@@ -631,14 +631,14 @@ struct AmdnrContext_T {
         }
     }
     bool hu_sharp = false;   // hu_set[1] is written for these images
-    void sharpen_pass(VkCommandBuffer cmd, uint32_t pass, uint32_t set, bool linear) {   // its inputs in GENERAL and written by compute
+    void sharpen_pass(VkCommandBuffer cmd, uint32_t pass, uint32_t set, bool linear, bool hdr = false) {   // its inputs in GENERAL and written by compute
         settle(cmd);
         const auto fresh = [&](const Image& im) { 
             const VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, nullptr, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_SHADER_WRITE_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL,
                                          VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, im.image, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
             vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &b); };
         if (pass) { fresh(sharp_edit[0]); fresh(sharp_edit[1]); } else fresh(sharp);
-        const struct { int32_t x, y; float amount; uint32_t linear; } k{int32_t(pass ? w : W), int32_t(pass ? h : H), sharpen, linear ? 1u : 0u};
+        const struct { int32_t x, y; float amount; uint32_t linear, hdr; } k{int32_t(pass ? w : W), int32_t(pass ? h : H), sharpen, linear, hdr};
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, sh_pipe[pass]);
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, sh_pipe_layout, 0, 1, &sh_set[set], 0, nullptr);
         vkCmdPushConstants(cmd, sh_pipe_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof k, &k);
@@ -1717,7 +1717,7 @@ AMDNR_API AmdnrResult amdnr_record_dispatch(AmdnrContext ctx, VkCommandBuffer cm
                 c.stage->end_recording();
             }
             }
-            if (sharp_picture) { c.sharpen_pass(cmd, 0, 0, hdr && !pq); shown = &c.sharp; }
+            if (sharp_picture) { c.sharpen_pass(cmd, 0, 0, hdr && !pq, hdr); shown = &c.sharp; }
             if (c.hud) c.hud_pass(cmd, 1, hdr && !pq, sharp_picture);
             stamp(4);
         }

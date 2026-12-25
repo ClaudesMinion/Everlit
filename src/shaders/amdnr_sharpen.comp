@@ -8,7 +8,7 @@ layout(set = 0, binding = 0) uniform sampler2D a;
 layout(set = 0, binding = 1) uniform sampler2D b;
 layout(set = 0, binding = 2) uniform writeonly image2D a_out;
 layout(set = 0, binding = 3) uniform writeonly image2D b_out;
-layout(push_constant) uniform K { ivec2 size; float amount; uint linear; } k;
+layout(push_constant) uniform K { ivec2 size; float amount; uint linear, hdr; } k;
 #if PASS == 0
 vec3 bend(vec3 v) { return k.linear != 0u ? sign(v) * sqrt(abs(v) / 12.5) : v; }
 vec3 at(ivec2 p) { return bend(texelFetch(a, clamp(p, ivec2(0), k.size - 1), 0).rgb); }
@@ -28,6 +28,8 @@ void main() {
     const vec3 w = -sqrt(clamp(min(low, 2.0 - high) / high, 0.0, 1.0)) * k.amount / 5.0;
     vec3 o = ((B + D + F + H) * w + e) / (1.0 + 4.0 * w);
     o = mix(o, e, vec3(lessThan(e, vec3(0.0))));   // a colour outside BT.709: as it is
+    // HDR has no white to stop at: past its neighbours a bright edge would shine at thousands of nits. No brighter, no darker than they are
+    if (k.hdr != 0u) o = clamp(o, min(lo, min(min(A, C), min(G, I))), max(hi, max(max(A, C), max(G, I))));
     if (k.linear != 0u) o = sign(o) * o * o * 12.5; else o = clamp(o, 0.0, 1.0);
     imageStore(a_out, p, vec4(any(isnan(o)) ? own.rgb : o, own.a));
 #else

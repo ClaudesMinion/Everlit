@@ -43,6 +43,7 @@ int main(int argc, char** argv) try {
     AmdnrContext nr = nullptr;
     if (amdnr_create(&dev, &cfg, W, H, &nr) != AMDNR_OK) throw std::runtime_error(amdnr_last_error(nullptr));
     AmdnrControls k{}; k.strength = 1; k.paper_white_nits = 203; k.steady = 1; k.spread = 2; amdnr_set_controls(nr, &k); amdnr_set_hud(nr, atoi(argv[5]));
+    if (const char* e = std::getenv("HUD_TEST_SHARPEN")) { float a = 0; int d = 0; std::sscanf(e, "%f,%d", &a, &d); amdnr_set_sharpen(nr, a, d); }
     std::vector<uint8_t> in(n * 4), raw(sdr ? n * 4 : n * 8); std::vector<float> t;
     uint16_t code[256]; for (int i = 0; i < 256; ++i) code[i] = to_half(enc(i));
     for (int f = 0; std::fread(in.data(), 1, in.size(), stdin) == in.size(); ++f) {

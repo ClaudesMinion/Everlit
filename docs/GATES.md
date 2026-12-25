@@ -776,6 +776,11 @@ Faster, 1080p, Tomb Raider's bridge / The Witcher's tavern. No original RDR or G
 **A halo is there before any sharpening** (+12.9 in the first 3 px, +7.0 to 6 px, +0.8 beyond 12): Picture adds to it, Detail takes from it. **Detail makes fine texture
 crawl more**, and for a third of Picture's visible effect.
 
+- **HDR sparkle: found and fixed.** Picture at 100 % took bright edges up to 0.30 PQ past their brightest neighbour (the top from 0.76 to 0.98, thousands of nits), as HDR has no
+  white to stop at. In HDR it now stays within its neighbours: 0.000 past them. Detail: 0.009 at most.
+- **Protect HUD** with either at 100 %: 94 to 96 % of the change on text and bars taken back, SDR and HDR10; `hud_check.py --gate` passes (`HUD_TEST_SHARPEN=1,0`).
+- **Auto HDR**: the layer expands the game's frame first, then the library works on it, sharpening last.
+
 ## Highlight colours (2026-12-25)
 
 `tools/highlights.py`: pixels whose brightest channel is above 90 %, network on against off. Drawn lights (flame, neon, a sun) over the tavern, because the stills have few.
