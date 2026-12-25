@@ -34,6 +34,7 @@ int main(int argc, char** argv) {
 
     open("RDR.exe"); shot("game");
     CHECK(row("Custom")->isHidden() && row("Target")->isHidden() && row("Automatic")->isHidden());
+    CHECK(pill("Per frame", "All")->isEnabled() && pill("Per frame", "1/2")->isEnabled() && !pill("Per frame", "1/3")->isEnabled() && !pill("Per frame", "1/4")->isEnabled());   // no motion data found in it
     CHECK(pill("Quality", "Performance")->isChecked()); CHECK(pill("Quality", "Performance")->toolTip() == "832×528"); CHECK(!row("Foveated")->isEnabled());
     const auto when = fs::last_write_time(Settings::game_file("RDR.exe"));
     pill("Quality", "Native")->click(); CHECK(row("Foveated")->isEnabled());

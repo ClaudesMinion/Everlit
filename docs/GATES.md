@@ -890,9 +890,13 @@ that, 24 frames each; how much larger the error over the whole picture is than t
 | **120** | 3 / 7 % | **4 / 11 %** |
 | 165 | 5 / 3 % | 6 / 10 % |
 
-Limits: **60 fps for 1/3, 120 for 1/4** (`kShareFps`, `src/layer/share.hpp`), and the game's motion in use. A second counts by its middle frame, so one long frame is nothing;
-open after 3 seconds at the limit, closed after 8 seconds more than 10 % below it. Closed ones are greyed with what they need, the next one down runs, and the saved choice
-stays. All and 1/2 are always open.
+As first built, 1/3 and 1/4 opened from 60 and 120 fps and closed below. **The frame rate rule was taken out the same day**: it changed the schedule during play. The numbers are
+guidance for whoever chooses ("Best from about 60 fps" in the tooltip). What stays, by the owner's decision (2026-12-25): without the
+game's motion data both are greyed and a saved one runs as 1/2. With it, what is chosen runs at any frame rate until the owner changes it. When the data is lost 1/2 runs at once; a
+lost image has to prove itself again from the start before it counts (`shares()` in `layer.cpp`, `probe.cpp`).
+
+- 1/3 without game data against `9edcc78`: identical to the byte (Performance, Balanced, 2 passes, Steady off; sliding picture, 5 frames each).
+- `probe_test --caps 30,90,30`: one schedule from where the data is found to the last frame, with 1/3 and with 1/4. Without game data: 1/2 throughout, the saved choice kept.
 
 ## Desktop app and "on everywhere" (2026-12-25)
 

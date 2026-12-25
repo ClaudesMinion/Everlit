@@ -1,6 +1,6 @@
 // probe_test: a game stand-in whose depth and motion are known, for the game data probe (src/layer/probe.cpp; probe_check.py judges).
 //   probe_test [--size W H] [--frames N] [--depth d32|d32s8|d16|r32] [--linear] [--via barrier|barrier2|pass|dynamic] [--motion uv|half|pixels] [--flip 0..3]
-//              [--clear] [--still] [--no-real] [--drop FRAME] [--churn] [--half] [--shot FRAME FILE]
+//              [--clear] [--still] [--no-real] [--drop FRAME] [--churn] [--half] [--shot FRAME FILE] [--caps A,B,C: the run in equal parts, each held to its frame rate]
 // A camera slides and turns over a floor with boxes. Beside the real depth and motion there are images that are neither: the picture's
 // brightness, noise, vectors at random, one flat value. --clear: the depth is cleared before present. --no-real: only the wrong ones.
 // --drop: from that frame on the real ones hold noise. --churn: an image made and destroyed every frame. --half: depth and motion at half size.
@@ -8,6 +8,9 @@
 #define GLFW_INCLUDE_VULKAN
 #include <GLFW/glfw3.h>
 #include <algorithm>
+#include <chrono>
+#include <sstream>
+#include <thread>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -30,10 +33,10 @@ static Camera camera(int f, bool still) { const float t = still ? 0.f : float(f)
 static uint16_t half(float f) { uint32_t x; std::memcpy(&x, &f, 4); const int e = int(x >> 23 & 255) - 112; if (e <= 0) return uint16_t(x >> 16 & 0x8000); return uint16_t((x >> 16 & 0x8000) | uint32_t(e) << 10 | (x >> 13 & 1023)); }
 
 int main(int argc, char** argv) {
-    uint32_t W = 1280, H = 800; int frames = 200, shot = 0, flip = 0, drop = 1 << 30; bool clear = false, still = false, real = true, linear = false, churn = false, small = false; std::string shot_to, depth = "d32", via = "barrier", motion = "uv";
+    uint32_t W = 1280, H = 800; int frames = 200, shot = 0, flip = 0, drop = 1 << 30; bool clear = false, still = false, real = true, linear = false, churn = false, small = false; std::vector<double> caps; auto next = std::chrono::steady_clock::now(); std::string shot_to, depth = "d32", via = "barrier", motion = "uv";
     for (int i = 1; i < argc; ++i) { const std::string a = argv[i];
         if (a == "--size") { W = uint32_t(atoi(argv[++i])); H = uint32_t(atoi(argv[++i])); } else if (a == "--frames") frames = atoi(argv[++i]); else if (a == "--depth") depth = argv[++i]; else if (a == "--via") via = argv[++i]; else if (a == "--motion") motion = argv[++i];
-        else if (a == "--shot") { shot = atoi(argv[++i]); shot_to = argv[++i]; } else if (a == "--flip") flip = atoi(argv[++i]); else if (a == "--drop") drop = atoi(argv[++i]); else if (a == "--clear") clear = true; else if (a == "--still") still = true; else if (a == "--no-real") real = false; else if (a == "--linear") linear = true; else if (a == "--churn") churn = true; else if (a == "--half") small = true; else return 2; }
+        else if (a == "--shot") { shot = atoi(argv[++i]); shot_to = argv[++i]; } else if (a == "--flip") flip = atoi(argv[++i]); else if (a == "--drop") drop = atoi(argv[++i]); else if (a == "--clear") clear = true; else if (a == "--still") still = true; else if (a == "--no-real") real = false; else if (a == "--linear") linear = true; else if (a == "--churn") churn = true; else if (a == "--caps") { std::stringstream l(argv[++i]); for (std::string t; std::getline(l, t, ',');) caps.push_back(atof(t.c_str())); } else if (a == "--half") small = true; else return 2; }
     const uint32_t dw = small ? W / 2 : W, dh = small ? H / 2 : H;
     if (!glfwInit()) return 77;
     glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API); glfwWindowHint(GLFW_DECORATED, 0); glfwWindowHint(GLFW_SCALE_FRAMEBUFFER, 0);
@@ -106,6 +109,7 @@ int main(int argc, char** argv) {
     };
     VkCommandBufferBeginInfo cb{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     for (int f = 1; f <= frames && !glfwWindowShouldClose(win); ++f) {
+        if (!caps.empty()) { const auto now = std::chrono::steady_clock::now(); next = std::max(next, now - std::chrono::milliseconds(50)) + std::chrono::nanoseconds(int64_t(1e9 / caps[size_t(f - 1) * caps.size() / size_t(frames)])); std::this_thread::sleep_until(next); }
         glfwPollEvents(); render(f);
         uint32_t i; CK(vkAcquireNextImageKHR(dev, swap, UINT64_MAX, VK_NULL_HANDLE, fence, &i)); vkWaitForFences(dev, 1, &fence, 1, UINT64_MAX); vkResetFences(dev, 1, &fence);
         if (f == shot) {   // the image's last picture is still in it

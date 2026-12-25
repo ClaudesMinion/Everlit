@@ -1,7 +1,6 @@
 // profile_test: which programs the layer runs in (wanted_here, its six steps in order), and that a change to a settings file
 // leaves every line it does not know as it was.
 #include "../src/layer/profile.hpp"
-#include "../src/layer/share.hpp"
 #include <cstdio>
 #include <sstream>
 using namespace amdnr;

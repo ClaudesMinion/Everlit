@@ -1,6 +1,7 @@
 // layer_test: a game stand-in. Shows a picture through a real swapchain and reads back what was presented.
 //   layer_test <in.rgba8> <W> <H> [--space sdr|srgb|pq|scrgb] [--frames N] [--shot FRAME out.rgba8]... [--recreate FRAME] [--from sdr|pq] [--api 1.0] [--immediate] [--warm SECONDS] [--health: the shots' change is sane] [--cpu MS FROM TO] [--spikes S] [--cap FPS [--grid]]
 // --spikes: that work uneven (spread S, one frame in 50 40 % longer). --cap: the game's own frame limit, from frame to frame or on a grid.
+// --caps A,B,C: the run in equal parts, each held to its frame rate.
 // --cpu: that much more work on the CPU in every frame from FROM up to TO.
 // --from: opens in that space and goes over to --space at --recreate, as a game does that turns HDR on after its first pictures.
 // Knows nothing of the layer: run it with EVERLIT=1 and the layer's manifest on the loader's path. In HDR the shot is
@@ -18,6 +19,7 @@
 #include <iterator>
 #include <map>
 #include <random>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -30,10 +32,10 @@ static uint16_t half(float f) { uint32_t x; std::memcpy(&x, &f, 4); const int e 
 static double unhalf(uint16_t h) { const int e = h >> 10 & 31, m = h & 1023; const double f = e ? std::ldexp(m | 1024, e - 25) : std::ldexp(m, -24); return h & 0x8000 ? -f : f; }
 int main(int argc, char** argv) {
     if (argc < 4) return 2;
-    const uint32_t W = atoi(argv[2]), H = atoi(argv[3]); std::string space = "sdr", from; double warm = 0, cpu = 0; int cpu_from = 0, cpu_to = 1 << 30; double cap = 0, spikes = 0; bool grid = false, health = false, bad = false; int frames = 120, recreate = -1; VkPresentModeKHR mode = VK_PRESENT_MODE_FIFO_KHR; uint32_t api = VK_API_VERSION_1_3; std::map<int, std::string> shots;
+    const uint32_t W = atoi(argv[2]), H = atoi(argv[3]); std::string space = "sdr", from; double warm = 0, cpu = 0; int cpu_from = 0, cpu_to = 1 << 30; double cap = 0, spikes = 0; std::vector<double> caps; bool grid = false, health = false, bad = false; int frames = 120, recreate = -1; VkPresentModeKHR mode = VK_PRESENT_MODE_FIFO_KHR; uint32_t api = VK_API_VERSION_1_3; std::map<int, std::string> shots;
     for (int i = 4; i < argc; ++i) {
         const std::string a = argv[i];
-        if (a == "--health") health = true; else if (a == "--cap") cap = atof(argv[++i]); else if (a == "--grid") grid = true; else if (a == "--spikes") spikes = atof(argv[++i]); else if (a == "--cpu") { cpu = atof(argv[++i]); cpu_from = atoi(argv[++i]); cpu_to = atoi(argv[++i]); } else if (a == "--space") space = argv[++i]; else if (a == "--from") from = argv[++i]; else if (a == "--frames") frames = atoi(argv[++i]); else if (a == "--recreate") recreate = atoi(argv[++i]);
+        if (a == "--health") health = true; else if (a == "--cap") cap = atof(argv[++i]); else if (a == "--grid") grid = true; else if (a == "--caps") { std::string t; std::stringstream l(argv[++i]); while (std::getline(l, t, ',')) caps.push_back(atof(t.c_str())); } else if (a == "--spikes") spikes = atof(argv[++i]); else if (a == "--cpu") { cpu = atof(argv[++i]); cpu_from = atoi(argv[++i]); cpu_to = atoi(argv[++i]); } else if (a == "--space") space = argv[++i]; else if (a == "--from") from = argv[++i]; else if (a == "--frames") frames = atoi(argv[++i]); else if (a == "--recreate") recreate = atoi(argv[++i]);
         else if (a == "--warm") warm = atof(argv[++i]); else if (a == "--immediate") mode = VK_PRESENT_MODE_IMMEDIATE_KHR; else if (a == "--api") { ++i; api = VK_API_VERSION_1_0; } else if (a == "--shot") { const int f = atoi(argv[++i]); shots[f] = argv[++i]; }
     }
     std::ifstream file(argv[1], std::ios::binary); const std::vector<uint8_t> in((std::istreambuf_iterator<char>(file)), {}); if (in.size() != size_t(W) * H * 4) return 2;
@@ -99,6 +101,7 @@ int main(int argc, char** argv) {
         if (cpu > 0 && warm <= 0 && (f == cpu_from || f == cpu_to)) std::fprintf(stderr, "frame %d: %s CPU work\n", f, f == cpu_from ? "more" : "less");
         if (f >= cpu_from && f < cpu_to) { double ms = cpu; if (spikes > 0) { static std::mt19937 rnd(1); static std::normal_distribution<double> n(0, 1); static std::uniform_real_distribution<double> u(0, 1); ms *= std::exp(spikes * n(rnd)) * (u(rnd) < 0.02 ? 1.4 : 1); }
             for (const auto c = std::chrono::steady_clock::now(); std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - c).count() < ms;) {} }
+        if (!caps.empty()) cap = caps[size_t(f - 1) * caps.size() / size_t(frames)];   // the frame rates one after another
         if (cap > 0) { using C = std::chrono::steady_clock; static auto next = C::now(); const auto step = std::chrono::duration_cast<C::duration>(std::chrono::duration<double>(1 / cap)); std::this_thread::sleep_until(next); next = grid ? std::max(next, C::now() - step) + step : C::now() + step; }
         if (f == recreate) { sf = last; vkDeviceWaitIdle(dev); want.clear(); CK(make()); }
         uint32_t i; VkResult r = vkAcquireNextImageKHR(dev, swap, UINT64_MAX, VK_NULL_HANDLE, fence, &i); if (r < 0) { std::fprintf(stderr, "acquire %d\n", r); return 1; }

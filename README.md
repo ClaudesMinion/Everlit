@@ -43,7 +43,7 @@ less: a little more contrast on metal and in the shadows. Faces, daylight and ol
 | Setting | What it is for |
 |---|---|
 | **Quality** | The size the network works at: Native, Quality, Balanced, Performance, Ultra Performance. Ultra Performance is clearly weaker, for when time matters most |
-| **Per frame** | How much of the network runs each frame: All, 1/2, 1/3 or 1/4. Its light is carried along with the motion in between. 1/2 nearly halves the cost and is always there. 1/3 and 1/4 take a little more off. They need the game's motion data (see Game data) and 60 and 120 fps, where they come close to 1/2; below that they are greyed and the next one down runs. A stutter or a short dip doesn't switch them off |
+| **Per frame** | How much of the network runs each frame: All, 1/2, 1/3 or 1/4. Its light is carried along with the motion in between. 1/2 nearly halves the cost; 1/3 and 1/4 take a little more off, and their light follows a little later. 1/3 is best from about 60 fps, 1/4 from about 120. Both need the game's motion data (see Game data) and are greyed without it. What you choose stays, at any frame rate |
 | **Foveated** | Works a little coarser towards the edges of the screen, at full detail in the middle. For Native, and for Quality and Balanced on screens that are not around 2560 wide; greyed where it has no effect |
 | **Steady lighting** | Keeps the network's light from flickering, on still and moving surfaces |
 | **Protect HUD** | Off by default. Keeps the game's own map, text and bars: it finds what stands still in the corners and along the top and bottom while you move. About 0.2 ms at 2560×1600. Text over a sky that does not move at all is missed, and the middle of the screen is never protected |
@@ -103,7 +103,7 @@ Where it finds them, an **Advanced** button appears on the Look page:
 - **Edge guard** keeps light from spilling over the edges of things onto what is behind them
 - **Game motion** carries the light along with the game's own motion instead of a measured one
 
-Both help on 1/2 per frame and are what makes 1/3 and 1/4 good enough to offer. They cost about 0.4 ms together. Not every game has images it can use; "No game data" then stands in the button's place, and everything else works as usual.
+Both help from 1/2 per frame on, and most on 1/3 and 1/4. They cost about 0.4 ms together. Not every game has images it can use; "No game data" then stands in the button's place, and everything else works as usual.
 
 ### Multi-pass, for games with time to spare
 
@@ -140,6 +140,8 @@ GPU time per frame at 2560×1600, SDR, on the 8060S, with Foveated on (the defau
 | Balanced (1344×832) | 11.3 ms | 6.5 ms | 5.8 ms | same | same | same |
 | Performance (832×528) | 5.6 ms | **3.3 ms** | 2.9 ms | same | same | same |
 | Ultra Performance (640×384) | 4.0 ms | 2.5 ms | 2.1 ms | same | same | same |
+
+1/3 (and 1/4) need the game's motion data, which is off unless you start the game with `EVERLIT_GAME_DATA=1`: until then you are on All or 1/2.
 
 Bold: the default settings. At 1920×1200 they take 3.0 ms (All 5.3 ms, 1/3 2.6 ms). A still test picture on mains power; a game that
 fills the GPU itself can make them longer.

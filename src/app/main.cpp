@@ -4,7 +4,6 @@
 #include "../layer/input.hpp"
 #include "../layer/lsfg.hpp"
 #include "../layer/profile.hpp"
-#include "../layer/share.hpp"
 #include <algorithm>
 #include <cmath>
 #include <functional>
@@ -429,11 +428,8 @@ private:
                 p[n]->setToolTip(QString("%1%2×%3").arg(n == 4 ? "Ultra Performance\n" : "").arg(w).arg(h)); if (n == s_.quality) fovea_->setEnabled(f);
             }
         }
-        const auto shares = share_->findChildren<QPushButton*>(); const bool motion = !s_.motion_image.empty() && s_.game_motion;   // found in this game before
-        for (int n : {3, 4}) {
-            shares[n - 1]->setEnabled(motion);
-            shares[n - 1]->setToolTip(motion ? QString("Runs from %1 fps, else the next one down.").arg(amdnr::kShareFps[n]) : QString("Needs the game's motion data, and %1 fps.").arg(amdnr::kShareFps[n]));
-        }
+        const auto shares = share_->findChildren<QPushButton*>(); const bool sparse = !s_.motion_image.empty();   // found in this game before
+        for (int n : {2, 3}) { shares[n]->setEnabled(sparse); shares[n]->setToolTip(!sparse ? "Needs the game's motion data." : n == 2 ? "Best from about 60 fps." : "Best from about 120 fps, and with Game motion on."); }
         for (QWidget* w : passes_) w->setEnabled(s_.passes > 1);
         const bool can = fg_.look_problem().empty(), by_fg = can && s_.fg && s_.fg_auto;   // Auto sets the limit itself
         limit_->setEnabled(!by_fg && !s_.smooth); smooth_->setEnabled(!by_fg); custom_row_->setEnabled(!by_fg);

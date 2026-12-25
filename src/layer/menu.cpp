@@ -65,7 +65,7 @@ static bool pill(const char* label, bool on, ImVec2 size, float k, ImU32 fill = 
     return hit;
 }
 // A row of pills filling the width; each gets its text's width and an equal part of what is left.
-static int pills(const char* const* names, int n, int on, float k, const bool* live = nullptr) {   // live: which can be chosen, all if null
+static int pills(const char* const* names, int n, int on, float k, const bool* live = nullptr, const char* const* tips = nullptr) {   // live: which can be chosen, all if null; tips: one each
     const float gap = 6 * k, room = ImGui::GetContentRegionAvail().x - gap * float(n - 1);
     float need = 0;
     for (int i = 0; i < n; ++i) need += ImGui::CalcTextSize(names[i]).x + 28 * k;
@@ -79,6 +79,7 @@ static int pills(const char* const* names, int n, int on, float k, const bool* l
         if (live) ImGui::BeginDisabled(!live[i]);
         if (pill(names[i], i == on, ImVec2(std::floor(at) - x0, 38 * k), k)) hit = i;
         if (live) ImGui::EndDisabled();
+        if (tips) tip(tips[i], k);
         at += gap;
     }
     return hit;
@@ -355,12 +356,13 @@ void Menu::window(const MenuInfo& i, Settings& s) {
         space(8);
         {
             static const char* const kShares[4] = {"All", "1/2", "1/3", "1/4"};
+            const bool live[4] = {true, true, i.sparse, i.sparse}; static constexpr const char* kNeeds = "Needs the game's motion data.";
+            const char* const kTips[4] = {"The whole network runs each frame.", "Half the network runs each frame. Nearly halves the cost.", i.sparse ? "Best from about 60 fps." : kNeeds,
+                                          i.sparse ? "Best from about 120 fps, and with Game motion on." : kNeeds};
             const float y0 = ImGui::GetCursorPosY();
             ImGui::SetCursorPosY(y0 + (38 * k - ImGui::GetTextLineHeight()) / 2); text(kText, "Per frame");
             ImGui::SetCursorPos(ImVec2(130 * k, y0));
-            if (const int hit = pills(kShares, 4, s.spread - 1, k, i.share + 1); hit >= 0 && hit != s.spread - 1) { s.spread = hit + 1; changed(); }
-            tip("How much of the network runs each frame. Less costs less, and its light follows the game a few frames later.", k);
-            if (!i.share_why.empty()) muted(i.share_why.c_str(), small);
+            if (const int hit = pills(kShares, 4, i.spread - 1, k, live, kTips); hit >= 0 && hit != i.spread - 1) { s.spread = hit + 1; changed(); }
         }
         ImGui::BeginDisabled(!i.levels[s.quality].fovea);
         if (switch_row("Foveated", "foveated", &s.foveated, full, k, "Full detail in the middle, a little coarser towards the edges.")) changed();

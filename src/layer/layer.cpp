@@ -28,7 +28,6 @@ typedef unsigned long XWindow;
 #include "menu.hpp"
 #include "pacer.hpp"
 #include "probe.hpp"
-#include "share.hpp"
 
 using namespace amdnr;
 
@@ -82,7 +81,7 @@ struct Device {
     Network failed;           // the request that did not work: not tried again until it changes
     std::chrono::steady_clock::time_point last{};
 
-    ShareGate share; bool played = false;   // played: its file has this start's time
+    int spread = 0; bool played = false;   // the schedule last logged; its file has this start's time
     std::shared_ptr<Probe> probe;   // null unless asked for (probe.hpp)
     Expand expand; bool expand_failed = false, expand_repace = false; int expand_missed = 0;   // Auto HDR
     PFN_vkSetHdrMetadataEXT SetHdrMetadataEXT = nullptr; float told_peak = 0;
@@ -368,6 +367,9 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice phys, const VkDevic
     return r;
 }
 
+// The schedule that runs: the one chosen, at any frame rate. 1/3 and 1/4 need the game's motion data; without it, or once it is lost, 1/2
+static bool sparse(Device& d) { return d.probe && Probe::on() && d.probe->status().motion; }
+static int shares(Device& d) { return sparse(d) ? d.settings.spread : std::min(d.settings.spread, 2); }
 void free_swapchain(Device& d, Swapchain& s) {
     for (Slot& x : s.slots) {
         if (x.pending) { d.WaitForFences(d.handle, 1, &x.fence, VK_TRUE, UINT64_MAX); if (d.probe) d.probe->done(x.fence); }
@@ -653,9 +655,7 @@ bool process(Device& d, Swapchain& s, uint32_t index, VkQueue q, uint32_t family
                 }
                 std::copy(levels, levels + 5, i.levels);
             }
-            d.share.step(dt, i.motion && d.settings.game_motion && d.probe->status().motion_used >= 1);
-            for (int q = 3; q <= 4; ++q) i.share[q] = d.share.may(q);
-            i.share_why = i.motion && !d.settings.game_motion ? "1/3 and 1/4 need Game motion on, under Look, Advanced." : d.share.why();
+            i.spread = shares(d); i.sparse = sparse(d);
             menu = d.menu.frame(in, i, d.settings, dt);
         }
     }
@@ -694,7 +694,8 @@ bool process(Device& d, Swapchain& s, uint32_t index, VkQueue q, uint32_t family
         barrier(d, x.cmd, s.kept, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
     }
     if (run) {
-        const AmdnrControls k{d.settings.strength, light.white, d.settings.steady ? 1.0f : 0.0f, uint32_t(d.share.use(d.settings.spread)), d.settings.pass2_strength, d.settings.pass2_colours ? 1.0f : 0.0f}; amdnr_set_controls(d.now.ctx, &k);
+        if (const int n = shares(d); d.spread != n) { d.spread = n; LOG("per frame: %s", d.spread == 1 ? "all" : d.spread == 2 ? "1/2" : d.spread == 3 ? "1/3" : "1/4"); }
+        const AmdnrControls k{d.settings.strength, light.white, d.settings.steady ? 1.0f : 0.0f, uint32_t(d.spread), d.settings.pass2_strength, d.settings.pass2_colours ? 1.0f : 0.0f}; amdnr_set_controls(d.now.ctx, &k);
         const AmdnrLook look{AmdnrStyle(d.settings.style), d.settings.light, d.settings.detail, d.settings.skin, d.settings.colour}; amdnr_set_look(d.now.ctx, &look);
         amdnr_set_hud(d.now.ctx, d.settings.hud); amdnr_set_sharpen(d.now.ctx, d.settings.sharpen);
         const bool guided = d.probe && Probe::on() && s.handle == d.menu_on;

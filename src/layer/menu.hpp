@@ -23,7 +23,7 @@ struct MenuInfo {              // what the layer tells the menu each frame
     float work_ms = 0, gpu_busy = 0, missed = 0;   // the pacer's numbers: a frame's need, and shares 0..1
     struct Level { uint32_t w = 0, h = 0; bool fovea = true; } levels[5];   // each quality's work size on this screen, and whether Foveated does anything for it
     bool game_data = false, depth = false, motion = false, carried = false;   // asked for (EVERLIT_GAME_DATA=1); found and trusted; the network's light is carried between frames, which both work on
-    bool share[5] = {true, true, true, false, false}; std::string share_why;   // which of 1/2 to 1/4 per frame may run, by their number, and what the others need
+    int spread = 2; bool sparse = false;   // the schedule that runs; 1/3 and 1/4 can be chosen: the game has motion data
     std::string problem;       // why it is not running
 };
 

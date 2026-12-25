@@ -108,7 +108,7 @@ inline constexpr bool kAutoFg = false;
 struct Settings {
     // A new game starts with NR off: the player turns it on, and that is kept for the game
     bool enabled = true, on = false, steady = true, foveated = true, hud = false;
-    int spread = 2;   // the frames a run of the network is spread over: 1 to 4; 3 and 4 only while they look good enough (share.hpp)
+    int spread = 2;   // the frames a run of the network is spread over: 1 to 4. 3 and 4 need the game's motion data
     int quality = 3;
     int passes = 1; bool pass2_performance = false; float pass2_strength = 0.8f; bool pass2_colours = true;   // the further passes
     float strength = 1.0f, paper_white = 203.0f;
