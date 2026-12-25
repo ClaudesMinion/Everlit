@@ -791,3 +791,55 @@ crawl more**, and for a third of Picture's visible effect.
 The network pales everything about this much, not bright things more, and Auto HDR adds nothing to it. But a flame's (255, 208, 85) becomes (255, 209, 117), which can be seen. A
 guard is there and **off**: `EVERLIT_KEEP_LIGHTS=1` fades the colour part of the change between 80 and 97 % brightness and keeps its light (`ColourLimit`'s second bit in
 `amdnr_hdr.comp`). To be judged in a game: it would change the picture at default settings.
+
+## Leaving out blocks: drop (2026-12-25)
+
+`CC_SMALL_FP8` has 31 blocks, lmxxf's "Original" network 71: a smaller network, not the same one at a smaller size (1 to 2 blocks where the large one has 4 to 8; both have
+8 ViT blocks). In the large network's numbering **42, 43 and 46 are not ViT blocks** but the 3rd, 4th and 7th of the 8 C512 decoder blocks (its ViT is 31 to 38). Ours has
+two of those, 20 and 21. So both were tried: by position in the ViT stage (13, 14, 17) and by kind (20, 21). In a separate copy, nothing of it is in the library. 2560x1600,
+whole network every frame, steady path. "Match" is the share of the full network's change **at the same size** that is kept, over 6 pictures cut from Tomb Raider / 6 from
+The Witcher, Gears and RDR (enlarged). The two sets of 16 from 2026-12-24 no longer exist, so these numbers do not compare with that table.
+
+| Left out | Performance size, saved of 5.45 ms | Match | Native, saved of 39.7 ms | Match |
+|---|---|---|---|---|
+| 13 | 0.1 | 73 / 82 % | 1.0 | 83 / 65 % |
+| 14 | 0.1 | 91 / 85 % | 0.8 | 85 / 63 % |
+| 17 | 0.2 | 85 / 82 % | 0.8 | 84 / 81 % |
+| 13, 14, 17 | 0.5 | 45 / 52 % | 2.3 | 58 / 44 % |
+| 20, 21 | 0.1 | 72 / 69 % | 0.8 | 75 / 70 % |
+| 12 to 18 | 1.2 | -26 / -26 % | | |
+
+The other single blocks at the Performance size: 11, 12 and 18 break the picture (-53 to 39 %), 15 and 16 cost 9 to 15 %, each for 0.1 to 0.2 ms.
+
+In the further passes only (Performance size, full strength; "match" is the share of what the further passes add):
+
+| Left out in passes 2 and 3 | 2 passes, 10.7 ms | Match | 3 passes, 16.3 ms | Match |
+|---|---|---|---|---|
+| 13, 14, 17 | -0.5 | 28 / 49 % | -1.2 | 33 / 44 % |
+| 20, 21 | -0.1 | 68 / 67 % | none | 66 / 66 % |
+| 12 to 18 (one must stay) | -1.3 | -45 / -37 % | -2.4 | -41 / -48 % |
+
+**Drop.** None is nearly free: the best single block costs 9 to 15 % of the change for 2 % of the time. A smaller size saves more for less, and so does Multi-Pass Performance.
+
+## Health probe (2026-12-25)
+
+`tests/health.hpp`: broken values, values over 1.5, the largest and the mean of the network's change; `BENCH_HEALTH=1 nr_bench`, `layer_test --health`, tests `health_*`. Not in
+games. Today: 0 broken and 0 over 1.5 on six pictures at 832x528 to 1920x1200 (one of them pure noise), largest 0.33, mean 0.008 to 0.029; in the window SDR 0.39, HDR10 0.15,
+scRGB 0.47. A test fails on any broken value or more than 0.01 % over 1.5.
+
+## GPU memory of a network (2026-12-25)
+
+MB, counted at every allocation, 2560x1600; the test's own copies are left out.
+
+| | Weights | Working buffers | Network's images, noise | Our images | All |
+|---|---|---|---|---|---|
+| Performance | 372 | 126 | 20 | 79 | 597 |
+| Performance, 3 passes | 1117 | 378 | 27 | 131 | 1653 |
+| Native | 374 | 920 | 48 | 409 | 1751 |
+| Native, 3 passes | 1122 | 2760 | 110 | 817 | 4809 |
+
+- **Noise**: a table is part of it, but 3.8 MB (Native 33 MB): lmxxf's 200 MB does not apply. Computing it each frame costs time to save next to nothing.
+- **Sharing buffers between blocks**: the engine does it already, 43 MB instead of 201 (Native 320 instead of 1610), before the FP16 copy, which triples both.
+- **What would save memory**: the passes run one after the other with the same weights, yet each holds its own. One set of weights saves 745 MB with 3 passes, one set of
+  working buffers another 252 MB (Native 1840), and the output would stay the same to the bit. The engine can already hand working buffers to another network; weights need a
+  small change in how a network is built. With one pass nothing is saved. Not done: to be decided.

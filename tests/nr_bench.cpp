@@ -9,12 +9,14 @@
 // BENCH_COMPOSE="<full.rgba8> <W> <H> <dir>": after BENCH_OUT, the composition stage (upstream wilsjo2_resolve.comp,
 // SDR passthrough as a game's SDR frame gets it) puts the network's answer onto the full W x H frame in each
 // enlargement mode, written as <dir>/<mode>.rgba8. Needs BENCH_W2 = the wilsjo2 shader folder.
+// BENCH_HEALTH=1: broken and far too large values of the network's change on a fresh frame (health.hpp); exit 3 if there are any too many.
 // BENCH_INTERVAL=N (N>=2) runs the temporal path (record_engine, zero motion) at cadence N, so frames
 // that run the network (NR_FULL) and frames that reuse its edit (NR_REUSE) show up as two clusters.
 // Adapted from upstream linux/test/run_frame.cpp.
 #include "nr_runtime.hpp"
 #include "nrvk.hpp"
 #include "nr_wilsjo2.hpp"
+#include "health.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -232,6 +234,19 @@ int main(int argc, char** argv) try {
                     (unsigned long long)tc.full, (unsigned long long)tc.reconstructed);
     }
     std::printf("wall_ms p50 %.2f (submit+wait per frame)\n", pct(wall, .5));
+    if (std::getenv("BENCH_HEALTH")) {
+        ctx.upload(image, half.data(), half.size() * 2);
+        pass();
+        std::vector<uint16_t> got(half.size()); ctx.download(image, got.data(), got.size() * 2);
+        const auto value = [](uint16_t h) {
+            const int e = (h >> 10) & 0x1F, m = h & 0x3FF;
+            const float f = e == 31 ? (m ? NAN : INFINITY) : e == 0 ? std::ldexp(float(m), -24) : std::ldexp(float(m | 0x400), e - 25);
+            return h & 0x8000 ? -f : f;
+        };
+        Health health; for (size_t i = 0; i < got.size(); ++i) if (i % 4 < 3) health.add(value(half[i]), value(got[i]));
+        health.print("network");
+        if (!Health::works() || !health.good()) return 3;
+    }
     if (const char* out = std::getenv("BENCH_OUT")) {
         if (engine) throw std::runtime_error("BENCH_OUT is for single-frame runs (no BENCH_INTERVAL)");
         ctx.upload(image, half.data(), half.size() * 2);

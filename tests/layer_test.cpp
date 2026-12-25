@@ -1,11 +1,12 @@
 // layer_test: a game stand-in. Shows a picture through a real swapchain and reads back what was presented.
-//   layer_test <in.rgba8> <W> <H> [--space sdr|srgb|pq|scrgb] [--frames N] [--shot FRAME out.rgba8]... [--recreate FRAME] [--from sdr|pq] [--api 1.0] [--immediate] [--warm SECONDS] [--cpu MS FROM TO] [--spikes S] [--cap FPS [--grid]]
+//   layer_test <in.rgba8> <W> <H> [--space sdr|srgb|pq|scrgb] [--frames N] [--shot FRAME out.rgba8]... [--recreate FRAME] [--from sdr|pq] [--api 1.0] [--immediate] [--warm SECONDS] [--health: the shots' change is sane] [--cpu MS FROM TO] [--spikes S] [--cap FPS [--grid]]
 // --spikes: that work uneven (spread S, one frame in 50 40 % longer). --cap: the game's own frame limit, from frame to frame or on a grid.
 // --cpu: that much more work on the CPU in every frame from FROM up to TO.
 // --from: opens in that space and goes over to --space at --recreate, as a game does that turns HDR on after its first pictures.
 // Knows nothing of the layer: run it with EVERLIT=1 and the layer's manifest on the loader's path. In HDR the shot is
 // tone-mapped back (paper white 203) so it can be looked at. GLFW_PLATFORM: EVERLIT_X11=1 asks for X11.
 #define GLFW_INCLUDE_VULKAN
+#include "health.hpp"
 #include <GLFW/glfw3.h>
 #include <algorithm>
 #include <chrono>
@@ -29,10 +30,10 @@ static uint16_t half(float f) { uint32_t x; std::memcpy(&x, &f, 4); const int e 
 static double unhalf(uint16_t h) { const int e = h >> 10 & 31, m = h & 1023; const double f = e ? std::ldexp(m | 1024, e - 25) : std::ldexp(m, -24); return h & 0x8000 ? -f : f; }
 int main(int argc, char** argv) {
     if (argc < 4) return 2;
-    const uint32_t W = atoi(argv[2]), H = atoi(argv[3]); std::string space = "sdr", from; double warm = 0, cpu = 0; int cpu_from = 0, cpu_to = 1 << 30; double cap = 0, spikes = 0; bool grid = false; int frames = 120, recreate = -1; VkPresentModeKHR mode = VK_PRESENT_MODE_FIFO_KHR; uint32_t api = VK_API_VERSION_1_3; std::map<int, std::string> shots;
+    const uint32_t W = atoi(argv[2]), H = atoi(argv[3]); std::string space = "sdr", from; double warm = 0, cpu = 0; int cpu_from = 0, cpu_to = 1 << 30; double cap = 0, spikes = 0; bool grid = false, health = false, bad = false; int frames = 120, recreate = -1; VkPresentModeKHR mode = VK_PRESENT_MODE_FIFO_KHR; uint32_t api = VK_API_VERSION_1_3; std::map<int, std::string> shots;
     for (int i = 4; i < argc; ++i) {
         const std::string a = argv[i];
-        if (a == "--cap") cap = atof(argv[++i]); else if (a == "--grid") grid = true; else if (a == "--spikes") spikes = atof(argv[++i]); else if (a == "--cpu") { cpu = atof(argv[++i]); cpu_from = atoi(argv[++i]); cpu_to = atoi(argv[++i]); } else if (a == "--space") space = argv[++i]; else if (a == "--from") from = argv[++i]; else if (a == "--frames") frames = atoi(argv[++i]); else if (a == "--recreate") recreate = atoi(argv[++i]);
+        if (a == "--health") health = true; else if (a == "--cap") cap = atof(argv[++i]); else if (a == "--grid") grid = true; else if (a == "--spikes") spikes = atof(argv[++i]); else if (a == "--cpu") { cpu = atof(argv[++i]); cpu_from = atoi(argv[++i]); cpu_to = atoi(argv[++i]); } else if (a == "--space") space = argv[++i]; else if (a == "--from") from = argv[++i]; else if (a == "--frames") frames = atoi(argv[++i]); else if (a == "--recreate") recreate = atoi(argv[++i]);
         else if (a == "--warm") warm = atof(argv[++i]); else if (a == "--immediate") mode = VK_PRESENT_MODE_IMMEDIATE_KHR; else if (a == "--api") { ++i; api = VK_API_VERSION_1_0; } else if (a == "--shot") { const int f = atoi(argv[++i]); shots[f] = argv[++i]; }
     }
     std::ifstream file(argv[1], std::ios::binary); const std::vector<uint8_t> in((std::istreambuf_iterator<char>(file)), {}); if (in.size() != size_t(W) * H * 4) return 2;
@@ -110,6 +111,13 @@ int main(int argc, char** argv) {
                     l[0] = 1.660491 * a - .5876411 * b - .0728499 * c; l[1] = -.1245505 * a + 1.1328999 * b - .0083494 * c; l[2] = -.0181508 * a - .1005789 * b + 1.1187297 * c; }
                 else if (sc) { uint16_t h[3]; std::memcpy(h, m + 8 * p, 6); for (int k = 0; k < 3; ++k) l[k] = 80 * unhalf(h[k]); }
                 if (pq || sc) for (int k = 0; k < 3; ++k) o[4 * p + k] = uint8_t(std::lround(255 * enc(l[k] / 203))); else for (int k = 0; k < 3; ++k) o[4 * p + k] = m[4 * p + 2 - k]; }
+            if (health) {   // the shown picture against the one handed over, in its own encoding (scRGB: white is 1); an 8-bit format cannot hold a broken value
+                Health h; for (size_t p = 0; p < px; ++p) for (int k = 0; k < 3; ++k) {
+                    if (sc) { uint16_t a, b; std::memcpy(&a, &data[8 * p + 2 * size_t(k)], 2); std::memcpy(&b, m + 8 * p + 2 * k, 2); h.add((b >> 10 & 31) == 31 ? 0.0f : float(unhalf(a) / 2.5375), (b >> 10 & 31) == 31 ? INFINITY : float(unhalf(b) / 2.5375)); }
+                    else if (pq) { uint32_t a, b; std::memcpy(&a, &data[4 * p], 4); std::memcpy(&b, m + 4 * p, 4); h.add(float(a >> 10 * k & 1023) / 1023.0f, float(b >> 10 * k & 1023) / 1023.0f); }
+                    else h.add(float(data[4 * p + size_t(k)]) / 255.0f, float(m[4 * p + size_t(k)]) / 255.0f); }
+                h.print(space.c_str()); bad |= !h.good();
+            }
             std::ofstream(w->second, std::ios::binary).write(reinterpret_cast<const char*>(o.data()), std::streamsize(o.size())); want.erase(w); ++shown;
         }
         vkBeginCommandBuffer(cmd, &cb); bar(im[i], VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL); vkCmdCopyBufferToImage(cmd, buf[0], im[i], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bc); bar(im[i], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR); vkEndCommandBuffer(cmd); CK(submit(true, i));
@@ -123,5 +131,5 @@ int main(int argc, char** argv) {
     std::printf("%s: %d frames, %.2f ms mean, 1st to 99th percentile %.2f to %.2f, %.1f ms longest, %d of %zu shots\n", space.c_str(), frames, std::chrono::duration<double, std::milli>(t0 - start).count() / frames, at(.01), at(.99), longest, shown, shots.size());
     vkDeviceWaitIdle(dev); vkDestroySwapchainKHR(dev, swap, nullptr); for (int i = 0; i < 2; ++i) { vkDestroyBuffer(dev, buf[i], nullptr); vkFreeMemory(dev, mem[i], nullptr); } for (auto s : done) vkDestroySemaphore(dev, s, nullptr); vkDestroyFence(dev, fence, nullptr); vkDestroyCommandPool(dev, pool, nullptr);
     vkDestroyDevice(dev, nullptr); vkDestroySurfaceKHR(inst, surf, nullptr); vkDestroyInstance(inst, nullptr); glfwDestroyWindow(win); glfwTerminate();
-    return shown == int(shots.size()) ? 0 : 1;
+    return shown == int(shots.size()) && !bad ? 0 : 1;
 }

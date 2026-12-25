@@ -302,6 +302,12 @@ foreach(case "balanced;f16" "native;f16" "fast;srgb8" "high;bgra8" "faster;f16" 
 endforeach()
 add_test(NAME golden_frame COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/golden_check.py ${CMAKE_BINARY_DIR} ${AMDNR_TEST_IN} 1920 1200 ${AMDNR_ROOT})
 set_tests_properties(golden_frame PROPERTIES FIXTURES_REQUIRED input TIMEOUT 900 RUN_SERIAL ON)
+foreach(size "1920;1200" "832;528")   # no broken values in the network's change, and next to none over 1.5
+  list(GET size 0 w)
+  list(GET size 1 h)
+  add_test(NAME health_${w}x${h} COMMAND bash -c "python3 -c \"from PIL import Image; open('${CMAKE_BINARY_DIR}/health_${w}.rgba8', 'wb').write(Image.frombytes('RGBA', (1920, 1200), open('${AMDNR_TEST_IN}', 'rb').read()).resize((${w}, ${h}), Image.BOX).tobytes())\" && BENCH_HEALTH=1 $<TARGET_FILE:nr_bench> ${AMDNR_ROOT} ${CMAKE_BINARY_DIR}/health_${w}.rgba8 ${w} ${h} 1")
+  set_tests_properties(health_${w}x${h} PROPERTIES FIXTURES_REQUIRED input TIMEOUT 120 RUN_SERIAL ON)
+endforeach()
 foreach(case "pq;balanced" "pq;native" "pq2;balanced" "scrgb;balanced" "scrgb;native")
   list(GET case 0 space)
   list(GET case 1 preset)
