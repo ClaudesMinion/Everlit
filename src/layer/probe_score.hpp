@@ -15,6 +15,8 @@ struct DepthScore {
     bool alive = false, scored = false;   // not one flat value; the picture and it had edges to compare
     float score = 0;    // how much more often than by chance its steps lie on the picture's edges: 0 as chance has it, 1 always
     float plane = 0;    // the share of it that is made of planes, as real depth is and a picture's brightness is not
+    float mid = 0;      // the middle value: nearly all of a scene lies at the far end of a depth buffer
+    bool distance = false;   // it reads best as the distance itself, not as a depth buffer
     float lean = 0;     // the bottom of the screen less the top: above 0 near is the high end
     bool pass(bool typed) const { return score >= kDepthLine && (typed || plane >= kPlaneLine); }   // typed: made in a depth format
 };
@@ -25,7 +27,7 @@ inline DepthScore score_depth(const std::vector<Cell>& c, int w, int h, bool typ
     s = v; std::sort(s.begin(), s.end());
     size_t run = 1, most = 1; for (size_t i = 1; i < n; ++i) { run = s[i] == s[i - 1] ? run + 1 : 1; most = std::max(most, run); }
     if (most > n * 98 / 100 || s[n - 1 - n / 100] == s[n / 100]) return out;
-    out.alive = true;
+    out.alive = true; out.mid = s[n / 2];
     double top = 0, low = 0; for (int y = 0; y < h / 4; ++y) for (int x = 0; x < w; ++x) { top += v[size_t(y) * w + x]; low += v[size_t(h - 1 - y) * w + x]; }
     out.lean = float((low - top) / (std::fabs(low) + std::fabs(top) + 1e-12));
 
@@ -58,7 +60,7 @@ inline DepthScore score_depth(const std::vector<Cell>& c, int w, int h, bool typ
         if (!k) continue;
         chance /= float(k); out.scored = true;
         const float score = (hit - chance) / std::max(1 - chance, 0.05f);
-        if (typed ? score > out.score : plane + score > out.plane + out.score) { out.score = std::max(score, 0.f); out.plane = plane; }
+        if (typed ? score > out.score : plane + score > out.plane + out.score) { out.score = std::max(score, 0.f); out.plane = plane; out.distance = form == 2; }
     }
     return out;
 }

@@ -4,7 +4,7 @@
 B=$1; T=$(mktemp -d); trap 'rm -rf "$T"' EXIT; export B T
 one() {   # name, what the last line has to hold, what it must not, probe_test's arguments
   local D=$T/$1 name=$1 yes=$2 no=$3; shift 3; mkdir -p "$D/man" "$D/everlit/games"; cp "$B/layer/everlit_layer.json" "$D/man/"
-  printf 'enabled = true\nnr = true\nquality = "faster"\n' > "$D/everlit/games/probe_test.toml"
+  printf 'enabled = true\nnr = true\nquality = "faster"\n%b' "$KNOWN" > "$D/everlit/games/probe_test.toml"
   env EVERLIT=1 EVERLIT_GAME_DATA=1 EVERLIT_GAME_DATA_LOG="$D/log" XDG_CONFIG_HOME="$D" VK_IMPLICIT_LAYER_PATH="$D/man" \
     VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation VK_LAYER_VALIDATE_SYNC=true VK_VALIDATION_VALIDATE_SYNC=true "$B/probe_test" --size 960 600 --frames 420 "$@" > "$D/out" 2>&1
   local r=$? last; [ $r = 77 ] && return 77
@@ -22,5 +22,10 @@ for p in "${pids[@]}"; do wait "$p" || bad=1; done; pids=()
 one wrong_ones 'depth n=3 locks=0.*motion n=3 locks=0' 'LOCKED' --no-real & pids+=($!)
 one lost 'depth n=3 locks=1 lost=1.*motion n=3 locks=1 lost=1' 'LOCKED' --drop 320 & pids+=($!)
 for p in "${pids[@]}"; do wait "$p" || bad=1; done; pids=()
+# found the last time: in use long before 60 frames are scored, and gone on the spot when it stops being true
+KNOWN='depth_image = "D32F 1.000"\nmotion_image = "RG16F 1.000"\n'
+one again 'in use depth=1.00 motion=1.00' '' --frames 160 & pids+=($!)
+one again_lost 'lost=1.*lost=1.*in use depth=0.00 motion=0.00' 'LOCKED' --drop 200 & pids+=($!)
+for p in "${pids[@]}"; do wait "$p" || bad=1; done; pids=(); KNOWN=
 one churn "$real" '' --churn --depth d32s8 --via pass || bad=1
 exit $bad

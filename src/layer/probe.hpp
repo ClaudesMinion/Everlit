@@ -1,8 +1,10 @@
 // The game data probe, EVERLIT_GAME_DATA=1: which of the images a game makes are its depth and its motion? Follows the state of those
-// that could be, reads a few of them at present and compares them with the picture. Shows nothing and changes nothing on screen.
+// that could be, reads a few of them at present and compares them with the picture; the ones it is sure of go to the network's carry step
+// and enlargement (Edge guard, Game motion).
 // Without the variable no function here is hooked and nothing runs.
 #pragma once
 #include <memory>
+#include <string>
 #include <vector>
 #include <vulkan/vulkan.h>
 #include "amdnr_vk.h"
@@ -23,6 +25,15 @@ public:
     bool wants(VkExtent2D screen);   // a frame of ours is needed even where nothing else is to be done
     void picture(VkCommandBuffer cmd, VkImage image, VkFormat format, VkExtent2D screen, VkQueue q, uint32_t family, VkFence fence);   // in PRESENT_SRC, as the game left it
     void compare(VkCommandBuffer cmd, const AmdnrMotion* ours);   // after the network's work
+    // The locked ones, ready to be read by the work recorded after this into `cmd`, and how far each is let in: 0 .. 1, so that nothing
+    // switches while the player looks. A null view: not this frame. give_back() after that work, before compare().
+    AmdnrGameData take(VkCommandBuffer cmd, VkQueue q, uint32_t family, VkFence fence);
+    void give_back(VkCommandBuffer cmd);
+    struct Status { bool depth = false, motion = false; float motion_used = 0; };   // motion_used: 0..1, while it fades in
+    Status status();                 // what is locked
+    // What was locked in this game before, "" for nothing: tried first, and sooner sure. remembered() gives what to keep for the next start
+    void remember(const std::string& depth, const std::string& motion);
+    std::string remembered(int kind);   // 0 depth, 1 motion
     void sent(bool ok);              // the command buffer went to the queue, or was thrown away
     void done(VkFence fence);        // signalled, before it is reset
     void presented();                // one frame: its time

@@ -856,3 +856,38 @@ MB, counted at every allocation, 2560x1600; the test's own copies are left out.
 
 Native, Quality (was High), Balanced, Performance (was Faster, the default), Ultra Performance (was Fastest). Fast is no longer offered; the engine's presets are as they were, and the
 work sizes identical to the build before on four screens, with Foveated on and off. Old files open at the matching level (Fast at Performance) and are rewritten on the next change.
+
+## Edge guard and Game motion (2026-12-25)
+
+Stages 2 and 3 of the probe: the game's depth and motion guide how the network's light is carried between its runs (`-DGUIDE=1` of `amdnr_reuse.comp`, `amdnr_guide.comp`).
+Off without `EVERLIT_GAME_DATA=1`; without data the output is the same to the bit, and the shader without `GUIDE` compiles to the same code as before. `guide_test`: a made-up
+scene with known depth and motion, Performance, 1920x1200, mean error against a whole run every frame (all / edges / places just uncovered):
+
+| 1/3 per frame, fast | Error | Reuse passes |
+|---|---|---|
+| Off | 1.501 / 2.439 / 3.558 | 0.45 ms |
+| Edge guard | 1.481 / 2.329 / 2.819 | 0.75 ms |
+| Game motion | 1.276 / 2.268 / 2.388 | 0.64 ms |
+| Both | 1.255 / 2.209 / 1.918 | 0.85 ms |
+
+Wrong vectors stay within 5 % of Off (the picture is checked against them). Only a made-up scene so far: real games are to be judged by play.
+
+## 1/3 and 1/4 per frame: from which frame rate (2026-12-25)
+
+1/4 is new. GPU time a frame at Performance, 1920x1200, without / with game data: 1/2 2.93 / 3.31 ms, 1/3 2.16 / 2.55, 1/4 1.77 / 2.18.
+The rule: 1/3 and 1/4 have to come close to 1/2 **at the same frame rate, both with game data**. The scene of `guide_test` at a camera's normal pace and at three times
+that, 24 frames each; how much larger the error over the whole picture is than that of 1/2, normal / fast:
+
+| fps | 1/3 | 1/4 |
+|---|---|---|
+| 30 | 8 / 26 % | 12 / 30 % |
+| 40 | 7 / 22 % | 11 / 33 % |
+| 50 | 7 / 15 % | 14 / 32 % |
+| **60** | **4 / 10 %** | 11 / 21 % |
+| 90 | 3 / 8 % | 6 / 12 % |
+| **120** | 3 / 7 % | **4 / 11 %** |
+| 165 | 5 / 3 % | 6 / 10 % |
+
+Limits: **60 fps for 1/3, 120 for 1/4** (`kShareFps`, `src/layer/share.hpp`), and the game's motion in use. A second counts by its middle frame, so one long frame is nothing;
+open after 3 seconds at the limit, closed after 8 seconds more than 10 % below it. Closed ones are greyed with what they need, the next one down runs, and the saved choice
+stays. All and 1/2 are always open.

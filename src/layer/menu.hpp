@@ -22,6 +22,8 @@ struct MenuInfo {              // what the layer tells the menu each frame
     bool by_fg = false;        // set by Auto FG
     float work_ms = 0, gpu_busy = 0, missed = 0;   // the pacer's numbers: a frame's need, and shares 0..1
     struct Level { uint32_t w = 0, h = 0; bool fovea = true; } levels[5];   // each quality's work size on this screen, and whether Foveated does anything for it
+    bool game_data = false, depth = false, motion = false, carried = false;   // asked for (EVERLIT_GAME_DATA=1); found and trusted; the network's light is carried between frames, which both work on
+    bool share[5] = {true, true, true, false, false}; std::string share_why;   // which of 1/2 to 1/4 per frame may run, by their number, and what the others need
     std::string problem;       // why it is not running
 };
 
@@ -52,6 +54,7 @@ private:
     bool ready_ = false, open_ = false, context_ = false;
     VkFormat format_ = VK_FORMAT_UNDEFINED; int space_ = 0; float scale_ = 0;
     bool custom_ = false;             // the limit is being chosen on the slider
+    bool advanced_ = false;           // the Look page shows its advanced rows
     int page_ = 0, bind_ = 0;         // bind_: 1 menu key, 2 on/off key being chosen
     float toast_ = 0, save_ = 0, saved_note_ = 0;
     bool save_fg_ = false, repace_ = false, hdr_was_ = false, fg_was_ = false, fg_seen_ = false;

@@ -23,7 +23,13 @@ layout(set = 0, binding = 6, std430) buffer Motion { vec4 mv[]; };     // blocks
 layout(set = 0, binding = 6, std430) buffer Packed { uvec4 packed_[]; };
 layout(push_constant) uniform C {
     uint pass_; int w; int h; uint now; uint then; uint which; uint from; float scale; float older; uint sdr; uint still; float keep; float step_; uint back; uint tone_now; uint tone_then; uint tone_last; uint flip; uint past;
+#ifdef GUIDE
+    uint tick; uint ages; uint depths; uint motions; float guard; float follow;   // ages: answer 0's, 1's, 8 bits each; bit n of the others: that of n frames ago is there
+#endif
 } c;
+#ifdef GUIDE
+layout(set = 0, binding = 11) uniform sampler2DArray guide;   // of the last frames (amdnr_guide.comp PASS 1)
+#endif
 const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
 const float E = 1.0 / 256.0;
 shared float part[8][8];
@@ -94,24 +100,120 @@ void sharp(uint which, vec2 q, vec2 size, out vec4 a, out vec3 r) {
 // what to hold of the last frame's, how far its level can be trusted, how well its light agrees, 8 bits each
 float pack3(vec3 v) { const vec3 q = round(clamp(v, 0.0, 1.0) * 255.0); return q.x * 65536.0 + q.y * 256.0 + q.z; }
 vec3 unpack3(float v) { const uint q = uint(v); return vec3(q >> 16, (q >> 8) & 255u, q & 255u) / 255.0; }
+#ifdef GUIDE
+// The game's own depth and motion, where there are any (amdnr_set_game_data). GUIDE is this shader once more, used only then
+int layer(uint age) { return int((c.tick + 8u - age) % 8u); }
+uint age_of(uint which) { return which == 2u ? 1u : (c.ages >> (8u * which)) & 255u; }
+bool deep(uint age) { return c.guard > 0.0 && age < 8u && (c.depths & 1u) != 0u && (c.depths >> age & 1u) != 0u; }
+vec2 here;   // this pixel's nearest and farthest distance, main()'s
+// 1: the same object as this pixel's, 1 - guard: another. Beside an edge a pixel is both, and a slope is no edge. Walking forward, a
+// surface was farther away `age` frames ago, near ones by a good part: only what was nearer then is held to the close line
+float same_as(vec2 r, uint age) {
+    const float t = 1.0 / (1.0 + 0.8 * float(age)), farther = (r.x - here.y) * t, nearer = (here.x - r.y) / (1.0 + 0.15 * float(age));
+    return 1.0 - c.guard * smoothstep(0.12, 0.35, max(max(farther, nearer), 0.0) - 2.0 * (here.y - here.x));
+}
+// Where p was at the frame answer `which` was made for, along the game's vectors of every frame since. False: one is missing.
+// one: the way there stays on one object: where it lands on another, that one moved differently (a surface that has just come into view)
+bool path(uint which, vec2 p, out vec2 m, out float one) {
+    m = vec2(0.0); one = 1.0; vec2 last = vec2(0.0); const uint n = age_of(which), all = (1u << n) - 1u;
+    if (c.follow <= 0.0 || n == 0u || n > 7u || (c.motions & all) != all) return false;
+    const ivec2 top = ivec2(c.w, c.h) - 1;
+    for (uint i = 0u; i <= n && i < 8u && (c.motions >> i & 1u) != 0u; ++i) {
+        const vec2 v = texelFetch(guide, ivec3(clamp(ivec2(floor(p + m)), ivec2(0), top), layer(i)), 0).zw;
+        if (i > 0u) one *= 1.0 - smoothstep(0.5, 1.5, length(v - last) - 0.15 * length(last));   // a camera's own speeding up is less than that
+        if (i < n) m += v;
+        last = v;
+    }
+    return true;
+}
+vec4 light_at(uint k, ivec2 q) { return k == 2u ? texelFetch(shown0, q, 0) : k == 0u ? texelFetch(light0, q, 0) : texelFetch(light1, q, 0); }
+vec4 rest_at(uint k, ivec2 q) { return k == 2u ? texelFetch(shown1, q, 0) : k == 0u ? texelFetch(rest0, q, 0) : texelFetch(rest1, q, 0); }
+// An edit between its pixels, of this pixel's object only. Returns how much of what is there is that object's
+float read(uint which, vec2 q, vec2 size, out vec4 a, out vec4 r) {
+    const uint n = age_of(which);
+    if (deep(n)) {
+        const vec4 lo = textureGather(guide, vec3(q / size, layer(n)), 0), hi = textureGather(guide, vec3(q / size, layer(n)), 1);
+        const vec4 s = vec4(same_as(vec2(lo.w, hi.w), n), same_as(vec2(lo.z, hi.z), n), same_as(vec2(lo.x, hi.x), n), same_as(vec2(lo.y, hi.y), n));   // rows, as below
+        if (min(min(s.x, s.y), min(s.z, s.w)) < 0.99) {
+            const vec2 g = q - 0.5; const ivec2 b = ivec2(floor(g)), top = ivec2(size) - 1; const vec2 f = g - vec2(b);
+            const vec4 w = s * vec4((1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y); const float sum = dot(w, vec4(1.0));
+            if (sum > 0.02) {
+                a = vec4(0.0); r = vec4(0.0);
+                for (int i = 0; i < 4; ++i) { const ivec2 t = clamp(b + ivec2(i & 1, i >> 1), ivec2(0), top); a += w[i] * light_at(which, t); r += w[i] * rest_at(which, t); }
+                a /= sum; r /= sum; return smoothstep(0.0, 0.25, sum);
+            }
+            a = light(which, q / size); r = rest(which, q / size); return sum;
+        }
+    }
+    a = light(which, q / size); r = rest(which, q / size); return 1.0;
+}
+bool whole(uint which, vec2 q) {   // all a cubic reading takes in is this pixel's object
+    const uint n = age_of(which); if (!deep(n)) return true;
+    float s = 1.0; for (int i = 0; i < 4; ++i) s = min(s, same_as(texelFetch(guide, ivec3(clamp(ivec2(floor(q + vec2((i & 1) * 3, (i >> 1) * 3) - 1.5)), ivec2(0), ivec2(c.w, c.h) - 1), layer(n)), 0).xy, n));
+    return s > 0.99;
+}
+#endif
 vec3 held;   // fetch(2)'s
 float fits_;  // how well the light agrees, the last fetch()'s
 float fetch(uint which, vec2 p, float l, out vec4 a, out vec3 r) {   // 2: the last frame's, a step of the way to answer `back`
     const vec2 size = vec2(c.w, c.h), g = p / 8.0 - 0.5; const ivec2 b = ivec2(floor(g)); const vec2 f = g - vec2(b);
     a = vec4(0.0); r = vec3(0.0); float sum = 0.0, sure = 0.0; float alike = 0.0; held = vec3(0.0); vec2 mean = vec2(0.0), least = vec2(1e9), most = vec2(-1e9);
+#ifdef GUIDE
+    vec4 ga = vec4(0.0); vec3 gr = vec3(0.0); float gk = 0.0, led = 0.0, one, seen = 1.0; vec2 gm;   // along the game's vectors, and how far to go by that
+    if ((which == 2u || c.still == 0u) && path(which, p, gm, one)) {
+        const vec2 q = p + gm; seen = mix(1.0, one, c.follow);   // hidden behind something else then: a likeness the search found is that thing's
+        if (all(greaterThanEqual(q, vec2(0.0))) && all(lessThanEqual(q, size))) {
+            vec4 y; const float part = read(which, q, size, ga, y); gr = y.rgb; const float d = l - y.w; gk = exp(-d * d * 8.0) * part * one;
+            float sound = 0.0; for (int i = 0; i < 4; ++i) { const ivec2 o = ivec2(i & 1, i >> 1); if (mv[block(which == 2u ? c.back : which, b + o)].z >= 0.0) sound += (o.x == 1 ? f.x : 1.0 - f.x) * (o.y == 1 ? f.y : 1.0 - f.y); }
+            gk *= sound; led = c.follow * smoothstep(0.2, 0.6, gk);
+            if (led > 0.0 && whole(which, q)) sharp(which, q, size, ga, gr);
+        }
+    }
+#endif
     for (int i = 0; i < 4; ++i) {
         const ivec2 o = ivec2(i & 1, i >> 1);
         const vec4 v = which != 2u && c.still != 0u ? vec4(0.0, 0.0, 0.0, 1.0) : mv[block(which == 2u ? c.back : which, b + o)];
         const vec2 m = v.xy * (which == 2u ? c.step_ : 1.0), q = p + m;
         const float s = (o.x == 1 ? f.x : 1.0 - f.x) * (o.y == 1 ? f.y : 1.0 - f.y);
         const float on = all(greaterThanEqual(q, vec2(0.0))) && all(lessThanEqual(q, size)) ? 1.0 : 0.0;
+#ifdef GUIDE
+        vec4 x = vec4(0.0), y = vec4(0.0); float part = 1.0; if (led < 1.0) part = read(which, q, size, x, y);
+        const float d = l - y.w, k = exp(-d * d * 8.0) * on * part, w = s * (k + 0.02 * max(part, 0.01));
+#else
         const vec4 x = light(which, q / size), y = rest(which, q / size);
         const float d = l - y.w, k = exp(-d * d * 8.0) * on, w = s * (k + 0.02);
-        if (which == 2u) held += s * unpack3(v.z); else alike += s * v.w;
+#endif
+#ifdef GUIDE
+        if (which == 2u) held += s * unpack3(v.z < 0.0 ? -v.z - 1.0 : v.z);
+#else
+        if (which == 2u) held += s * unpack3(v.z);
+#endif
+        else alike += s * v.w;
         a += w * x; r += w * y.rgb; sum += w; sure += s * k; mean += s * m; least = min(least, m); most = max(most, m);
     }
     a /= sum; r /= sum;
+#ifdef GUIDE
+    if (led < 1.0 && (which == 2u || c.still == 0u) && all(lessThan(most - least, vec2(0.75))) && whole(which, p + mean)) sharp(which, p + mean, size, a, r);
+    if (led >= 1.0) sure = 1.0;   // nothing below is needed
+#else
     if ((which == 2u || c.still == 0u) && all(lessThan(most - least, vec2(0.75)))) sharp(which, p + mean, size, a, r);   // one surface, one motion
+#endif
+#ifdef GUIDE
+    if (which != 2u && sure < 0.5 && led < 1.0) {   // uncovered since then: the light of the surroundings, without their detail; with depth, of what is as far away, near places first
+        vec4 x = vec4(0.0); vec3 y = vec3(0.0); float near = 0.0; const uint n = age_of(which);
+        const bool far = deep(n); const vec2 o = p + mean;
+        for (int ring = 0; ring < (far ? 4 : 1) && near < 0.5; ++ring) for (int i = 0; i < 8; ++i) {
+            if (ring == 0 && i >= 4) break;
+            const float t = float(12 << ring); const vec2 q = o + (i < 4 ? vec2((i & 1) * 2 - 1, (i >> 1) * 2 - 1) * t : vec2(i < 6 ? i * 2 - 9 : 0, i < 6 ? 0 : i * 2 - 13) * 1.4 * t);
+            if (ring > 0 && (any(lessThan(q, vec2(0.0))) || any(greaterThan(q, size)))) continue;
+            const vec2 u = clamp(q, vec2(0.5), size - 0.5); const float s = far ? max(same_as(texelFetch(guide, ivec3(ivec2(u), layer(n)), 0).xy, n), 0.001) : 1.0;
+            x += s * light(which, u / size); y += s * rest(which, u / size).rgb; near += s;
+        }
+        x /= near; y /= near;
+        const float k = 1.0 - 2.0 * sure;
+        a = mix(a, x, k); r = mix(r, y, k);
+    }
+#else
     if (which != 2u && sure < 0.5) {   // uncovered since then: the light of the surroundings, without their detail
         vec4 x = vec4(0.0); vec3 y = vec3(0.0);
         for (int i = 0; i < 4; ++i) {
@@ -121,6 +223,11 @@ float fetch(uint which, vec2 p, float l, out vec4 a, out vec3 r) {   // 2: the l
         const float k = 1.0 - 2.0 * sure;
         a = mix(a, x, k); r = mix(r, y, k);
     }
+#endif
+#ifdef GUIDE
+    if (led > 0.0) { a = mix(a, ga, led); r = mix(r, gr, led); sure = mix(sure, gk, led); }
+    sure *= max(seen, 0.02);
+#endif
     if (which == 2u) alike = held.z;
     if (alike < 0.99) {   // no more taken from a colour than is still there
         vec3 now = vec3(0.0);
@@ -166,6 +273,9 @@ void main() {
         for (int y = 0; y < 8; ++y) for (int x = 0; x < 8; ++x) mine[8 * y + x] = at2(c.now, o + ivec2(x, y));
         ivec2 d = ivec2(0); float best = cost(o, d);
         const ivec2 parent = id / 2, side = (id & 1) * 2 - 1;
+#ifdef GUIDE
+        vec2 lead = vec2(0.0); float one = 0.0, led = 0.0; if (path(c.which, vec2(id) * 8.0 + 4.0, lead, one)) { const ivec2 t = ivec2(round(lead * 0.5)); led = cost(o, t); if (led < best) { best = led; d = t; } }
+#endif
         for (int i = 0; i < 5; ++i) {
             const vec2 m = i < 4 ? mv[wideblock(parent + side * ivec2(i & 1, i >> 1))].xy : mv[block(c.from, id)].xy * c.scale;
             const ivec2 t = ivec2(round(m * 0.5));
@@ -185,6 +295,11 @@ void main() {
         const vec2 bend = vec2(x0 + x1, y0 + y1) - 2.0 * best;
         const vec2 fine = clamp(0.5 * vec2(x0 - x1, y0 - y1) / max(bend, vec2(1e-5)), -0.5, 0.5);
         const vec2 m = (vec2(d) + fine) * 2.0;
+#ifdef GUIDE
+        // The game's vector leads to another picture than the search found. Held to more where it says nothing moved: some games write vectors
+        // for some things only. By the picture, not by what the search found: in a clear sky that is any vector at all
+        const float astray = led > (dot(lead, lead) > 0.01 ? 2.5 * best + 0.02 : 1.5 * best + 0.004) ? -1.0 : 1.0;
+#endif
         const vec4 since = change(c.tone_then, id, m); const float mine_ = fit(since); float hold = 0.0;
         mv[plane(c.which, id)] = since;
         if (c.keep > 0.0 && c.back == c.which) {   // the last search of the frame: what to hold
@@ -198,7 +313,11 @@ void main() {
             mv[plane(3u + c.flip, id)] = vec4(mix(fits, good, k), 0.0, 0.0, 0.0);
             hold = pack3(vec3(k, fits * good, al));
         }
+#ifdef GUIDE
+        mv[block(c.which, id)] = vec4(m, astray < 0.0 ? -hold - 1.0 : hold, mine_);
+#else
         mv[block(c.which, id)] = vec4(m, hold, mine_);
+#endif
     } else if (c.pass_ == 4u) {
         if (any(greaterThanEqual(id, blocks()))) return;
         const vec2 size = vec2(c.w, c.h), at = (vec2(id) + 0.5) * 8.0;
@@ -224,6 +343,9 @@ void main() {
         if (on) {
         const float y = log2(dot(decode(texelFetch(proxy, id, 0).rgb), LUMA) + E);
         const vec2 p = vec2(id) + 0.5;
+#ifdef GUIDE
+        here = texelFetch(guide, ivec3(id, layer(0u)), 0).xy;
+#endif
         vec4 a; vec3 r; fetch(c.which, p, y, a, r); const float n1 = fits_;
         if (c.older > 0.0) {
             vec4 b; vec3 s; fetch(c.which ^ 1u, p, y, b, s);

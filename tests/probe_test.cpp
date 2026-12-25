@@ -1,9 +1,10 @@
 // probe_test: a game stand-in whose depth and motion are known, for the game data probe (src/layer/probe.cpp; probe_check.py judges).
 //   probe_test [--size W H] [--frames N] [--depth d32|d32s8|d16|r32] [--linear] [--via barrier|barrier2|pass|dynamic] [--motion uv|half|pixels] [--flip 0..3]
-//              [--clear] [--still] [--no-real] [--drop FRAME] [--churn] [--half]
+//              [--clear] [--still] [--no-real] [--drop FRAME] [--churn] [--half] [--shot FRAME FILE]
 // A camera slides and turns over a floor with boxes. Beside the real depth and motion there are images that are neither: the picture's
 // brightness, noise, vectors at random, one flat value. --clear: the depth is cleared before present. --no-real: only the wrong ones.
 // --drop: from that frame on the real ones hold noise. --churn: an image made and destroyed every frame. --half: depth and motion at half size.
+// --shot: the picture as it was last presented, with everything on it, RGBA8.
 #define GLFW_INCLUDE_VULKAN
 #include <GLFW/glfw3.h>
 #include <algorithm>
@@ -29,10 +30,10 @@ static Camera camera(int f, bool still) { const float t = still ? 0.f : float(f)
 static uint16_t half(float f) { uint32_t x; std::memcpy(&x, &f, 4); const int e = int(x >> 23 & 255) - 112; if (e <= 0) return uint16_t(x >> 16 & 0x8000); return uint16_t((x >> 16 & 0x8000) | uint32_t(e) << 10 | (x >> 13 & 1023)); }
 
 int main(int argc, char** argv) {
-    uint32_t W = 1280, H = 800; int frames = 200, flip = 0, drop = 1 << 30; bool clear = false, still = false, real = true, linear = false, churn = false, small = false; std::string depth = "d32", via = "barrier", motion = "uv";
+    uint32_t W = 1280, H = 800; int frames = 200, shot = 0, flip = 0, drop = 1 << 30; bool clear = false, still = false, real = true, linear = false, churn = false, small = false; std::string shot_to, depth = "d32", via = "barrier", motion = "uv";
     for (int i = 1; i < argc; ++i) { const std::string a = argv[i];
         if (a == "--size") { W = uint32_t(atoi(argv[++i])); H = uint32_t(atoi(argv[++i])); } else if (a == "--frames") frames = atoi(argv[++i]); else if (a == "--depth") depth = argv[++i]; else if (a == "--via") via = argv[++i]; else if (a == "--motion") motion = argv[++i];
-        else if (a == "--flip") flip = atoi(argv[++i]); else if (a == "--drop") drop = atoi(argv[++i]); else if (a == "--clear") clear = true; else if (a == "--still") still = true; else if (a == "--no-real") real = false; else if (a == "--linear") linear = true; else if (a == "--churn") churn = true; else if (a == "--half") small = true; else return 2; }
+        else if (a == "--shot") { shot = atoi(argv[++i]); shot_to = argv[++i]; } else if (a == "--flip") flip = atoi(argv[++i]); else if (a == "--drop") drop = atoi(argv[++i]); else if (a == "--clear") clear = true; else if (a == "--still") still = true; else if (a == "--no-real") real = false; else if (a == "--linear") linear = true; else if (a == "--churn") churn = true; else if (a == "--half") small = true; else return 2; }
     const uint32_t dw = small ? W / 2 : W, dh = small ? H / 2 : H;
     if (!glfwInit()) return 77;
     glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API); glfwWindowHint(GLFW_DECORATED, 0); glfwWindowHint(GLFW_SCALE_FRAMEBUFFER, 0);
@@ -55,9 +56,9 @@ int main(int argc, char** argv) {
     enum { kDepth, kMotion, kLuma, kNoise, kRandom, kFlat, kCount };
     std::vector<Image> im; im.push_back(make(df, dw, dh, db, depth != "r32")); im.push_back(make(VK_FORMAT_R16G16_SFLOAT, dw, dh, 4, false)); im.push_back(make(VK_FORMAT_R16_SFLOAT, W, H, 2, false)); im.push_back(make(VK_FORMAT_R16_UNORM, W, H, 2, false)); im.push_back(make(VK_FORMAT_R32G32_SFLOAT, W, H, 8, false)); im.push_back(make(VK_FORMAT_R16G16_SNORM, W, H, 4, false));
     VkDeviceSize total = VkDeviceSize(W) * H * 4; for (Image& i : im) { i.offset = total; total += VkDeviceSize(i.w) * i.h * i.bytes; total = (total + 15) & ~VkDeviceSize(15); }
-    VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO}; bi.size = total; bi.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT; VkBuffer buf; CK(vkCreateBuffer(dev, &bi, nullptr, &buf)); VkMemoryRequirements br; vkGetBufferMemoryRequirements(dev, buf, &br);
+    VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO}; bi.size = total; bi.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT; VkBuffer buf; CK(vkCreateBuffer(dev, &bi, nullptr, &buf)); VkMemoryRequirements br; vkGetBufferMemoryRequirements(dev, buf, &br);
     const VkDeviceMemory bm = memory(br, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT); CK(vkBindBufferMemory(dev, buf, bm, 0)); uint8_t* map; CK(vkMapMemory(dev, bm, 0, VK_WHOLE_SIZE, 0, reinterpret_cast<void**>(&map)));
-    VkSwapchainCreateInfoKHR sc{VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR}; sc.surface = surf; sc.minImageCount = 4; sc.imageFormat = VK_FORMAT_B8G8R8A8_UNORM; sc.imageExtent = {W, H}; sc.imageArrayLayers = 1; sc.imageUsage = VK_IMAGE_USAGE_TRANSFER_DST_BIT; sc.preTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR; sc.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR; sc.presentMode = VK_PRESENT_MODE_IMMEDIATE_KHR; sc.clipped = 1;
+    VkSwapchainCreateInfoKHR sc{VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR}; sc.surface = surf; sc.minImageCount = 4; sc.imageFormat = VK_FORMAT_B8G8R8A8_UNORM; sc.imageExtent = {W, H}; sc.imageArrayLayers = 1; sc.imageUsage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT; sc.preTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR; sc.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR; sc.presentMode = VK_PRESENT_MODE_IMMEDIATE_KHR; sc.clipped = 1;
     VkSwapchainKHR swap; CK(vkCreateSwapchainKHR(dev, &sc, nullptr, &swap)); vkGetSwapchainImagesKHR(dev, swap, &n, nullptr); std::vector<VkImage> si(n); vkGetSwapchainImagesKHR(dev, swap, &n, si.data());
     VkCommandPoolCreateInfo pi{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO}; pi.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT; VkCommandPool pool; CK(vkCreateCommandPool(dev, &pi, nullptr, &pool));
     VkCommandBufferAllocateInfo ca{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO}; ca.commandPool = pool; ca.commandBufferCount = 1; VkCommandBuffer cmd; CK(vkAllocateCommandBuffers(dev, &ca, &cmd));
@@ -107,6 +108,14 @@ int main(int argc, char** argv) {
     for (int f = 1; f <= frames && !glfwWindowShouldClose(win); ++f) {
         glfwPollEvents(); render(f);
         uint32_t i; CK(vkAcquireNextImageKHR(dev, swap, UINT64_MAX, VK_NULL_HANDLE, fence, &i)); vkWaitForFences(dev, 1, &fence, 1, UINT64_MAX); vkResetFences(dev, 1, &fence);
+        if (f == shot) {   // the image's last picture is still in it
+            CK(vkBeginCommandBuffer(cmd, &cb)); bar(si[i], VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, false);
+            VkBufferImageCopy c{}; c.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}; c.imageExtent = {W, H, 1}; vkCmdCopyImageToBuffer(cmd, si[i], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, buf, 1, &c);
+            bar(si[i], VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, false); CK(vkEndCommandBuffer(cmd));
+            VkSubmitInfo s{VK_STRUCTURE_TYPE_SUBMIT_INFO}; s.commandBufferCount = 1; s.pCommandBuffers = &cmd; CK(vkQueueSubmit(q, 1, &s, fence)); vkWaitForFences(dev, 1, &fence, 1, UINT64_MAX); vkResetFences(dev, 1, &fence);
+            if (FILE* o = std::fopen(shot_to.c_str(), "wb")) { for (size_t k = 0; k < size_t(W) * H; ++k) { const uint8_t px[4] = {map[4 * k + 2], map[4 * k + 1], map[4 * k], 255}; std::fwrite(px, 1, 4, o); } std::fclose(o); }
+            render(f);
+        }
         Image extra{}; if (churn) extra = make(VK_FORMAT_R16_SFLOAT, W, H, 2, false);
         CK(vkBeginCommandBuffer(cmd, &cb));
         const auto up = [&](Image& m) { VkBufferImageCopy c{}; c.bufferOffset = m.offset; c.imageSubresource = {VkImageAspectFlags(m.deep ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT), 0, 0, 1}; c.imageExtent = {m.w, m.h, 1}; const VkImageAspectFlags asp = c.imageSubresource.aspectMask | (m.format == VK_FORMAT_D32_SFLOAT_S8_UINT ? VK_IMAGE_ASPECT_STENCIL_BIT : 0);

@@ -113,7 +113,7 @@ target_link_libraries(nr_bench_int4 PRIVATE nr_upstream_core_int4)
 find_program(GLSLANG glslangValidator REQUIRED)
 file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/gen)
 set(AMDNR_HDR_SPV)
-foreach(pass 0 1 2)
+foreach(pass 0 1 2 3)
   set(out ${CMAKE_BINARY_DIR}/gen/amdnr_hdr${pass}_spv.h)
   add_custom_command(OUTPUT ${out}
     COMMAND ${GLSLANG} -V --target-env vulkan1.3 -DPASS=${pass} -I${UPSTREAM}/linux/shaders/wilsjo2 -I${UPSTREAM}/linux/shaders/rdna4/include --vn amdnr_hdr${pass}_spv -o ${out}
@@ -129,6 +129,17 @@ set(AMDNR_REUSE_SPV ${CMAKE_BINARY_DIR}/gen/amdnr_reuse_spv.h)
 add_custom_command(OUTPUT ${AMDNR_REUSE_SPV}
   COMMAND ${GLSLANG} -V --target-env vulkan1.3 --vn amdnr_reuse_spv -o ${AMDNR_REUSE_SPV} ${CMAKE_SOURCE_DIR}/src/shaders/amdnr_reuse.comp
   DEPENDS src/shaders/amdnr_reuse.comp)
+set(AMDNR_GUIDE_SPV ${CMAKE_BINARY_DIR}/gen/amdnr_reuse_guide_spv.h)
+add_custom_command(OUTPUT ${AMDNR_GUIDE_SPV}
+  COMMAND ${GLSLANG} -V --target-env vulkan1.3 -DGUIDE=1 --vn amdnr_reuse_guide_spv -o ${AMDNR_GUIDE_SPV} ${CMAKE_SOURCE_DIR}/src/shaders/amdnr_reuse.comp
+  DEPENDS src/shaders/amdnr_reuse.comp)
+foreach(pass 0 1)
+  set(out ${CMAKE_BINARY_DIR}/gen/amdnr_guide${pass}_spv.h)
+  add_custom_command(OUTPUT ${out}
+    COMMAND ${GLSLANG} -V --target-env vulkan1.3 -DPASS=${pass} --vn amdnr_guide${pass}_spv -o ${out} ${CMAKE_SOURCE_DIR}/src/shaders/amdnr_guide.comp
+    DEPENDS src/shaders/amdnr_guide.comp)
+  list(APPEND AMDNR_GUIDE_SPV ${out})
+endforeach()
 set(AMDNR_FOVEA_SPV)
 foreach(pass 0 1 2)
   set(out ${CMAKE_BINARY_DIR}/gen/amdnr_fovea${pass}_spv.h)
@@ -153,7 +164,7 @@ set(AMDNR_SHARPEN_SPV ${CMAKE_BINARY_DIR}/gen/amdnr_sharpen_spv.h)
 add_custom_command(OUTPUT ${AMDNR_SHARPEN_SPV}
   COMMAND ${GLSLANG} -V --target-env vulkan1.3 --vn amdnr_sharpen_spv -o ${AMDNR_SHARPEN_SPV} ${CMAKE_SOURCE_DIR}/src/shaders/amdnr_sharpen.comp
   DEPENDS src/shaders/amdnr_sharpen.comp)
-add_library(amdnr_vk_code OBJECT src/core/amdnr_vk.cpp ${AMDNR_SHARPEN_SPV} ${AMDNR_HUD_SPV} ${AMDNR_KEEP_SPV} ${AMDNR_HDR_SPV} ${AMDNR_STEADY_SPV} ${AMDNR_REUSE_SPV} ${AMDNR_FOVEA_SPV})
+add_library(amdnr_vk_code OBJECT src/core/amdnr_vk.cpp src/core/extent.cpp ${AMDNR_SHARPEN_SPV} ${AMDNR_HUD_SPV} ${AMDNR_KEEP_SPV} ${AMDNR_HDR_SPV} ${AMDNR_STEADY_SPV} ${AMDNR_REUSE_SPV} ${AMDNR_GUIDE_SPV} ${AMDNR_FOVEA_SPV})
 target_include_directories(amdnr_vk_code BEFORE PRIVATE ${CORE} ${CMAKE_BINARY_DIR}/gen ${CMAKE_SOURCE_DIR}/include)
 target_link_libraries(amdnr_vk_code PRIVATE nr_upstream_core_int4)
 set_target_properties(amdnr_vk_code PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
@@ -229,6 +240,11 @@ target_link_options(amdnr_layer PRIVATE ${AMDNR_WRAPS} -Wl,--exclude-libs,ALL -W
 set(AMDNR_LAYER_LIBRARY ${CMAKE_BINARY_DIR}/libVkLayer_everlit.so)
 configure_file(src/layer/everlit_layer.json.in ${CMAKE_BINARY_DIR}/layer/everlit_layer.json @ONLY)
 
+# What the tests share with the layer beyond headers: the keys' names, and what the desktop says of its displays
+add_library(everlit_input STATIC src/layer/input.cpp ${GEN}/relative-pointer.c ${GEN}/relative-pointer-client.h ${GEN}/color-management.c ${GEN}/color-management-client.h)
+target_include_directories(everlit_input PRIVATE ${GEN} PUBLIC ${UPSTREAM}/toolchain/Vulkan-Headers/include)
+target_compile_definitions(everlit_input PRIVATE VK_USE_PLATFORM_WAYLAND_KHR VK_USE_PLATFORM_XCB_KHR)
+target_link_libraries(everlit_input PUBLIC PkgConfig::XCB PkgConfig::WAYLAND Threads::Threads)
 # layer_test: a window (GLFW) showing a picture through a real swapchain
 find_package(glfw3 REQUIRED)
 add_executable(layer_test tests/layer_test.cpp)
@@ -267,6 +283,12 @@ target_include_directories(look_test PRIVATE ${UPSTREAM}/toolchain/Vulkan-Header
 target_compile_options(look_test PRIVATE ${NR_RDNA3_DEFINES} -DNR_INT4=1)
 target_link_libraries(look_test PRIVATE amdnr_vk Vulkan::Vulkan)
 
+# guide_test: what the game's own depth and motion do for the picture, against a scene whose both are known
+add_executable(guide_test tests/guide_test.cpp)
+target_include_directories(guide_test PRIVATE ${UPSTREAM}/toolchain/Vulkan-Headers/include ${UPSTREAM}/linux/src/core)
+target_compile_options(guide_test PRIVATE ${NR_RDNA3_DEFINES} -DNR_INT4=1)
+target_link_libraries(guide_test PRIVATE amdnr_vk Vulkan::Vulkan Threads::Threads)
+
 add_executable(hdr_test tests/hdr_test.cpp)
 target_include_directories(hdr_test PRIVATE ${UPSTREAM}/toolchain/Vulkan-Headers/include ${UPSTREAM}/linux/src/core)
 target_compile_options(hdr_test PRIVATE ${NR_RDNA3_DEFINES} -DNR_INT4=1)
@@ -276,6 +298,10 @@ enable_testing()
 add_executable(pacer_test tests/pacer_test.cpp)
 target_link_libraries(pacer_test PRIVATE Threads::Threads)
 add_test(NAME pacer COMMAND pacer_test)
+# Which programs the layer runs in, and what a change leaves of a settings file
+add_executable(profile_test tests/profile_test.cpp)
+target_link_libraries(profile_test PRIVATE everlit_input)
+add_test(NAME profile COMMAND profile_test)
 # Auto HDR: its colours against the formula, then a window with it under the validation layer
 add_executable(expand_test tests/expand_test.cpp ${EXPAND_SPV})
 target_include_directories(expand_test PRIVATE ${GEN})
@@ -315,10 +341,15 @@ foreach(kind rgba8 pq)   # a drawn HUD over a sliding picture: kept, and nothing
   add_test(NAME hud_${kind} COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/hud_check.py ${CMAKE_BINARY_DIR} ${AMDNR_ROOT} 6 ${kind} ${CMAKE_BINARY_DIR}/test_1920x1080.rgba8 --gate)
   set_tests_properties(hud_${kind} PROPERTIES FIXTURES_REQUIRED input TIMEOUT 600 RUN_SERIAL ON)
 endforeach()
-foreach(spread 2 3)   # a run over two and over three frames: at rest, every setting changed in the middle of a run, and in HDR
+foreach(spread 2 3 4)   # a run over two, three and four frames: at rest, every setting changed in the middle of a run, and in HDR
   add_test(NAME spread_${spread} COMMAND chain_test ${AMDNR_TEST_IN} 1920 1200 --preset fast --format rgba8 --spread ${spread} --toggle 1 --frames 60 --root ${AMDNR_ROOT})
   add_test(NAME spread_hdr_${spread} COMMAND hdr_test ${AMDNR_TEST_IN} 1920 1200 --space pq --preset fast --steady 1 --spread ${spread} --foveated 1 --frames 12 --root ${AMDNR_ROOT})
   set_tests_properties(spread_${spread} spread_hdr_${spread} PROPERTIES FIXTURES_REQUIRED input TIMEOUT 600 RUN_SERIAL ON)
+endforeach()
+foreach(case "steady_scene;2;--alike" "fast_third;3;--speed;3;--jitter" "fourth;4;--speed;1" "wrong_vectors;2;--speed;3;--wrong")   # the game's own depth and motion: better at edges, no worse anywhere, nothing without them
+  list(POP_FRONT case name spread)
+  add_test(NAME guide_${name} COMMAND guide_test --frames 24 --spread ${spread} ${case} --gate --root ${AMDNR_ROOT})
+  set_tests_properties(guide_${name} PROPERTIES TIMEOUT 200 RUN_SERIAL ON)
 endforeach()
 foreach(case "2;0" "2;1" "3;0" "3;1")   # more passes, every setting changed in the middle of a run, and in HDR
   list(GET case 0 passes)

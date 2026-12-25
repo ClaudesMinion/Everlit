@@ -1,5 +1,5 @@
 // Settings on disk, TOML with plain `key = value` lines:
-//   ~/.config/everlit/config.toml          hotkeys (evdev key names)
+//   ~/.config/everlit/config.toml          hotkeys (evdev key names); everywhere: on in every game (the desktop app's switch)
 //   ~/.config/everlit/games/<exe>.toml     enabled, nr, quality, strength, paper_white, limit, smoothing, auto_hdr, peak_nits; frame_generation, fg_* (fg_auto, fg_target: Auto FG) once set in the menu
 #pragma once
 #include <cstdlib>
@@ -7,7 +7,9 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <optional>
 #include <string>
+#include <vector>
 #include "../env.hpp"
 #include "input.hpp"
 
@@ -70,6 +72,27 @@ inline bool write_file(const fs::path& p, const std::string& text) {
     fs::rename(tmp, p, ec);
     return !ec;
 }
+// Keys to write, as they stand in the file; no value: the key goes. Every other line stays as it is, comments and unknown keys too.
+using Changes = std::vector<std::pair<std::string, std::optional<std::string>>>;
+inline bool edit_toml(const fs::path& p, const std::string& title, const Changes& changes) {
+    std::string text, line; std::map<std::string, bool> done; std::map<std::string, std::string> to; std::ifstream f(p); const bool there = bool(f);
+    for (const auto& [k, v] : changes) if (v) to[k] = *v; else done[k] = true;
+    while (there && std::getline(f, line)) {
+        const size_t eq = line.find('='), a = line.find_first_not_of(" \t\r");
+        std::string k; if (eq != std::string::npos && a != std::string::npos && line[a] != '#') { k = line.substr(a, eq - a); k.erase(k.find_last_not_of(" \t") + 1); }
+        const auto i = to.find(k);
+        if (k.empty() || (i == to.end() && !done.count(k))) { text += line + "\n"; continue; }
+        if (done[k]) continue;   // removed, or there twice
+        done[k] = true;
+        size_t e = line.find_first_not_of(" \t", eq + 1); if (e != std::string::npos && line[e] == '"') e = line.find('"', e + 1);
+        const size_t note = e == std::string::npos ? e : line.find('#', e);
+        text += k + " = " + i->second + (note == std::string::npos ? "" : "   " + line.substr(note)) + "\n";
+    }
+    if (!there) text = title + "\n";
+    for (const auto& [k, v] : changes) if (v && !done[k]) { text += k + " = " + *v + "\n"; done[k] = true; }
+    f.close();
+    return write_file(p, text);
+}
 
 inline const char* const kStyle[3] = {"standard", "natural", "cinematic"};
 inline constexpr float kStyleDetail[3] = {1.0f, 0.6f, 1.0f};   // the detail a style starts with: at 100 % Natural flickers a quarter more than Standard
@@ -83,12 +106,14 @@ inline int quality_of(const std::string& word, int other) {   // and by the name
 struct Settings {
     // A new game starts with NR off: the player turns it on, and that is kept for the game
     bool enabled = true, on = false, steady = true, foveated = true, hud = false;
-    int spread = 2;   // the frames a run of the network is spread over: 1, 2 or 3
+    int spread = 2;   // the frames a run of the network is spread over: 1 to 4; 3 and 4 only while they look good enough (share.hpp)
     int quality = 3;
     int passes = 1; bool pass2_performance = false; float pass2_strength = 0.8f; bool pass2_colours = true;   // the further passes
     float strength = 1.0f, paper_white = 203.0f;
     int style = 0; float light = 1.0f, detail = 1.0f, skin = 1.0f, colour = 1.0f;   // the Look page; detail: of all but skin
     float sharpen = 0;   // of what the network adds; "AMD CAS" in the menu
+    float edge_guard = 1; bool game_motion = true;   // with EVERLIT_GAME_DATA=1, once the game's depth and motion are found (probe.hpp)
+    std::string depth_image, motion_image;           // which they were, for the next start
     bool fg = false, fg_performance = true, fg_own = false;   // frame generation (lsfg.hpp); fg_own: set in our menu
     int fg_multiplier = 2; float fg_flow = 0.8f;
     bool fg_auto = false; int fg_target = 120;   // Auto FG: the multiplier is chosen to show this many frames per second
@@ -100,16 +125,16 @@ struct Settings {
     bool smooth = false;      // Framerate smoothing: the limit is chosen from the frame time
     int key_menu = 110, key_toggle = 111;   // Insert, Delete
 
-    static fs::path game_file() { return config_dir() / "games" / (game_name() + ".toml"); }
+    static fs::path game_file(const std::string& game = game_name()) { return config_dir() / "games" / (game + ".toml"); }
     static float number(const Toml& t, const char* k, float d, float lo, float hi) {
         const auto i = t.find(k); if (i == t.end()) return d;
         char* e = nullptr; const float v = std::strtof(i->second.c_str(), &e);
         return e != i->second.c_str() && v >= lo && v <= hi ? v : d;
     }
-    void load() {
-        const Toml g = read_toml(game_file()), c = read_toml(config_dir() / "config.toml");
+    void load(const std::string& game = game_name()) {
+        const Toml g = read_toml(game_file(game)), c = read_toml(config_dir() / "config.toml");
         const auto flag = [&](const char* k, bool d) { const auto i = g.find(k); return i == g.end() ? d : i->second == "true"; };
-        enabled = flag("enabled", true); on = flag("nr", on); steady = flag("steady_light", true); spread = flag("two_frames", true) ? 2 : 1; spread = int(number(g, "spread", float(spread), 1, 3)); foveated = flag("foveated", foveated); hud = flag("protect_hud", false);
+        enabled = flag("enabled", true); on = flag("nr", on); steady = flag("steady_light", true); spread = flag("two_frames", true) ? 2 : 1; spread = int(number(g, "spread", float(spread), 1, 4)); foveated = flag("foveated", foveated); hud = flag("protect_hud", false);
         if (const auto i = g.find("quality"); i != g.end()) quality = quality_of(i->second, quality);
         strength = number(g, "strength", 1.0f, 0.0f, 1.0f);
         if (const auto i = g.find("style"); i != g.end()) for (int q = 0; q < 3; ++q) if (i->second == kStyle[q]) style = q;
@@ -117,6 +142,8 @@ struct Settings {
         skin = number(g, "skin_detail", detail, 0.0f, 1.0f);   // none, or the -1 of earlier versions: as the rest
         colour = number(g, "colour", 1.0f, 0.0f, 1.0f);
         sharpen = number(g, "sharpen", 0.0f, 0.0f, 1.0f);
+        edge_guard = number(g, "edge_guard", 1.0f, 0.0f, 1.0f); game_motion = flag("game_motion", true);
+        for (const auto& [k, v] : {std::pair{"depth_image", &depth_image}, {"motion_image", &motion_image}}) if (const auto i = g.find(k); i != g.end()) *v = i->second;
         passes = int(number(g, "passes", 1, 1, 3)); pass2_performance = flag("multi_pass_performance", false);
         pass2_strength = number(g, "multi_pass_strength", pass2_strength, 0.0f, 1.0f); pass2_colours = flag("multi_pass_keep_colours", true);
         paper_white = number(g, "paper_white", 203.0f, 80.0f, 500.0f);
@@ -132,32 +159,46 @@ struct Settings {
         const auto key = [&](const char* k, int& code) { const auto i = c.find(k); if (i != c.end()) if (const int v = key_code(i->second)) code = v; };
         key("menu", key_menu); key("toggle", key_toggle);
     }
-    bool save_game() const {
-        char n[720]; std::snprintf(n, sizeof n, "style = \"%s\"\nlight = %.2f\ndetail = %.2f\nskin_detail = %.2f\ncolour = %.2f\nstrength = %.2f\npaper_white = %.0f\npasses = %d\nmulti_pass_performance = %s\nmulti_pass_strength = %.2f\nmulti_pass_keep_colours = %s\nlimit = %d\nsmoothing = %s\nauto_hdr = %s\nhdr_brightness_from_desktop = %s\npeak_nits = %.0f\n", kStyle[style], light, detail, skin, colour, strength, paper_white, passes, pass2_performance ? "true" : "false", pass2_strength, pass2_colours ? "true" : "false", limit, smooth ? "true" : "false", auto_hdr ? "true" : "false", desktop_light ? "true" : "false", peak);
-        char l[192] = "";
-        if (fg_own) std::snprintf(l, sizeof l, "frame_generation = %s\nfg_multiplier = %d\nfg_flow_scale = %.2f\nfg_performance = %s\nfg_auto = %s\n", fg ? "true" : "false", fg_multiplier, fg_flow, fg_performance ? "true" : "false", fg_auto ? "true" : "false");
-        char h[32] = ""; if (sharpen > 0) std::snprintf(h, sizeof h, "sharpen = %.2f\n", sharpen);
-        if (fg_own && fg_target_own) std::snprintf(l + std::strlen(l), sizeof l - std::strlen(l), "fg_target = %d\n", fg_target);
-        return write_file(game_file(), "# Everlit, settings of this game (written by its menu)\nenabled = " + std::string(enabled ? "true" : "false") +
-                                           "\nnr = " + (on ? "true" : "false") + "\nquality = \"" + kQuality[quality] + "\"\nsteady_light = " + (steady ? "true" : "false") + "\nspread = " + std::to_string(spread) + "\nfoveated = " + (foveated ? "true" : "false") + "\nprotect_hud = " + (hud ? "true" : "false") + "\n" + n + h + l);
+    // Everything the menu shows, as it is written
+    Changes lines() const {
+        const auto b = [](bool v) { return std::string(v ? "true" : "false"); };
+        const auto n = [](const char* f, double v) { char t[32]; std::snprintf(t, sizeof t, f, v); return std::string(t); };
+        const auto q = [](const std::string& v) { return "\"" + v + "\""; };
+        using Maybe = std::optional<std::string>; const Maybe none;
+        Changes c = {{"enabled", b(enabled)}, {"nr", b(on)}, {"quality", q(kQuality[quality])}, {"steady_light", b(steady)}, {"spread", std::to_string(spread)}, {"foveated", b(foveated)}, {"protect_hud", b(hud)},
+            {"style", q(kStyle[style])}, {"light", n("%.2f", light)}, {"detail", n("%.2f", detail)}, {"skin_detail", n("%.2f", skin)}, {"colour", n("%.2f", colour)}, {"strength", n("%.2f", strength)}, {"paper_white", n("%.0f", paper_white)},
+            {"passes", std::to_string(passes)}, {"multi_pass_performance", b(pass2_performance)}, {"multi_pass_strength", n("%.2f", pass2_strength)}, {"multi_pass_keep_colours", b(pass2_colours)},
+            {"limit", std::to_string(limit)}, {"smoothing", b(smooth)}, {"auto_hdr", b(auto_hdr)}, {"hdr_brightness_from_desktop", b(desktop_light)}, {"peak_nits", n("%.0f", peak)},
+            // only what was set or found
+            {"sharpen", sharpen > 0 ? Maybe(n("%.2f", sharpen)) : none}, {"edge_guard", edge_guard < 1 ? Maybe(n("%.2f", edge_guard)) : none}, {"game_motion", game_motion ? none : Maybe("false")},
+            {"depth_image", depth_image.empty() ? none : Maybe(q(depth_image))}, {"motion_image", motion_image.empty() ? none : Maybe(q(motion_image))}, {"two_frames", none}};   // an older version's word for spread
+        if (fg_own) {
+            for (auto& x : Changes{{"frame_generation", b(fg)}, {"fg_multiplier", std::to_string(fg_multiplier)}, {"fg_flow_scale", n("%.2f", fg_flow)}, {"fg_performance", b(fg_performance)}, {"fg_auto", b(fg_auto)}}) c.push_back(x);
+            if (fg_target_own) c.push_back({"fg_target", std::to_string(fg_target)});
+        }
+        return c;
     }
+    bool save_game(const std::string& game = game_name()) const { return edit_toml(game_file(game), "# Everlit, settings of this game (written by its menu)", lines()); }
     bool save_keys() const {
-        return write_file(config_dir() / "config.toml", "# Everlit, hotkeys of every game\nmenu = \"" + key_name(key_menu) +
-                                                             "\"\ntoggle = \"" + key_name(key_toggle) + "\"\n");
+        return edit_toml(config_dir() / "config.toml", "# Everlit, for every game", {{"menu", "\"" + key_name(key_menu) + "\""}, {"toggle", "\"" + key_name(key_toggle) + "\""}});
     }
 };
 
+inline bool everywhere() { const Toml c = read_toml(config_dir() / "config.toml"); const auto i = c.find("everywhere"); return i != c.end() && i->second == "true"; }
+// Started by Steam, or running under Wine or Proton. Browsers, players and other programs that use Vulkan are neither
+inline bool a_game() { for (const char* v : {"SteamAppId", "SteamGameId", "WINEPREFIX", "STEAM_COMPAT_DATA_PATH"}) if (!env(v).empty()) return true; return false; }
 // Whether this process is one to run in. Everything else never sees the layer (vkNegotiate... declines).
-inline bool wanted_here() {
-    if (!env("AMDNR_DISABLE").empty()) return false;   // the manifest knows EVERLIT_DISABLE only
-    const char* v = own_env(""); const std::string e = v ? v : "", g = game_name();
-    for (const char* no : {"kwin_wayland", "kwin_x11", "plasmashell", "Xwayland", "gamescope", "gamescope-wl", "steam", "steamwebhelper", "explorer.exe"})
+inline bool wanted_here(const std::string& g = game_name()) {
+    if (!env("EVERLIT_DISABLE").empty() || !env("AMDNR_DISABLE").empty()) return false;   // the manifest knows EVERLIT_DISABLE only
+    // fossilize_replay: Steam building a game's shaders before it starts
+    for (const char* no : {"kwin_wayland", "kwin_x11", "plasmashell", "Xwayland", "gamescope", "gamescope-wl", "steam", "steamwebhelper", "explorer.exe", "fossilize_replay", "everlit"})
         if (g == no) return false;
     if (g.rfind("python", 0) == 0) return false;   // launchers (Faugus, Lutris): their games inherit EVERLIT=1
+    const char* v = own_env(""); const std::string e = v ? v : "";
     if (e == "0") return false;
     if (e == "1") return true;
-    const Toml t = read_toml(Settings::game_file());
-    const auto i = t.find("enabled");
-    return i != t.end() && i->second == "true";
+    const Toml t = read_toml(Settings::game_file(g));
+    if (const auto i = t.find("enabled"); i != t.end()) return i->second == "true";
+    return everywhere() && a_game();
 }
 }  // namespace amdnr

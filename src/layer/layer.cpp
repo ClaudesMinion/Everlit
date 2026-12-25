@@ -28,6 +28,7 @@ typedef unsigned long XWindow;
 #include "menu.hpp"
 #include "pacer.hpp"
 #include "probe.hpp"
+#include "share.hpp"
 
 using namespace amdnr;
 
@@ -81,6 +82,7 @@ struct Device {
     Network failed;           // the request that did not work: not tried again until it changes
     std::chrono::steady_clock::time_point last{};
 
+    ShareGate share; bool played = false;   // played: its file has this start's time
     std::shared_ptr<Probe> probe;   // null unless asked for (probe.hpp)
     Expand expand; bool expand_failed = false, expand_repace = false; int expand_missed = 0;   // Auto HDR
     PFN_vkSetHdrMetadataEXT SetHdrMetadataEXT = nullptr; float told_peak = 0;
@@ -359,6 +361,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice phys, const VkDevic
     if (d->ready && (d->probe = Probe::make(*out, phys, d->gdpa, next.handle, next.gipa)))
         d->probe->queue_lock([](void* u) { static_cast<Device*>(u)->queue_mutex.lock(); }, [](void* u) { static_cast<Device*>(u)->queue_mutex.unlock(); }, d.get());
     lsfg().load(d->settings);
+    if (d->probe) d->probe->remember(d->settings.depth_image, d->settings.motion_image);
     if (d->ready) LOG("on in %s: quality %s, %s", game_name().c_str(), kQuality[d->settings.quality], d->settings.on ? "on" : "off");
     else LOG("not running in %s: %s", game_name().c_str(), problem.c_str());
     std::lock_guard g(g_lock); g_devices[key(*out)] = d;
@@ -470,6 +473,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateSwapchain(VkDevice h, const VkSwapchainCrea
     s->hdr_offered = offered; s->game_format = ci->imageFormat;
     if (expand) { s->expand = true; s->format = Expand::kFormat; s->space = VK_COLOR_SPACE_HDR10_ST2084_EXT; s->pictures = std::move(pictures); d->told_peak = 0; d->expand_missed = 0; }
     d->refresh = display_refresh();
+    { std::error_code ec; const fs::path f = Settings::game_file(); if (!fs::exists(f, ec)) d->settings.save_game(); else if (!d->played) fs::last_write_time(f, fs::file_time_type::clock::now(), ec); d->played = true; }   // it shows pictures: from now on it is in the desktop app's list, the last played first
     if (expand) display_light();   // asks now, not while a frame is made
     // Wine's Wayland driver asks for "pass through" in place of scRGB and HDR10, and only of those: it tells the compositor
     // the real space itself (winewayland.so, wayland_vulkan_map_colorspace). The format says which of the two it was.
@@ -592,7 +596,7 @@ void networks(Device& d, const Swapchain& s, VkQueue q, uint32_t family) {
         AmdnrDevice v{}; v.instance = d.instance.handle; v.physical_device = d.physical; v.device = d.handle; v.queue = q; v.queue_family = family;
         v.get_instance_proc_addr = kept_proc;
         AmdnrConfig c{}; c.weights_dir = weights.c_str(); c.shaders_dir = root.c_str(); c.temporal_cadence = 1; c.preset = kPreset[d.made.quality]; c.foveated = d.made.foveated;
-        c.passes = uint32_t(d.made.passes); c.pass2_performance = uint32_t(d.made.performance); c.frame_format = d.made.format;
+        c.passes = uint32_t(d.made.passes); c.pass2_performance = uint32_t(d.made.performance); c.frame_format = d.made.format; c.game_data = d.probe && Probe::on();
         if (amdnr_create(&v, &c, d.made.w, d.made.h, &d.made.ctx) != AMDNR_OK) { d.made.ctx = nullptr; d.made_problem = amdnr_last_error(nullptr); }
         d.finished = true;
     });
@@ -637,6 +641,7 @@ bool process(Device& d, Swapchain& s, uint32_t index, VkQueue q, uint32_t family
             InputFrame in; input().poll(s.surface, in);
             MenuInfo i; i.extent = s.extent; i.space = space; i.signal = s.space; i.hdr = pq || scrgb; i.running = run; i.building = d.busy; i.limit_fps = float(d.limit_now()); i.by_fg = d.fg_auto(); i.refresh = d.refresh; i.expanding = s.expand; if (told) { i.desk_peak = desk.peak; i.desk_white = desk.white; i.peak = lights().peak; i.paper_white = lights().white; } i.hdr_offered = s.hdr_offered && !d.expand_failed;
             { const Pacer::Stats p = d.pacer.stats(); i.work_ms = p.work_ms; i.gpu_busy = p.busy; i.missed = p.missed; }
+            if (d.probe && Probe::on()) { const Probe::Status t = d.probe->status(); i.game_data = true; i.depth = t.depth; i.motion = t.motion; i.carried = d.settings.spread > 1 || d.settings.steady || d.settings.sharpen > 0; }
             i.problem = !known ? "This game's colour format isn't supported." : d.problem;
             if (run) { i.gpu_ms = amdnr_get_last_gpu_time_ms(d.now.ctx); amdnr_get_last_gpu_split_ms(d.now.ctx, i.split); amdnr_get_work_extent(d.now.ctx, &i.work_w, &i.work_h); amdnr_get_pass2_extent(d.now.ctx, &i.pass2_w, &i.pass2_h); }
             if (d.menu.open()) {   // what each quality works at here: once for a screen
@@ -647,6 +652,9 @@ bool process(Device& d, Swapchain& s, uint32_t index, VkQueue q, uint32_t family
                 }
                 std::copy(levels, levels + 5, i.levels);
             }
+            d.share.step(dt, i.motion && d.settings.game_motion && d.probe->status().motion_used >= 1);
+            for (int q = 3; q <= 4; ++q) i.share[q] = d.share.may(q);
+            i.share_why = i.motion && !d.settings.game_motion ? "1/3 and 1/4 need Game motion on, under Look, Advanced." : d.share.why();
             menu = d.menu.frame(in, i, d.settings, dt);
         }
     }
@@ -685,9 +693,15 @@ bool process(Device& d, Swapchain& s, uint32_t index, VkQueue q, uint32_t family
         barrier(d, x.cmd, s.kept, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
     }
     if (run) {
-        const AmdnrControls k{d.settings.strength, light.white, d.settings.steady ? 1.0f : 0.0f, uint32_t(d.settings.spread), d.settings.pass2_strength, d.settings.pass2_colours ? 1.0f : 0.0f}; amdnr_set_controls(d.now.ctx, &k);
+        const AmdnrControls k{d.settings.strength, light.white, d.settings.steady ? 1.0f : 0.0f, uint32_t(d.share.use(d.settings.spread)), d.settings.pass2_strength, d.settings.pass2_colours ? 1.0f : 0.0f}; amdnr_set_controls(d.now.ctx, &k);
         const AmdnrLook look{AmdnrStyle(d.settings.style), d.settings.light, d.settings.detail, d.settings.skin, d.settings.colour}; amdnr_set_look(d.now.ctx, &look);
         amdnr_set_hud(d.now.ctx, d.settings.hud); amdnr_set_sharpen(d.now.ctx, d.settings.sharpen);
+        const bool guided = d.probe && Probe::on() && s.handle == d.menu_on;
+        if (guided) {   // the game's own depth and motion, for this frame only
+            AmdnrGameData u = d.probe->take(x.cmd, q, family, x.fence); u.edge_guard *= d.settings.edge_guard; u.game_motion *= d.settings.game_motion ? 1.0f : 0.0f; amdnr_set_game_data(d.now.ctx, &u);
+            std::string now[2] = {d.probe->remembered(0), d.probe->remembered(1)};
+            if (now[0] != d.settings.depth_image || now[1] != d.settings.motion_image) { d.settings.depth_image = now[0]; d.settings.motion_image = now[1]; d.settings.save_game(); }
+        }
         AmdnrFrame f{}; f.image = x.image; f.format = s.format; f.width = s.extent.width; f.height = s.extent.height;
         f.layout_before = at; f.layout_after = VK_IMAGE_LAYOUT_GENERAL;
         f.colour_space = pq ? AMDNR_COLOUR_HDR10 : scrgb ? AMDNR_COLOUR_SCRGB : AMDNR_COLOUR_SDR;
@@ -696,9 +710,10 @@ bool process(Device& d, Swapchain& s, uint32_t index, VkQueue q, uint32_t family
             d.problem = amdnr_last_error(d.now.ctx); LOG("cannot run: %s", d.problem.c_str());
             d.EndCommandBuffer(x.cmd); d.failed = d.now; d.failed.ctx = nullptr;
             retire(d); d.now = {};
-            if (probing) d.probe->sent(false);
+            if (d.probe) d.probe->sent(false);
             return false;
         }
+        if (guided) d.probe->give_back(x.cmd);
     }
     if (probing) { AmdnrMotion m; d.probe->compare(x.cmd, run && amdnr_get_motion(d.now.ctx, &m) == AMDNR_OK ? &m : nullptr); }
     if (split) { to(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL); copy(d, x.cmd, s.kept, x.image, cut, s.extent.height); }
@@ -719,7 +734,7 @@ bool process(Device& d, Swapchain& s, uint32_t index, VkQueue q, uint32_t family
     }
     to(VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
     // A recording that never runs may hold half of a network run: that network's counters are no longer true, so it goes
-    const auto lost = [&] { if (probing) d.probe->sent(false); if (run) { LOG("a frame's work was not taken; the network starts again"); retire(d); d.now = {}; } return false; };
+    const auto lost = [&] { if (d.probe) d.probe->sent(false); if (run) { LOG("a frame's work was not taken; the network starts again"); retire(d); d.now = {}; } return false; };
     if (d.EndCommandBuffer(x.cmd) != VK_SUCCESS) return lost();
     const std::vector<VkPipelineStageFlags> stages(pi.waitSemaphoreCount, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
     VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
@@ -727,7 +742,7 @@ bool process(Device& d, Swapchain& s, uint32_t index, VkQueue q, uint32_t family
     si.commandBufferCount = 1; si.pCommandBuffers = &x.cmd; si.signalSemaphoreCount = 1; si.pSignalSemaphores = &x.done;
     if (d.QueueSubmit(q, 1, &si, x.fence) != VK_SUCCESS) return lost();
     x.pending = true;
-    if (probing) d.probe->sent(true);
+    if (d.probe) d.probe->sent(true);
     return true;
 }
 

@@ -4,8 +4,8 @@
  * on an AMD RDNA 3 / 3.5 GPU through the DLSSNR-RDNA3 engine, on the caller's own VkDevice. It records into the
  * caller's command buffer; it never submits or waits after amdnr_create.
  *
- * Every frame is processed; AmdnrConfig.temporal_cadence must be 1 (0 means 1). AmdnrControls.spread = 2 or 3 spreads each
- * run of the network over two or three frames instead of leaving frames out: see there.
+ * Every frame is processed; AmdnrConfig.temporal_cadence must be 1 (0 means 1). AmdnrControls.spread = 2 to 4 spreads each
+ * run of the network over that many frames instead of leaving frames out: see there.
  *
  * Below 100 % internal scale the frame is shrunk (one bilinear tap per pixel), the network runs at the smaller
  * "work extent", and its change is put back on the full frame with upstream's edge-aware enlargement. The work
@@ -80,6 +80,8 @@ typedef struct AmdnrConfig {
     /* The format of the frames to come, or 0. Known, the frame is worked on at its own depth: 8 and 10 bit ones then cost
      * about half the memory traffic, and a frame that does not fit that depth is refused: make a new context for it. 0 takes all. */
     VkFormat frame_format;
+    /* 1: amdnr_set_game_data may be called. Without it that call is refused and nothing is kept ready for it. */
+    uint32_t game_data;
 } AmdnrConfig;
 
 /* The caller's device, created on a queue family with compute and with:
@@ -142,7 +144,9 @@ typedef struct AmdnrControls {
     float steady;             /* 1: hold the light the network adds steady where the game's picture is still; 0: off */
     uint32_t spread;          /* 2: each run of the network takes two frames, half of it in each, and its change follows the
                                * picture's motion on every frame. About half the time a frame; the change is one or two frames
-                               * old. 3: the same over three frames, a little cheaper again and up to a frame older. 0 or 1: a whole run every frame. The command buffers given to amdnr_record_dispatch have
+                               * old. 3 or 4: the same over that many frames, a little cheaper again and up to a frame older each: worth it only
+                               * with the game's own motion (amdnr_set_game_data) and at a high frame rate (docs/GATES.md).
+                               * 0 or 1: a whole run every frame. The command buffers given to amdnr_record_dispatch have
                                * to be primary ones and to run in the order they were recorded in, each of them. */
     float pass2_strength;     /* more passes: how much of what they change, 0 .. 1 */
     float pass2_keep_colour;  /* more passes: 1: their light, shadow and texture with the first one's colours; 0: their own colours */
@@ -168,6 +172,20 @@ AmdnrResult amdnr_set_hud(AmdnrContext ctx, int keep);
 /* Sharpening, 0 [the default]: off and free .. 1: only what the network adds, never the game's own picture.
  * Never on a HUD that amdnr_set_hud keeps. */
 AmdnrResult amdnr_set_sharpen(AmdnrContext ctx, float amount);
+
+/* The game's own depth and motion of the frame the next amdnr_record_dispatch is for, and only of that one: call it before each.
+ * The images are read by compute work of that dispatch, in the layouts given, behind a barrier the caller records; either view may be
+ * null. Any size of the frame's shape. No data, or both amounts 0: the output is what it is without this call, bit for bit.
+ * Works where the network's change is carried from frame to frame (spread 2 to 4, steady, or sharpening); otherwise it does nothing.
+ *   depth: near: 0 the high end, 1 the low end of a depth buffer; 2 the image holds the distance itself.
+ *     edge_guard 0 .. 1: how strictly the change stays on the object it was made for, carried and enlarged.
+ *   motion: (value - motion_zero) * motion_x/y is where the pixel was one frame ago less where it is, in parts of the frame.
+ *     game_motion 0 .. 1: how far those vectors take the place of the search, where they cover the pixel and the picture agrees. */
+typedef struct AmdnrGameData {
+    VkImageView depth; VkImageLayout depth_layout; uint32_t near_end; float edge_guard;
+    VkImageView motion; VkImageLayout motion_layout; float motion_x, motion_y, motion_zero, game_motion;
+} AmdnrGameData;
+AmdnrResult amdnr_set_game_data(AmdnrContext ctx, const AmdnrGameData* data);
 
 /* The motion the last recorded dispatch measures, for work recorded after it into the same command buffer (compute, behind a barrier;
  * read only). A vec4 per block, `first` on, `columns` x `rows` of them over the frame: xy times scale_x/y is where the block was one

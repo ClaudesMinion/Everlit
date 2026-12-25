@@ -22,23 +22,29 @@ public:
         std::string theirs = env("LSFGVK_CONFIG");
         if (theirs.rfind((config_dir() / "lsfg").string(), 0) == 0) { const char* v = own_env("LSFGVK_CONFIG"); theirs = v ? v : ""; }
         else if (!theirs.empty()) setenv("EVERLIT_LSFGVK_CONFIG", theirs.c_str(), 1);
-        import(theirs);
+        import(theirs, game_name());
         if (dll_.empty()) find_dll();
         Settings s; load(s);
-        if (dll_.empty()) problem_ = "lsfg-vk.dll wasn't found. It belongs in Steam's Lossless Scaling folder.";
+        if (dll_.empty()) problem_ = kNoDll;
         if (!write(s)) { problem_ = "Couldn't write lsfg-vk's settings."; return; }
         setenv("LSFGVK_CONFIG", file().c_str(), 1);
         active_ = true;
     }
+    // From outside the game, for the desktop app: what it would start with, and why it could not run
+    void look(const std::string& game) {
+        import(env("LSFGVK_CONFIG"), game); if (dll_.empty()) find_dll();
+        problem_ = !installed() ? kMissing : dll_.empty() ? kNoDll : "";
+    }
+    std::string look_problem() const { return problem_; }
     // The game's settings: its own once changed in the menu, else its lsfg-vk profile's
-    void load(Settings& s) const {
-        s.load();
+    void load(Settings& s, const std::string& game = game_name()) const {
+        s.load(game);
         if (!s.fg_own && imported_) { s.fg = theirs_.fg; s.fg_multiplier = theirs_.fg_multiplier; s.fg_flow = theirs_.fg_flow; s.fg_performance = theirs_.fg_performance; }
     }
     // Why it cannot run, "" when it can. Without the DLL lsfg-vk fails the game's presents, so nothing may turn it on.
     std::string problem() const {
         if (!problem_.empty()) return problem_;
-        return loaded() ? "" : "lsfg-vk isn't loaded in this game. Install lsfg-vk 2 to use frame generation.";
+        return loaded() ? "" : kMissing;
     }
     bool write(const Settings& s) const {
         std::error_code ec;
@@ -52,6 +58,14 @@ public:
     bool paced() const { return override_; }   // turning it on or off also changes the present mode, which takes a new swapchain
     bool active() const { return active_; }
 private:
+    static constexpr const char* kMissing = "lsfg-vk isn't loaded in this game. Install lsfg-vk 2 to use frame generation.";
+    static constexpr const char* kNoDll = "lsfg-vk.dll wasn't found. It belongs in Steam's Lossless Scaling folder.";
+    static bool installed() {   // its manifest where the Vulkan loader looks for layers
+        std::error_code ec;
+        for (const fs::path& d : {fs::path("/usr/share"), fs::path("/usr/local/share"), fs::path("/etc"), fs::path(env("HOME")) / ".local/share"})
+            if (fs::exists(d / "vulkan/implicit_layer.d/VkLayer_LSFGVK_frame_generation.json", ec)) return true;
+        return false;
+    }
     static fs::path file() { return config_dir() / "lsfg" / (game_name() + ".toml"); }
     static std::string quote(const std::string& s) { std::string o = "\""; for (char c : s) { if (c == '"' || c == '\\') o += '\\'; o += c; } return o + "\""; }
     static std::string trim(const std::string& s) { const size_t a = s.find_first_not_of(" \t\r"), b = s.find_last_not_of(" \t\r"); return a == std::string::npos ? "" : s.substr(a, b - a + 1); }
@@ -70,7 +84,7 @@ private:
     static bool loaded() {
         return dl_iterate_phdr([](dl_phdr_info* i, size_t, void*) { return int(i->dlpi_name && std::string(i->dlpi_name).find("liblsfg-vk-layer") != std::string::npos); }, nullptr) != 0;
     }
-    void import(const std::string& path) {
+    void import(const std::string& path, const std::string& game) {
         const std::string x = env("XDG_CONFIG_HOME");
         std::ifstream f;
         for (const fs::path& p : {fs::path(path), (x.empty() ? fs::path(env("HOME")) / ".config" : fs::path(x)) / "lsfg-vk/conf.toml", fs::path("/etc/lsfg-vk/conf.toml")})
@@ -89,7 +103,7 @@ private:
             if (name == "[global]") for (auto& [k, v] : t) { if (k == "dll") { const auto s = strings(v); if (!s.empty()) dll_ = s[0]; } else global_ += k + " = " + v + "\n"; }
             if (name != "[[profile]]" || imported_) continue;
             bool mine = false;
-            for (const std::string& e : strings(t["active_in"])) mine |= e.substr(e.find_last_of("/\\") + 1) == game_name();
+            for (const std::string& e : strings(t["active_in"])) mine |= e.substr(e.find_last_of("/\\") + 1) == game;
             if (!mine) continue;
             imported_ = true; profile_.clear();
             const int m = std::atoi(t["multiplier"].c_str());
