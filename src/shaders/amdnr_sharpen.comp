@@ -1,0 +1,46 @@
+#version 460
+// Sharpening (libamdnr_vk.so), off unless asked for.
+//   PASS 0, "Picture": the finished frame, contrast adaptive. After AMD FidelityFX CAS (MIT, THIRD_PARTY.md), its sharpen-only form
+//           with the amount counted from 0; on display-like values, so scRGB's are bent first
+//   PASS 1, "Detail": only the network's change of light, at the network's own size, before it is enlarged
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0) uniform sampler2D a;
+layout(set = 0, binding = 1) uniform sampler2D b;
+layout(set = 0, binding = 2) uniform writeonly image2D a_out;
+layout(set = 0, binding = 3) uniform writeonly image2D b_out;
+layout(push_constant) uniform K { ivec2 size; float amount; uint linear; } k;
+#if PASS == 0
+vec3 bend(vec3 v) { return k.linear != 0u ? sign(v) * sqrt(abs(v) / 12.5) : v; }
+vec3 at(ivec2 p) { return bend(texelFetch(a, clamp(p, ivec2(0), k.size - 1), 0).rgb); }
+#endif
+void main() {
+    const ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(p, k.size))) return;
+#if PASS == 0
+    //  a b c
+    //  d e f
+    //  g h i
+    const vec4 own = texelFetch(a, p, 0);
+    const vec3 e = bend(own.rgb), B = at(p + ivec2(0, -1)), D = at(p + ivec2(-1, 0)), F = at(p + ivec2(1, 0)), H = at(p + ivec2(0, 1));
+    const vec3 A = at(p + ivec2(-1, -1)), C = at(p + ivec2(1, -1)), G = at(p + ivec2(-1, 1)), I = at(p + ivec2(1, 1));
+    const vec3 lo = min(min(min(B, D), min(F, H)), e), hi = max(max(max(B, D), max(F, H)), e);
+    const vec3 low = max(lo + min(lo, min(min(A, C), min(G, I))), 0.0), high = max(hi + max(hi, max(max(A, C), max(G, I))), 1e-4);
+    const vec3 w = -sqrt(clamp(min(low, 2.0 - high) / high, 0.0, 1.0)) * k.amount / 5.0;
+    vec3 o = ((B + D + F + H) * w + e) / (1.0 + 4.0 * w);
+    o = mix(o, e, vec3(lessThan(e, vec3(0.0))));   // a colour outside BT.709: as it is
+    if (k.linear != 0u) o = sign(o) * o * o * 12.5; else o = clamp(o, 0.0, 1.0);
+    imageStore(a_out, p, vec4(any(isnan(o)) ? own.rgb : o, own.a));
+#else
+    const vec4 e = texelFetch(a, p, 0), r = texelFetch(b, p, 0);
+    float mean = 0.0, lo = e.x, hi = e.x; vec3 rest = vec3(0.0);
+    for (int y = -1; y <= 1; ++y) for (int x = -1; x <= 1; ++x) {
+        const ivec2 q = clamp(p + ivec2(x, y), ivec2(0), k.size - 1);
+        const float w = float((2 - abs(x)) * (2 - abs(y))) / 16.0, v = texelFetch(a, q, 0).x;
+        mean += w * v; rest += w * texelFetch(b, q, 0).rgb; lo = min(lo, v); hi = max(hi, v);
+    }
+    // no further than half the neighbourhood's own range beyond it: an edge in the light gets no wide halo
+    const float s = 2.0 * k.amount, room = 0.5 * (hi - lo), light = clamp(e.x + s * (e.x - mean), lo - room, hi + room);
+    imageStore(a_out, p, vec4(light, e.yzw));
+    imageStore(b_out, p, vec4(r.rgb + s * (r.rgb - rest), r.w));
+#endif
+}

@@ -750,3 +750,44 @@ Two faults it found: a frame without a depth candidate was scored as image 0, an
 | Game | Depth candidates | Depth locked? | Alive at present? | Size | Motion candidates | Motion locked? | Share of screen covered | Stable over 5 min? | CPU cost |
 |---|---|---|---|---|---|---|---|---|---|
 | to be played | | | | | | | | | |
+
+## Sharpening, a trial (2026-12-25)
+
+`amdnr_set_sharpen`, "Sharpen" on the Look page with the pills Picture and Detail, 0 % by default; the pills go once one is chosen. **Picture**: contrast adaptive (CAS) on
+the finished frame, before the HUD goes back over it. **Detail**: only the network's change of light, at its own size (it needs the carry step's path, so Steady lighting off
+with All per frame takes that path too). At 0 % the frames are the earlier build's to the byte. No validation errors with synchronization checks (switched mid-run, 2 passes, PQ).
+
+| 2560x1600 | Off | Picture 50 % | Detail 50 % |
+|---|---|---|---|
+| Performance size (832x528) | 5.69 ms | +0.40 | +0.02 |
+| Native | 29.8 ms | +0.41 | +0.74 |
+
+(The whole network every frame, so without 1/2 per frame.)
+
+Faster, 1080p, Tomb Raider's bridge / The Witcher's tavern. No original RDR or Gears stills are on this machine.
+
+| | Off | Picture 50 % | Picture 100 % | Detail 50 % | Detail 100 % |
+|---|---|---|---|---|---|
+| Change of the still, codes | 0 | 0.96 | 3.90 | 0.30 | 0.53 |
+| Shimmer, sliding 3 px a frame | 0.217 / 0.163 | 0.254 / 0.183 | 0.343 / 0.244 | 0.297 / 0.226 | 0.375 / 0.284 |
+| Sky 1 to 3 px from a dark tree, codes brighter than further out | +12.9 | +19.7 | +31.0 | +9.8 | +7.2 |
+| the same at Light 200 % | +17.0 | +23.7 | | +13.1 | |
+
+**A halo is there before any sharpening** (+12.9 in the first 3 px, +7.0 to 6 px, +0.8 beyond 12): Picture adds to it, Detail takes from it. **Detail makes fine texture
+crawl more**, and for a third of Picture's visible effect.
+
+## Highlight colours (2026-12-25)
+
+`tools/highlights.py`: pixels whose brightest channel is above 90 %, network on against off. Drawn lights (flame, neon, a sun) over the tavern, because the stills have few.
+
+| | Hue, mean / worst 1 % | Saturation | 
+|---|---|---|
+| Bridge, SDR | 3.3 / 20.3 degrees | -0.016 of 0.085 |
+| Drawn lights, SDR | 3.5 / 17.9 | -0.017 of 0.157 |
+| Drawn lights, Auto HDR 1000 nits | 3.2 / 18.3 | -0.022 of 0.157 |
+| Drawn lights, SDR, with the guard | 0.5 / 6.0 | -0.001 |
+| Drawn lights, Auto HDR, with the guard | 0.1 / 1.0 | 0.000 |
+
+The network pales everything about this much, not bright things more, and Auto HDR adds nothing to it. But a flame's (255, 208, 85) becomes (255, 209, 117), which can be seen. A
+guard is there and **off**: `EVERLIT_KEEP_LIGHTS=1` fades the colour part of the change between 80 and 97 % brightness and keeps its light (`ColourLimit`'s second bit in
+`amdnr_hdr.comp`). To be judged in a game: it would change the picture at default settings.

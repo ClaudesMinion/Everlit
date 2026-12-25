@@ -99,7 +99,7 @@ void main() {
     else { P = model_value(texelFetch(t0, p, 0).rgb); M = model_value(texelFetch(t1, p, 0).rgb); }
     if (cb.Padding[2] != 0u) M = ungrade(M, P);
     const float YP = luma(P);
-    if (cb.ColourLimit != 0u) {
+    if ((cb.ColourLimit & 1u) != 0u) {
         const vec3 Pf = max(P, vec3(1.0 / 1024.0)), lr = log2(max(M, vec3(1.0 / 1024.0))) - log2(Pf);
         const float l = dot(lr, vec3(0.212639, 0.715169, 0.072192));
         const vec3 c = lr - l;
@@ -110,9 +110,11 @@ void main() {
     if (YM > 1e-5) U = lerp3(O, hue_oklab(M * (YO < YP ? YO / max(YP, 1e-6) : (YM + max(0.0, YO - YP)) / YM), M), saturate1(T));
     const float YU = sum3_split(U, kLuma), q = (YU + 0.001953125) / (YO + 0.001953125), g = max(cb.MaxRatio, 1.0);
     const float b = clamp(q, 1.0 / g, g), lift = b / max(q, 1e-6);
-    if (cb.ColourLimit != 0u && q < 1.0 / g && lift > 1.0 && YO > 1e-6) U += O * (max(YU, 0.0) * (lift - 1.0) / YO);
+    if ((cb.ColourLimit & 1u) != 0u && q < 1.0 / g && lift > 1.0 && YO > 1e-6) U += O * (max(YU, 0.0) * (lift - 1.0) / YO);
     else U *= lift;
-    if (cb.ColourStrength < 1.0) U = lerp3(O * b, U, cb.ColourStrength);   // the game's own colour at the new brightness
+    float colour = cb.ColourStrength;
+    if ((cb.ColourLimit & 2u) != 0u) colour *= 1.0 - smoothstep(0.80, 0.97, srgb_encode(vec3(maxch(P))).r);   // coloured lights keep their colour: the network makes them paler
+    if (colour < 1.0) U = lerp3(O * b, U, colour);   // the game's own colour at the new brightness
     const vec3 R = max(U * N, vec3(0.0));
     const float y0 = dot(K, kLuma), y1 = dot(R, kLuma);
     vec3 o = R + (L - K) * (y0 > 1e-5 ? clamp(y1 / y0, 0.0, 4.0) : 1.0);

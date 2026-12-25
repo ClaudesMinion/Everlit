@@ -83,6 +83,7 @@ struct Settings {
     int passes = 1; bool pass2_performance = false; float pass2_strength = 0.8f; bool pass2_colours = true;   // the further passes
     float strength = 1.0f, paper_white = 203.0f;
     int style = 0; float light = 1.0f, detail = 1.0f, skin = 1.0f, colour = 1.0f;   // the Look page; detail: of all but skin
+    float sharpen = 0; bool sharpen_detail = false;   // a trial: the finished picture, or only what the network adds
     bool fg = false, fg_performance = true, fg_own = false;   // frame generation (lsfg.hpp); fg_own: set in our menu
     int fg_multiplier = 2; float fg_flow = 0.8f;
     bool fg_auto = false; int fg_target = 120;   // Auto FG: the multiplier is chosen to show this many frames per second
@@ -110,6 +111,7 @@ struct Settings {
         light = number(g, "light", 1.0f, 0.0f, 2.0f); detail = number(g, "detail", kStyleDetail[style], 0.0f, 1.0f);
         skin = number(g, "skin_detail", detail, 0.0f, 1.0f);   // none, or the -1 of earlier versions: as the rest
         colour = number(g, "colour", 1.0f, 0.0f, 1.0f);
+        sharpen = number(g, "sharpen", 0.0f, 0.0f, 1.0f); sharpen_detail = flag("sharpen_detail", false);
         passes = int(number(g, "passes", 1, 1, 3)); pass2_performance = flag("multi_pass_performance", false);
         pass2_strength = number(g, "multi_pass_strength", pass2_strength, 0.0f, 1.0f); pass2_colours = flag("multi_pass_keep_colours", true);
         paper_white = number(g, "paper_white", 203.0f, 80.0f, 500.0f);
@@ -129,9 +131,10 @@ struct Settings {
         char n[720]; std::snprintf(n, sizeof n, "style = \"%s\"\nlight = %.2f\ndetail = %.2f\nskin_detail = %.2f\ncolour = %.2f\nstrength = %.2f\npaper_white = %.0f\npasses = %d\nmulti_pass_performance = %s\nmulti_pass_strength = %.2f\nmulti_pass_keep_colours = %s\nlimit = %d\nsmoothing = %s\nauto_hdr = %s\nhdr_brightness_from_desktop = %s\npeak_nits = %.0f\n", kStyle[style], light, detail, skin, colour, strength, paper_white, passes, pass2_performance ? "true" : "false", pass2_strength, pass2_colours ? "true" : "false", limit, smooth ? "true" : "false", auto_hdr ? "true" : "false", desktop_light ? "true" : "false", peak);
         char l[192] = "";
         if (fg_own) std::snprintf(l, sizeof l, "frame_generation = %s\nfg_multiplier = %d\nfg_flow_scale = %.2f\nfg_performance = %s\nfg_auto = %s\n", fg ? "true" : "false", fg_multiplier, fg_flow, fg_performance ? "true" : "false", fg_auto ? "true" : "false");
+        char h[64] = ""; if (sharpen > 0) std::snprintf(h, sizeof h, "sharpen = %.2f\nsharpen_detail = %s\n", sharpen, sharpen_detail ? "true" : "false");
         if (fg_own && fg_target_own) std::snprintf(l + std::strlen(l), sizeof l - std::strlen(l), "fg_target = %d\n", fg_target);
         return write_file(game_file(), "# Everlit, settings of this game (written by its menu)\nenabled = " + std::string(enabled ? "true" : "false") +
-                                           "\nnr = " + (on ? "true" : "false") + "\nquality = \"" + kQuality[quality] + "\"\nsteady_light = " + (steady ? "true" : "false") + "\nspread = " + std::to_string(spread) + "\nfoveated = " + (foveated ? "true" : "false") + "\nprotect_hud = " + (hud ? "true" : "false") + "\n" + n + l);
+                                           "\nnr = " + (on ? "true" : "false") + "\nquality = \"" + kQuality[quality] + "\"\nsteady_light = " + (steady ? "true" : "false") + "\nspread = " + std::to_string(spread) + "\nfoveated = " + (foveated ? "true" : "false") + "\nprotect_hud = " + (hud ? "true" : "false") + "\n" + n + h + l);
     }
     bool save_keys() const {
         return write_file(config_dir() / "config.toml", "# Everlit, hotkeys of every game\nmenu = \"" + key_name(key_menu) +

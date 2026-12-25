@@ -5,6 +5,7 @@ Nothing below is stored here except where it says so; `tools/setup.sh` fetches p
 | Component | Licence | Used for |
 |---|---|---|
 | [DLSSNR-RDNA3](https://github.com/saaaaaaaaaaaaaaaaaas/DLSSNR-RDNA3) `v0.1.1-z1e.5` | MIT | The network's engine and shaders. `patches/`, `tests/nr_bench.cpp` and parts of `src/shaders/amdnr_hdr.comp` and `src/core/` derive from it; its notice is below. It has third-party parts of its own, see its `THIRD_PARTY.md` |
+| [AMD FidelityFX CAS](https://github.com/GPUOpen-Effects/FidelityFX-CAS) | MIT, Copyright (c) 2020 Advanced Micro Devices, Inc. | The method of `src/shaders/amdnr_sharpen.comp`, pass 0, written anew from it |
 | [Dear ImGui](https://github.com/ocornut/imgui) 1.93.1 | MIT | The menu |
 | Roboto Medium (from Dear ImGui's tree) | See Dear ImGui's `docs/FONTS.md` | The menu's font |
 | [Inter](https://github.com/rsms/inter) | SIL Open Font License 1.1 | The logo's lettering, as outlines |
