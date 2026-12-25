@@ -40,7 +40,7 @@ namespace {
 
 void* key(const void* h) { return *reinterpret_cast<void* const*>(h); }
 
-struct Instance { VkInstance handle; PFN_vkGetInstanceProcAddr gipa; bool ours = false; };   // ours: the colour spaces were not the game's own request
+struct Instance { VkInstance handle; PFN_vkGetInstanceProcAddr gipa; };
 
 #define DEVICE_FUNCTIONS(X) X(DestroyDevice) X(GetDeviceQueue) X(GetDeviceQueue2) X(DeviceWaitIdle) X(QueueWaitIdle) X(QueueSubmit) \
     X(QueueSubmit2) X(QueueSubmit2KHR) X(QueueBindSparse) X(CreateSwapchainKHR) X(DestroySwapchainKHR) X(GetSwapchainImagesKHR) X(QueuePresentKHR) \
@@ -151,47 +151,22 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateInstance(const VkInstanceCreateInfo* ci, co
     if (ci->pApplicationInfo) app = *ci->pApplicationInfo;
     if (app.apiVersion < VK_API_VERSION_1_3) app.apiVersion = VK_API_VERSION_1_3;   // the network's own calls are 1.3
     mine.pApplicationInfo = &app;
-    // Without this extension a surface doesn't say that it takes HDR10. Where there is none, the game's own request goes through
+    // An HDR10 swapchain, the game's or Auto HDR's, needs this extension by the rules. The surface's formats stay as the driver gives them:
+    // RADV offers HDR10 to those who don't ask too, and Wine doesn't ask. Hiding it there left HDR games with an SDR label on their picture
     std::vector<const char*> ext(ci->ppEnabledExtensionNames, ci->ppEnabledExtensionNames + ci->enabledExtensionCount);
     const auto has = [&](const char* n) { return std::any_of(ext.begin(), ext.end(), [&](const char* e) { return !std::strcmp(e, n); }); };
     const auto create = reinterpret_cast<PFN_vkCreateInstance>(gipa(VK_NULL_HANDLE, "vkCreateInstance"));
-    VkResult r = VK_ERROR_EXTENSION_NOT_PRESENT; bool ours = false;
+    VkResult r = VK_ERROR_EXTENSION_NOT_PRESENT;
     if (has(VK_KHR_SURFACE_EXTENSION_NAME) && !has(VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME)) {
         const auto kept = link->u.pLayerInfo;
         ext.push_back(VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME); mine.enabledExtensionCount = uint32_t(ext.size()); mine.ppEnabledExtensionNames = ext.data();
-        r = create(&mine, a, out); ours = r == VK_SUCCESS;
+        r = create(&mine, a, out);
         mine.enabledExtensionCount = ci->enabledExtensionCount; mine.ppEnabledExtensionNames = ci->ppEnabledExtensionNames; link->u.pLayerInfo = kept;
     }
     if (r == VK_ERROR_EXTENSION_NOT_PRESENT) r = create(&mine, a, out);
-    if (r == VK_SUCCESS) { std::lock_guard g(g_lock); g_instances[key(*out)] = {*out, gipa, ours}; }
+    if (r == VK_SUCCESS) { std::lock_guard g(g_lock); g_instances[key(*out)] = {*out, gipa}; }
     return r;
 }
-// A game that did not ask for the colour space extension must not be offered what it adds: it may choose by format alone
-VKAPI_ATTR VkResult VKAPI_CALL GetSurfaceFormats(VkPhysicalDevice p, VkSurfaceKHR s, uint32_t* n, VkSurfaceFormatKHR* out) {
-    const Instance in = instance_of(p);
-    const auto f = reinterpret_cast<PFN_vkGetPhysicalDeviceSurfaceFormatsKHR>(in.gipa(in.handle, "vkGetPhysicalDeviceSurfaceFormatsKHR"));
-    if (!in.ours) return f(p, s, n, out);
-    uint32_t c = 0; VkResult r = f(p, s, &c, nullptr); if (r != VK_SUCCESS) return r;
-    std::vector<VkSurfaceFormatKHR> all(c); r = f(p, s, &c, all.data()); if (r < 0) return r;
-    all.resize(c); std::erase_if(all, [](const VkSurfaceFormatKHR& x) { return x.colorSpace != VK_COLOR_SPACE_SRGB_NONLINEAR_KHR; });
-    const uint32_t have = uint32_t(all.size());
-    if (!out) { *n = have; return VK_SUCCESS; }
-    *n = std::min(*n, have); std::copy_n(all.begin(), *n, out);
-    return *n < have ? VK_INCOMPLETE : VK_SUCCESS;
-}
-VKAPI_ATTR VkResult VKAPI_CALL GetSurfaceFormats2(VkPhysicalDevice p, const VkPhysicalDeviceSurfaceInfo2KHR* s, uint32_t* n, VkSurfaceFormat2KHR* out) {
-    const Instance in = instance_of(p);
-    const auto f = reinterpret_cast<PFN_vkGetPhysicalDeviceSurfaceFormats2KHR>(in.gipa(in.handle, "vkGetPhysicalDeviceSurfaceFormats2KHR"));
-    if (!in.ours) return f(p, s, n, out);
-    uint32_t c = 0; VkResult r = f(p, s, &c, nullptr); if (r != VK_SUCCESS) return r;
-    std::vector<VkSurfaceFormat2KHR> all(c, {VK_STRUCTURE_TYPE_SURFACE_FORMAT_2_KHR}); r = f(p, s, &c, all.data()); if (r < 0) return r;
-    all.resize(c); std::erase_if(all, [](const VkSurfaceFormat2KHR& x) { return x.surfaceFormat.colorSpace != VK_COLOR_SPACE_SRGB_NONLINEAR_KHR; });
-    const uint32_t have = uint32_t(all.size());
-    if (!out) { *n = have; return VK_SUCCESS; }
-    *n = std::min(*n, have); for (uint32_t i = 0; i < *n; ++i) out[i].surfaceFormat = all[i].surfaceFormat;
-    return *n < have ? VK_INCOMPLETE : VK_SUCCESS;
-}
-
 VKAPI_ATTR void VKAPI_CALL DestroyInstance(VkInstance i, const VkAllocationCallbacks* a) {
     if (!i) return;
     Instance in;
@@ -809,7 +784,6 @@ EXPORT VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL amdnr_layer_GetInstanceProcAddr(
     if (!next) return nullptr;
     H("vkCreateWaylandSurfaceKHR", CreateWaylandSurface); H("vkCreateXcbSurfaceKHR", CreateXcbSurface); H("vkCreateXlibSurfaceKHR", CreateXlibSurface);
     H("vkDestroySurfaceKHR", DestroySurface);
-    if (in.ours) { H("vkGetPhysicalDeviceSurfaceFormatsKHR", GetSurfaceFormats); H("vkGetPhysicalDeviceSurfaceFormats2KHR", GetSurfaceFormats2); }
     const PFN_vkVoidFunction f = device_hook(n);
     return f ? f : next;
 }

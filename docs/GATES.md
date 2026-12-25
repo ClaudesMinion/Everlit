@@ -975,3 +975,11 @@ The off and on columns are over different frames of the clip (18 and 13): compar
 `tools/bench.py`: two sets in `~/.local/share/everlit/bench/`, their names and SHA-256 in `tests/bench_set.txt`; `match` gives the table for the five quality levels and refuses when a
 picture is missing, changed or not in the list (tried). The sets are still to be filled with stills from the owner's games, NR off. Until then the README's match figures stay those of
 2026-12-24, whose pictures no longer exist.
+
+## HDR games shown as SDR: fixed (2026-12-25)
+
+Seen by the owner in Red Dead Redemption (Wayland, HDR on in the game): grey blacks, dull whites. The game's swapchain was 10-bit but labelled sRGB, so its HDR10 picture was shown
+undecoded, and the network and lsfg-vk took it for SDR too. Cause: since Auto HDR (2026-12-24) the layer hid every HDR format from a game that did not ask for
+`VK_EXT_swapchain_colorspace`. RADV offers them to everyone (90 formats, with Everlit 9), and Wine does not ask. The hiding is gone; a game sees what it sees without Everlit.
+The test had demanded the hiding. `auto_hdr` now has HDR10 and scRGB without the extension, by themselves and as Wine asks for them: the old layer fails all three, the new one passes,
+validation and synchronization 0.
