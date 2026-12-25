@@ -10,8 +10,8 @@
 Formerly linux-amdnr-rdna3: `AMDNR=1` and old settings keep working.
 
 Native Linux neural rendering for AMD's RDNA 3.5 graphics. It runs NVIDIA's DLSS Neural Rendering network
-on a **Radeon 8060S** (Strix Halo, `gfx1151`) with Mesa's RADV driver, as a Vulkan layer that works in games with
-one environment variable: `EVERLIT=1`. It has its own in-game menu, supports HDR, and uses no Windows code at run time.
+on a **Radeon 8060S** (Strix Halo, `gfx1151`) with Mesa's RADV driver, as a Vulkan layer. One switch in
+its desktop app turns it on in every Steam and Proton game. It has its own in-game menu, supports HDR, and uses no Windows code at run time.
 
 ![The same frame with NR off and on](docs/images/before-after.jpg)
 
@@ -180,7 +180,7 @@ In motion that is hard to see; in still screenshots it can be noticed.
 - Build tools. On Arch or CachyOS:
 
 ```bash
-sudo pacman -S --needed git curl base-devel cmake ninja glslang vulkan-headers vulkan-icd-loader wayland wayland-protocols libxcb glfw python python-numpy
+sudo pacman -S --needed git curl base-devel cmake ninja glslang vulkan-headers vulkan-icd-loader wayland wayland-protocols libxcb glfw python python-numpy qt6-base qt6-svg   # the last two: the desktop app
 ```
 
 ## Install
@@ -203,7 +203,13 @@ Coming from linux-amdnr-rdna3: run `tools/install_layer.sh` with no game open. I
 
 ## Use
 
-Add `EVERLIT=1` to the game, start it, and press **Delete** to turn NR on:
+Open **Everlit** from the application menu and turn on **On in every Steam and Proton game**. Start a game and press **Delete** to turn NR on.
+
+A game appears in the app's list once it has run with Everlit, the last played first. Each has a switch of its own, and a click on its name
+opens its settings, the same as in the in-game menu. They apply from the game's next start. Programs that are neither Steam's nor Proton's, such as native
+games from elsewhere, are added by their file name.
+
+Without the app (it needs Qt 6), or for one game only:
 
 - **Steam:** launch options `EVERLIT=1 %command%`
 - **Faugus, Lutris, Heroic:** the environment variable `EVERLIT` with the value `1`
@@ -218,7 +224,7 @@ Add `EVERLIT=1` to the game, start it, and press **Delete** to turn NR on:
 The keys can be changed in the menu. **The very first start takes about a minute to show NR:** the driver compiles the
 network's shaders while you see the game's own picture. After that they are kept.
 
-`EVERLIT=0` keeps the layer out of a game.
+`EVERLIT=0` keeps the layer out of a game, whatever the app says.
 
 ### Frame generation (optional)
 
@@ -270,7 +276,7 @@ Turning smoothing on sets the frame limit to Off. Auto on the LSFG page takes th
 
 ## If something is wrong
 
-- **Nothing happens:** NR starts off in a new game, press Delete. Give the first start a minute or two. Then check that the game is 64-bit and uses Vulkan or Proton, and that `EVERLIT=1` reaches it.
+- **Nothing happens:** NR starts off in a new game, press Delete. Give the first start a minute or two. Then check that the game is 64-bit and uses Vulkan or Proton, and that it is switched on in the app, or `EVERLIT=1` reaches it.
 - **Flicker or shimmer:** keep Steady lighting on, then lower Scenery detail on the Look page. Object outlines still flicker a little.
 - **Muzzle flashes and other very short lights:** on 1/2 and 1/3 the flash itself can show slightly wrong colours, because it is gone before
   the network has answered. All avoids most of it.

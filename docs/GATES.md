@@ -891,3 +891,10 @@ that, 24 frames each; how much larger the error over the whole picture is than t
 Limits: **60 fps for 1/3, 120 for 1/4** (`kShareFps`, `src/layer/share.hpp`), and the game's motion in use. A second counts by its middle frame, so one long frame is nothing;
 open after 3 seconds at the limit, closed after 8 seconds more than 10 % below it. Closed ones are greyed with what they need, the next one down runs, and the saved choice
 stays. All and 1/2 are always open.
+
+## Desktop app and "on everywhere" (2026-12-25)
+
+`everlit` (Qt 6, left out where it is missing): one switch for every Steam and Proton game, the games that have run, and each one's settings, through the same files as the menu.
+`Settings::wanted_here()` decides per program: the launch option first, then the game's own file, then the switch. Tests: `profile`, `app` (every control, without a screen),
+`everywhere` (real windows: who gets the layer, a new game's file, settings made beforehand). Frame generation 3x set beforehand runs at 3x from the first start. Installing and
+removing tried in an empty home folder.

@@ -240,11 +240,21 @@ target_link_options(amdnr_layer PRIVATE ${AMDNR_WRAPS} -Wl,--exclude-libs,ALL -W
 set(AMDNR_LAYER_LIBRARY ${CMAKE_BINARY_DIR}/libVkLayer_everlit.so)
 configure_file(src/layer/everlit_layer.json.in ${CMAKE_BINARY_DIR}/layer/everlit_layer.json @ONLY)
 
-# What the tests share with the layer beyond headers: the keys' names, and what the desktop says of its displays
+# ---- the desktop app: only where Qt 6 is ---------------------------------------------------------------------------
+# What it shares with the layer beyond headers: the keys' names, and what the desktop says of its displays
 add_library(everlit_input STATIC src/layer/input.cpp ${GEN}/relative-pointer.c ${GEN}/relative-pointer-client.h ${GEN}/color-management.c ${GEN}/color-management-client.h)
 target_include_directories(everlit_input PRIVATE ${GEN} PUBLIC ${UPSTREAM}/toolchain/Vulkan-Headers/include)
 target_compile_definitions(everlit_input PRIVATE VK_USE_PLATFORM_WAYLAND_KHR VK_USE_PLATFORM_XCB_KHR)
 target_link_libraries(everlit_input PUBLIC PkgConfig::XCB PkgConfig::WAYLAND Threads::Threads)
+find_package(Qt6 QUIET COMPONENTS Widgets Svg)
+if(Qt6_FOUND)
+  add_executable(everlit src/app/main.cpp src/core/extent.cpp)
+  target_include_directories(everlit PRIVATE ${CORE} ${CMAKE_SOURCE_DIR}/include)
+  target_link_libraries(everlit PRIVATE everlit_input nr_upstream_core_int4 Qt6::Widgets)
+else()
+  message(STATUS "Qt 6 not found: without the desktop app")
+endif()
+
 # layer_test: a window (GLFW) showing a picture through a real swapchain
 find_package(glfw3 REQUIRED)
 add_executable(layer_test tests/layer_test.cpp)
@@ -302,6 +312,15 @@ add_test(NAME pacer COMMAND pacer_test)
 add_executable(profile_test tests/profile_test.cpp)
 target_link_libraries(profile_test PRIVATE everlit_input)
 add_test(NAME profile COMMAND profile_test)
+add_test(NAME everywhere COMMAND bash ${CMAKE_SOURCE_DIR}/tests/everywhere.sh ${CMAKE_BINARY_DIR})
+set_tests_properties(everywhere PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120 RUN_SERIAL ON)
+if(Qt6_FOUND)   # the desktop app's window, clicked through without a screen
+  add_executable(app_test tests/app_test.cpp src/core/extent.cpp)
+  target_include_directories(app_test PRIVATE ${CORE} ${CMAKE_SOURCE_DIR}/include)
+  target_link_libraries(app_test PRIVATE everlit_input nr_upstream_core_int4 Qt6::Widgets)
+  add_test(NAME app COMMAND app_test)
+  set_tests_properties(app PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
+endif()
 # Auto HDR: its colours against the formula, then a window with it under the validation layer
 add_executable(expand_test tests/expand_test.cpp ${EXPAND_SPV})
 target_include_directories(expand_test PRIVATE ${GEN})
