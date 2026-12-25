@@ -13,6 +13,7 @@
 #include <wayland-client.h>
 #include <xcb/xcb.h>
 #include "relative-pointer-client.h"
+#include "color-management-client.h"
 
 namespace amdnr {
 namespace {
@@ -219,6 +220,83 @@ float display_refresh() {
     for (wl_output* o : found.outputs) wl_output_destroy(o);
     wl_registry_destroy(r); wl_display_disconnect(d);
     return float(found.mhz) / 1000;
+}
+namespace {
+struct Lights {   // a connection of its own too, kept: the desktop says when the brightness was changed
+    struct Output { Lights* all; uint32_t name; wl_output* output = nullptr; wp_color_management_output_v1* colours = nullptr; wp_image_description_v1* image = nullptr; DisplayLight light, next; };
+    wl_display* d = nullptr; wl_registry* registry = nullptr; wp_color_manager_v1* manager = nullptr; std::vector<std::unique_ptr<Output>> outputs;
+    static void ask(Output& o) {
+        if (o.image) wp_image_description_v1_destroy(o.image);
+        o.image = wp_color_management_output_v1_get_image_description(o.colours);
+        static const wp_image_description_v1_listener il = [] {
+            wp_image_description_v1_listener l{};
+            l.failed = [](void*, wp_image_description_v1*, uint32_t, const char*) {};
+            l.ready = [](void* u, wp_image_description_v1* i, uint32_t) {
+                static const wp_image_description_info_v1_listener nl = [] {
+                    using Info = wp_image_description_info_v1; wp_image_description_info_v1_listener n{};
+                    n.done = [](void* u2, Info* f) { auto& o2 = *static_cast<Output*>(u2); o2.light = o2.next; wp_image_description_info_v1_destroy(f); };
+                    n.icc_file = [](void*, Info*, int32_t fd, uint32_t) { close(fd); };
+                    n.primaries = n.target_primaries = [](void*, Info*, int32_t, int32_t, int32_t, int32_t, int32_t, int32_t, int32_t, int32_t) {};
+                    n.primaries_named = n.tf_power = n.tf_named = n.target_max_cll = n.target_max_fall = [](void*, Info*, uint32_t) {};
+                    n.luminances = [](void* u2, Info*, uint32_t, uint32_t, uint32_t white) { static_cast<Output*>(u2)->next.white = float(white); };
+                    n.target_luminance = [](void* u2, Info*, uint32_t, uint32_t peak) { static_cast<Output*>(u2)->next.peak = float(peak); };
+                    return n; }();
+                static_cast<Output*>(u)->next = {};
+                wp_image_description_info_v1_add_listener(wp_image_description_v1_get_information(i), &nl, u);
+            };
+            return l; }();
+        wp_image_description_v1_add_listener(o.image, &il, &o);
+    }
+    void watch(Output& o) {
+        if (!manager || o.colours) return;
+        o.colours = wp_color_manager_v1_get_output(manager, o.output);
+        static const wp_color_management_output_v1_listener cl = {[](void* u, wp_color_management_output_v1*) { ask(*static_cast<Output*>(u)); }};
+        wp_color_management_output_v1_add_listener(o.colours, &cl, &o); ask(o);
+    }
+    Lights() {
+        if (std::getenv("WAYLAND_SOCKET") || !(d = wl_display_connect(nullptr))) return;
+        static const wl_registry_listener rl = {
+            [](void* u, wl_registry* r, uint32_t name, const char* i, uint32_t) {
+                auto& s = *static_cast<Lights*>(u);
+                if (!std::strcmp(i, wp_color_manager_v1_interface.name)) {
+                    s.manager = static_cast<wp_color_manager_v1*>(wl_registry_bind(r, name, &wp_color_manager_v1_interface, 1));
+                    static const wp_color_manager_v1_listener ml = {[](void*, wp_color_manager_v1*, uint32_t) {}, [](void*, wp_color_manager_v1*, uint32_t) {}, [](void*, wp_color_manager_v1*, uint32_t) {},
+                                                                    [](void*, wp_color_manager_v1*, uint32_t) {}, [](void*, wp_color_manager_v1*) {}};
+                    wp_color_manager_v1_add_listener(s.manager, &ml, u);
+                    for (auto& o : s.outputs) s.watch(*o);
+                } else if (!std::strcmp(i, wl_output_interface.name)) {
+                    s.outputs.push_back(std::make_unique<Output>(Output{&s, name})); Output& o = *s.outputs.back();
+                    o.output = static_cast<wl_output*>(wl_registry_bind(r, name, &wl_output_interface, 1));   // version 1: only geometry and modes, which nobody listens to
+                    s.watch(o);
+                }
+            },
+            [](void* u, wl_registry*, uint32_t name) {
+                auto& all = static_cast<Lights*>(u)->outputs;
+                for (size_t n = 0; n < all.size(); ++n) if (all[n]->name == name) {
+                    Output& o = *all[n]; o.light = {};   // kept, unplugged: an answer may still be on its way to it
+                }
+            }};
+        registry = wl_display_get_registry(d); wl_registry_add_listener(registry, &rl, this);
+        for (int n = 0; n < 4; ++n) wl_display_roundtrip(d);   // the displays, their descriptions, what is in them
+    }
+    DisplayLight now() {
+        DisplayLight best;
+        if (!d || wl_display_get_error(d)) return best;
+        if (wl_display_prepare_read(d) == 0) {
+            wl_display_flush(d);
+            pollfd p{wl_display_get_fd(d), POLLIN, 0};
+            if (::poll(&p, 1, 0) > 0) wl_display_read_events(d); else wl_display_cancel_read(d);
+        }
+        wl_display_dispatch_pending(d); wl_display_flush(d);
+        for (const auto& o : outputs) if (o->light.white > 0 && o->light.peak > best.peak) best = o->light;
+        return best;
+    }
+};
+}  // namespace
+DisplayLight display_light() {
+    static std::mutex lock; std::lock_guard g(lock);
+    static Lights* const lights = new Lights;   // never closed: a game may still draw while it exits
+    return lights->now();
 }
 Input& input() { static Input i; return i; }
 }  // namespace amdnr

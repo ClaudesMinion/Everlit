@@ -71,6 +71,8 @@ inline bool write_file(const fs::path& p, const std::string& text) {
     return !ec;
 }
 
+inline const char* const kStyle[3] = {"standard", "natural", "cinematic"};
+inline constexpr float kStyleDetail[3] = {1.0f, 0.6f, 1.0f};   // the detail a style starts with: at 100 % Natural flickers a quarter more than Standard
 inline const char* const kQuality[6] = {"fastest", "faster", "fast", "balanced", "high", "native"};
 
 struct Settings {
@@ -80,6 +82,7 @@ struct Settings {
     int quality = 1;
     int passes = 1; bool pass2_performance = false; float pass2_strength = 0.8f; bool pass2_colours = true;   // the further passes
     float strength = 1.0f, paper_white = 203.0f;
+    int style = 0; float light = 1.0f, detail = 1.0f, skin = -1.0f, colour = 1.0f;   // the Look page; skin below 0: as detail
     bool fg = false, fg_performance = true, fg_own = false;   // frame generation (lsfg.hpp); fg_own: set in our menu
     int fg_multiplier = 2; float fg_flow = 0.8f;
     bool fg_auto = false; int fg_target = 120;   // Auto FG: the multiplier is chosen to show this many frames per second
@@ -87,7 +90,7 @@ struct Settings {
     int fg_now = 2;                              // the one it has chosen; never saved
     int multiplier() const { return fg_auto ? fg_now : fg_multiplier; }
     int limit = 0;            // frames per second the game is held to; 0: off
-    bool auto_hdr = false; float peak = 600;   // Auto HDR: an SDR game shown in HDR10, its brightest white in nits
+    bool auto_hdr = false, desktop_light = true; float peak = 600;   // Auto HDR: an SDR game shown in HDR10, its brightest white in nits; desktop_light: as bright as the desktop's settings say
     bool smooth = false;      // Framerate smoothing: the limit is chosen from the frame time
     int key_menu = 110, key_toggle = 111;   // Insert, Delete
 
@@ -103,12 +106,15 @@ struct Settings {
         enabled = flag("enabled", true); on = flag("nr", on); steady = flag("steady_light", true); spread = flag("two_frames", true) ? 2 : 1; spread = int(number(g, "spread", float(spread), 1, 3)); foveated = flag("foveated", foveated);
         if (const auto i = g.find("quality"); i != g.end()) for (int q = 0; q < 6; ++q) if (i->second == kQuality[q]) quality = q;
         strength = number(g, "strength", 1.0f, 0.0f, 1.0f);
+        if (const auto i = g.find("style"); i != g.end()) for (int q = 0; q < 3; ++q) if (i->second == kStyle[q]) style = q;
+        light = number(g, "light", 1.0f, 0.0f, 2.0f); detail = number(g, "detail", kStyleDetail[style], 0.0f, 1.0f);
+        skin = number(g, "skin_detail", -1.0f, -1.0f, 1.0f); colour = number(g, "colour", 1.0f, 0.0f, 1.0f);
         passes = int(number(g, "passes", 1, 1, 3)); pass2_performance = flag("multi_pass_performance", false);
         pass2_strength = number(g, "multi_pass_strength", pass2_strength, 0.0f, 1.0f); pass2_colours = flag("multi_pass_keep_colours", true);
         paper_white = number(g, "paper_white", 203.0f, 80.0f, 500.0f);
         limit = int(number(g, "limit", 0, 0, 240)); if (limit < 20) limit = 0;
         smooth = flag("smoothing", false); if (smooth) limit = 0;   // one or the other
-        auto_hdr = flag("auto_hdr", false); peak = number(g, "peak_nits", 600, 300, 2000);
+        auto_hdr = flag("auto_hdr", false); desktop_light = flag("hdr_brightness_from_desktop", true); peak = number(g, "peak_nits", 600, 300, 2000);
         if (const char* e = own_env("AUTO_HDR"); e && *e == '1') auto_hdr = true;   // for tests
         if ((fg_own = g.count("frame_generation"))) {
             fg = flag("frame_generation", false); fg_performance = flag("fg_performance", true);
@@ -119,7 +125,7 @@ struct Settings {
         key("menu", key_menu); key("toggle", key_toggle);
     }
     bool save_game() const {
-        char n[400]; std::snprintf(n, sizeof n, "strength = %.2f\npaper_white = %.0f\npasses = %d\nmulti_pass_performance = %s\nmulti_pass_strength = %.2f\nmulti_pass_keep_colours = %s\nlimit = %d\nsmoothing = %s\nauto_hdr = %s\npeak_nits = %.0f\n", strength, paper_white, passes, pass2_performance ? "true" : "false", pass2_strength, pass2_colours ? "true" : "false", limit, smooth ? "true" : "false", auto_hdr ? "true" : "false", peak);
+        char n[720]; std::snprintf(n, sizeof n, "style = \"%s\"\nlight = %.2f\ndetail = %.2f\nskin_detail = %.2f\ncolour = %.2f\nstrength = %.2f\npaper_white = %.0f\npasses = %d\nmulti_pass_performance = %s\nmulti_pass_strength = %.2f\nmulti_pass_keep_colours = %s\nlimit = %d\nsmoothing = %s\nauto_hdr = %s\nhdr_brightness_from_desktop = %s\npeak_nits = %.0f\n", kStyle[style], light, detail, skin, colour, strength, paper_white, passes, pass2_performance ? "true" : "false", pass2_strength, pass2_colours ? "true" : "false", limit, smooth ? "true" : "false", auto_hdr ? "true" : "false", desktop_light ? "true" : "false", peak);
         char l[192] = "";
         if (fg_own) std::snprintf(l, sizeof l, "frame_generation = %s\nfg_multiplier = %d\nfg_flow_scale = %.2f\nfg_performance = %s\nfg_auto = %s\n", fg ? "true" : "false", fg_multiplier, fg_flow, fg_performance ? "true" : "false", fg_auto ? "true" : "false");
         if (fg_own && fg_target_own) std::snprintf(l + std::strlen(l), sizeof l - std::strlen(l), "fg_target = %d\n", fg_target);

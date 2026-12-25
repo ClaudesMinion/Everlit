@@ -459,6 +459,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateSwapchain(VkDevice h, const VkSwapchainCrea
     s->hdr_offered = offered; s->game_format = ci->imageFormat;
     if (expand) { s->expand = true; s->format = Expand::kFormat; s->space = VK_COLOR_SPACE_HDR10_ST2084_EXT; s->pictures = std::move(pictures); d->told_peak = 0; d->expand_missed = 0; }
     d->refresh = display_refresh();
+    if (expand) display_light();   // asks now, not while a frame is made
     // Wine's Wayland driver asks for "pass through" in place of scRGB and HDR10, and only of those: it tells the compositor
     // the real space itself (winewayland.so, wayland_vulkan_map_colorspace). The format says which of the two it was.
     if (s->space == VK_COLOR_SPACE_PASS_THROUGH_EXT) {
@@ -603,6 +604,12 @@ bool process(Device& d, Swapchain& s, uint32_t index, VkQueue q, uint32_t family
         d.measured = net; d.smoother = {}; d.pacer.reset();
     }
 
+    // Auto HDR as bright as the desktop's settings say. The desktop shows a signal of 203 nits (BT.2408's white) at its own white for
+    // SDR programs, so that is what the game's white gets, whatever the desktop's is, and the peak is counted from there
+    const DisplayLight desk = s.expand ? display_light() : DisplayLight{};
+    const bool told = desk.white > 0 && desk.peak > 1.2f * desk.white;
+    const auto lights = [&] { return told && d.settings.desktop_light ? DisplayLight{std::clamp(desk.peak / desk.white * 203.0f, 300.0f, 2000.0f), 203.0f} : DisplayLight{d.settings.peak, d.settings.paper_white}; };
+
     bool menu = false;
     if (s.handle == d.menu_on && (flags & VK_QUEUE_GRAPHICS_BIT)) {
         const int space = pq ? 2 : scrgb ? 3 : srgb ? 1 : 0;
@@ -616,7 +623,7 @@ bool process(Device& d, Swapchain& s, uint32_t index, VkQueue q, uint32_t family
             const auto t = std::chrono::steady_clock::now();
             const float dt = d.last.time_since_epoch().count() ? std::chrono::duration<float>(t - d.last).count() : 0.016f; d.last = t;
             InputFrame in; input().poll(s.surface, in);
-            MenuInfo i; i.extent = s.extent; i.space = space; i.signal = s.space; i.hdr = pq || scrgb; i.running = run; i.building = d.busy; i.limit_fps = float(d.limit_now()); i.by_fg = d.fg_auto(); i.refresh = d.refresh; i.expanding = s.expand; i.hdr_offered = s.hdr_offered && !d.expand_failed;
+            MenuInfo i; i.extent = s.extent; i.space = space; i.signal = s.space; i.hdr = pq || scrgb; i.running = run; i.building = d.busy; i.limit_fps = float(d.limit_now()); i.by_fg = d.fg_auto(); i.refresh = d.refresh; i.expanding = s.expand; if (told) { i.desk_peak = desk.peak; i.desk_white = desk.white; i.peak = lights().peak; i.paper_white = lights().white; } i.hdr_offered = s.hdr_offered && !d.expand_failed;
             { const Pacer::Stats p = d.pacer.stats(); i.work_ms = p.work_ms; i.gpu_busy = p.busy; i.missed = p.missed; }
             i.problem = !known ? "This game's colour format isn't supported." : d.problem;
             if (run) { i.gpu_ms = amdnr_get_last_gpu_time_ms(d.now.ctx); amdnr_get_last_gpu_split_ms(d.now.ctx, i.split); amdnr_get_work_extent(d.now.ctx, &i.work_w, &i.work_h); amdnr_get_pass2_extent(d.now.ctx, &i.pass2_w, &i.pass2_h); }
@@ -624,6 +631,7 @@ bool process(Device& d, Swapchain& s, uint32_t index, VkQueue q, uint32_t family
         }
     }
     if (!run && !menu && !s.expand) return false;
+    const DisplayLight light = lights();
 
     Slot& x = s.slots[index];
     if (x.pending) { d.WaitForFences(d.handle, 1, &x.fence, VK_TRUE, UINT64_MAX); x.pending = false; }
@@ -636,13 +644,13 @@ bool process(Device& d, Swapchain& s, uint32_t index, VkQueue q, uint32_t family
         const Expand::Picture& game = s.pictures.all[index];
         barrier(d, x.cmd, game.image, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         at = VK_IMAGE_LAYOUT_UNDEFINED; to(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
-        d.expand.record(x.cmd, game, x.view, s.extent, d.settings.paper_white, d.settings.peak, !Expand::srgb(s.game_format));
+        d.expand.record(x.cmd, game, x.view, s.extent, light.white, light.peak, !Expand::srgb(s.game_format));
         barrier(d, x.cmd, game.image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);   // as the game left it
-        if (d.SetHdrMetadataEXT && d.told_peak != std::max(d.settings.peak, d.settings.paper_white)) {   // so that the desktop doesn't expect 10000 nits and darken it
-            const float top = d.told_peak = std::max(d.settings.peak, d.settings.paper_white);
+        if (d.SetHdrMetadataEXT && d.told_peak != std::max(light.peak, light.white)) {   // so that the desktop doesn't expect 10000 nits and darken it
+            const float top = d.told_peak = std::max(light.peak, light.white);
             VkHdrMetadataEXT m{VK_STRUCTURE_TYPE_HDR_METADATA_EXT};
             m.displayPrimaryRed = {0.708f, 0.292f}; m.displayPrimaryGreen = {0.170f, 0.797f}; m.displayPrimaryBlue = {0.131f, 0.046f}; m.whitePoint = {0.3127f, 0.3290f};
-            m.maxLuminance = top; m.minLuminance = 0.001f; m.maxContentLightLevel = top; m.maxFrameAverageLightLevel = std::min(top, d.settings.paper_white);
+            m.maxLuminance = top; m.minLuminance = 0.001f; m.maxContentLightLevel = top; m.maxFrameAverageLightLevel = std::min(top, light.white);
             d.SetHdrMetadataEXT(d.handle, 1, &s.handle, &m);
         }
     }
@@ -655,7 +663,8 @@ bool process(Device& d, Swapchain& s, uint32_t index, VkQueue q, uint32_t family
         barrier(d, x.cmd, s.kept, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
     }
     if (run) {
-        const AmdnrControls k{d.settings.strength, d.settings.paper_white, d.settings.steady ? 1.0f : 0.0f, uint32_t(d.settings.spread), d.settings.pass2_strength, d.settings.pass2_colours ? 1.0f : 0.0f}; amdnr_set_controls(d.now.ctx, &k);
+        const AmdnrControls k{d.settings.strength, light.white, d.settings.steady ? 1.0f : 0.0f, uint32_t(d.settings.spread), d.settings.pass2_strength, d.settings.pass2_colours ? 1.0f : 0.0f}; amdnr_set_controls(d.now.ctx, &k);
+        const AmdnrLook look{AmdnrStyle(d.settings.style), d.settings.light, d.settings.detail, d.settings.skin, d.settings.colour}; amdnr_set_look(d.now.ctx, &look);
         AmdnrFrame f{}; f.image = x.image; f.format = s.format; f.width = s.extent.width; f.height = s.extent.height;
         f.layout_before = at; f.layout_after = VK_IMAGE_LAYOUT_GENERAL;
         f.colour_space = pq ? AMDNR_COLOUR_HDR10 : scrgb ? AMDNR_COLOUR_SCRGB : AMDNR_COLOUR_SDR;

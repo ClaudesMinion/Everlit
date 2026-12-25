@@ -28,4 +28,8 @@ public:
 Input& input();
 // The fastest display's refresh rate in Hz, 0: unknown. Asks the desktop: not for every frame.
 float display_refresh();
+// The brightest display's peak and its white for SDR programs, in nits, as the desktop has them now; 0: unknown.
+// The first call asks and waits for the answer, later ones only take in what the desktop sent since.
+struct DisplayLight { float peak = 0, white = 0; };
+DisplayLight display_light();
 }  // namespace amdnr

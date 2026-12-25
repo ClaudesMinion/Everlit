@@ -149,6 +149,18 @@ typedef struct AmdnrControls {
 } AmdnrControls;
 AmdnrResult amdnr_set_controls(AmdnrContext ctx, const AmdnrControls* controls);
 
+/* How the network's change looks, used from its next run on. A context starts with the values in brackets, which are what NVIDIA's
+ * DLL starts with. A call of its own, so that a caller that does not know it keeps them. */
+typedef enum AmdnrStyle { AMDNR_STYLE_STANDARD = 0, AMDNR_STYLE_NATURAL = 1, AMDNR_STYLE_CINEMATIC = 2 } AmdnrStyle;
+typedef struct AmdnrLook {
+    AmdnrStyle style;   /* [STANDARD]. The others are graded too, by a shader of tools/tune_shaders.py (OPT_ULTRA only) */
+    float light;        /* 0 .. 2 [1]: the network's local tone */
+    float detail;       /* 0 .. 2 [1]: its local structure */
+    float skin;         /* 0 .. 2: the same for skin, which the network finds itself; below 0 [-1]: as `detail` */
+    float colour;       /* 0 .. 1 [1]: 0 keeps the game's own colours and takes only the change of brightness */
+} AmdnrLook;
+AmdnrResult amdnr_set_look(AmdnrContext ctx, const AmdnrLook* look);
+
 /* Records the whole processing of one frame into cmd (recording, on the context's queue family). Submits from one
  * context must go to one queue, in order; the recorded work waits for earlier work on the frame and on the
  * context's own images. */

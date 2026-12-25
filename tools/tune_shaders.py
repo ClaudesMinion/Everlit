@@ -35,6 +35,8 @@ TUNED = {
     "vitattn": Q,
     "ffwd3": Q,
 }
+# The post block again with the Natural / Cinematic grade, which upstream has for RDNA 4 only
+GRADED = {"fswinimagepost32": "fswinimagepost32_grade"}
 
 
 def main():
@@ -57,20 +59,23 @@ def main():
         src = Path(t) / "rdna3"
         shutil.copytree(SRC, src)
         subprocess.run(["patch", "-s", "-p1", "-d", str(src), "-i", str(ROOT / "patches/rdna3-8060s.patch")], check=True)
+        subprocess.run(["patch", "-s", "-p1", "-d", str(src), "-i", str(ROOT / "patches/rdna3-style-grade.patch")], check=True)
+        shutil.copy2(UP / "linux/shaders/rdna4/include/nr_style_grade.glsl", src / "include")
         shutil.rmtree(out, ignore_errors=True)
         shutil.copytree(shipped, out)
 
-        def compile_one(name):
+        def compile_one(name, more=(), to=None):
             source, defines = table(name)
             change = TUNED[name]
             names = {c.lstrip("-").split("=")[0] for c in change}
             defines = [d for d in defines if d.split("=")[0] not in names] + [c for c in change if c[0] != "-"]
             r = subprocess.run([str(UP / "toolchain/glslang/bin/glslang"), "-V", "--target-env", "vulkan1.3",
-                                f"-I{src / 'include'}", *("-D" + d for d in defines), str(src / source),
-                                "-o", str(out / f"g_{name}.spv")], capture_output=True, text=True)
+                                f"-I{src / 'include'}", *("-D" + d for d in [*defines, *more]), str(src / source),
+                                "-o", str(out / f"g_{to or name}.spv")], capture_output=True, text=True)
             return f"{name}: {r.stdout}{r.stderr}" if r.returncode else None
 
         failed = [e for e in ThreadPoolExecutor().map(compile_one, TUNED) if e]
+        failed += [e for name, to in GRADED.items() if (e := compile_one(name, ["NR_STYLE_GRADE=1"], to))]
         if failed:
             sys.exit("\n".join(failed))
     print(f"{out}: {len(TUNED)} shaders tuned for the 8060S")

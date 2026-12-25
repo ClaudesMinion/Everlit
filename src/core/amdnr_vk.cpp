@@ -269,6 +269,7 @@ struct AmdnrContext_T {
     Image whole;                       // the frame at 100 % with nothing else on: the network runs on it, so always RGBA16F
     Image source, shown[2], kept[2][2];       // spread: the picture the network is on, the two newest answers' edits
     AmdnrControls controls{1.0f, 203.0f, 0.0f, 0, 1.0f, 1.0f};
+    AmdnrLook look{AMDNR_STYLE_STANDARD, 1.0f, 1.0f, -1.0f, 1.0f};
     // amdnr_hdr.comp, made on the first HDR frame
     VkDescriptorSetLayout hdr_layout = VK_NULL_HANDLE;
     VkPipelineLayout hdr_pipe_layout = VK_NULL_HANDLE;
@@ -1091,6 +1092,18 @@ AMDNR_API AmdnrResult amdnr_set_controls(AmdnrContext ctx, const AmdnrControls* 
     return AMDNR_OK;
 }
 
+AMDNR_API AmdnrResult amdnr_set_look(AmdnrContext ctx, const AmdnrLook* k) {
+    if (!ctx || !k) return AMDNR_ERROR_INVALID_ARGUMENT;
+    const auto in = [](float v, float top) { return v >= 0.0f && v <= top; };
+    if (unsigned(k->style) > AMDNR_STYLE_CINEMATIC || !in(k->light, 2.0f) || !in(k->detail, 2.0f) || !(k->skin < 0.0f || in(k->skin, 2.0f)) || !in(k->colour, 1.0f)) {
+        ctx->error = "style, light, detail, skin or colour out of range";
+        return AMDNR_ERROR_INVALID_ARGUMENT;
+    }
+    ctx->look = *k;
+    for (AmdnrContext_T* p = ctx->inner; p; p = p->inner) { p->look = *k; p->look.colour = 1.0f; }   // the colours are put back once, at the end
+    return AMDNR_OK;
+}
+
 // ---- the network spread over two frames ---------------------------------------------------------------------------------
 // A run's second half was recorded with the first and must run before anything else does on the network: its tile counters
 // and sync words count whole runs, so a half left out would make every later wait run to its limit - the GPU hang that
@@ -1316,7 +1329,7 @@ AMDNR_API AmdnrResult amdnr_record_dispatch(AmdnrContext ctx, VkCommandBuffer cm
         const bool steady = c.controls.steady > 0.0f;
         const uint32_t spread = c.controls.spread;
         const bool track = spread > 1 || steady;   // the edit follows the picture's motion (amdnr_reuse.comp)
-        const bool compose = c.reduced() || hdr || c.controls.strength < 1.0f || track || c.foveated() || c.inner;
+        const bool compose = c.reduced() || hdr || c.controls.strength < 1.0f || c.look.colour < 1.0f || track || c.foveated() || c.inner;
         Image& frame = compose || c.frame.format == kF16 ? c.frame : c.whole;
         if (!frame.image) frame = c.make_image(c.W, c.H, kF16, AmdnrContext_T::kUsage);
         if (track) c.need_spread();
@@ -1362,6 +1375,8 @@ AMDNR_API AmdnrResult amdnr_record_dispatch(AmdnrContext ctx, VkCommandBuffer cm
         net.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
                     VK_IMAGE_USAGE_TRANSFER_DST_BIT;
         nr::Controls controls;
+        controls.style = int(c.look.style); controls.local_tone = c.look.light; controls.local_structure = c.look.detail;
+        controls.skin_structure = c.look.skin < 0.0f ? -1.0f : c.look.skin;
         if (!compose) {
             // 2. 100 %: the network on `frame`
             stamp(2);
@@ -1377,13 +1392,14 @@ AMDNR_API AmdnrResult amdnr_record_dispatch(AmdnrContext ctx, VkCommandBuffer cm
             const Image& source = hdr ? c.enc : frame;
             w2::Settings s;
             s.transfer = 3;   // ini Transfer 3: edge-aware (docs/GATES.md item 1)
-            s.transfer_strength = c.controls.strength;
+            s.transfer_strength = c.controls.strength; s.colour_strength = c.look.colour;
             if (hdr) s.white_point_scale = c.controls.paper_white_nits / 80.0f;
             // Upstream's ColourLimit costs 1.1-1.6 points on Witcher and brightens saturated blue (docs/GATES.md, HDR)
             static const bool limit = amdnr::own_env("COLOUR_LIMIT") && *amdnr::own_env("COLOUR_LIMIT") == '1';
             s.colour_limit = limit;
             w2::Constants constants = w2::resolve_constants(s, w2::Constants{}, !hdr, c.W, c.H, float(c.w) / float(c.W));
             if (hdr || track) constants.padding[3] = pq ? 1u : hdr ? 0u : 2u;   // amdnr_hdr.comp
+            if (hdr && c.look.style == AMDNR_STYLE_NATURAL && c.runtime->style_grade_active()) for (const AmdnrContext_T* p = &c; p; p = p->inner) ++constants.padding[2];   // the passes that were graded
             if (track) constants.model_work_scale = std::min(constants.model_work_scale, 0.999f);   // PASS 2 takes its edits, at 100 % too
             if (half != 2) {
             if (hdr) {

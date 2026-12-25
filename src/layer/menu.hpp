@@ -17,6 +17,7 @@ struct MenuInfo {              // what the layer tells the menu each frame
     bool running = false, building = false, hdr = false;
     float limit_fps = 0;       // the frame limit in use, 0: none
     float refresh = 0;         // the display's, Hz, 0: unknown
+    float desk_peak = 0, desk_white = 0, peak = 0, paper_white = 0;   // the display's as the desktop has them (0: unknown), and what Auto HDR uses
     bool expanding = false, hdr_offered = false;   // Auto HDR is at work; the display takes HDR10
     bool by_fg = false;        // set by Auto FG
     float work_ms = 0, gpu_busy = 0, missed = 0;   // the pacer's numbers: a frame's need, and shares 0..1

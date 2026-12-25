@@ -1,7 +1,7 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
 // HDR around the network (libamdnr_vk.so), one module per PASS over one set of bindings. The composition is upstream's
-// wilsjo2_resolve.comp with Transfer 5 (edge-aware), a colour strength of 1 and no debug views, skin step or replacement.
+// wilsjo2_resolve.comp with Transfer 5 (edge-aware), a colour strength of at most 1 and no debug views, skin step or replacement.
 //   PASS 0: frame (the game's pixels as they came, RGBA16F) -> enc, the SDR picture the network sees, 10 bits
 //           (/ paper white, upstream's soft knee above 0.75, sRGB)
 //   PASS 1: proxy, answer -> edit0, edit1: the network's change per pixel of its own size, so that PASS 2, which reads 16
@@ -39,6 +39,17 @@ vec3 linear_of(vec3 v) {
 }
 
 #if PASS == 2
+#include "nr_style_grade.glsl"
+// Natural's grade dims a strong colour by a quarter on top of what the network takes, which in HDR leaves it dull: that part is
+// given back, by how strong the game's own colour is, never brighter than the game had it. Greys keep the grade.
+vec3 ungrade(vec3 M, vec3 P) {
+    const float top = maxch(P), w = smoothstep(0.35, 0.85, (top - minch(P)) / max(top, 1e-4)) * smoothstep(0.0, 0.02, top);
+    if (w <= 0.0) return M;
+    const vec3 p = srgb_encode(P);
+    const float dim = dot(srgb_decode(nr_style_grade(1u, p, p, 1.0)), kLuma) / max(dot(P, kLuma), 1e-5);
+    const float back = pow(1.0 / clamp(dim, 0.5, 1.0), w * float(cb.Padding[2]));
+    return M * clamp(top / max(maxch(M), 1e-5), 1.0, back);
+}
 // lighting() of wilsjo2_common.glsl on the prepared pixels, its Gaussian of the distance split into rows and columns
 vec3 lit(uvec2 xy, vec3 P) {
     const ivec2 wh = imageSize(edit0), hi = wh - 1;
@@ -86,6 +97,7 @@ void main() {
     vec3 P, M;
     if (cb.ModelWorkScale < 1.0) { P = full_proxy(O); M = cube_scale(P, lit(uvec2(p), P)); }
     else { P = model_value(texelFetch(t0, p, 0).rgb); M = model_value(texelFetch(t1, p, 0).rgb); }
+    if (cb.Padding[2] != 0u) M = ungrade(M, P);
     const float YP = luma(P);
     if (cb.ColourLimit != 0u) {
         const vec3 Pf = max(P, vec3(1.0 / 1024.0)), lr = log2(max(M, vec3(1.0 / 1024.0))) - log2(Pf);
@@ -100,6 +112,7 @@ void main() {
     const float b = clamp(q, 1.0 / g, g), lift = b / max(q, 1e-6);
     if (cb.ColourLimit != 0u && q < 1.0 / g && lift > 1.0 && YO > 1e-6) U += O * (max(YU, 0.0) * (lift - 1.0) / YO);
     else U *= lift;
+    if (cb.ColourStrength < 1.0) U = lerp3(O * b, U, cb.ColourStrength);   // the game's own colour at the new brightness
     const vec3 R = max(U * N, vec3(0.0));
     const float y0 = dot(K, kLuma), y1 = dot(R, kLuma);
     vec3 o = R + (L - K) * (y0 > 1e-5 ? clamp(y1 / y0, 0.0, 4.0) : 1.0);

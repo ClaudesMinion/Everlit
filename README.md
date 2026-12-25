@@ -33,7 +33,8 @@ less: a little more contrast on metal and in the shadows. Faces, daylight and ol
 
 - Runs on the finished picture of a Vulkan game, or a DirectX game through Proton (DXVK, VKD3D-Proton).
 - Works out its own resolution from the game's, at any shape. Tested at 16:10 (1920×1200, 2560×1600) and 16:9 (1920×1080, 2560×1440).
-- SDR, HDR10 and scRGB. HDR is recognised by itself, also under Proton. **Auto HDR** shows SDR games in HDR10.
+- SDR, HDR10 and scRGB. HDR is recognised by itself, also under Proton. **Auto HDR** shows SDR games in HDR10, as bright as KDE's display settings say.
+- The look is yours: three styles, and sliders for light, detail, skin and colour.
 - Settings are saved per game.
 
 ![The in-game menu](docs/images/menu.png)
@@ -49,6 +50,47 @@ less: a little more contrast on metal and in the shadows. Faces, daylight and ol
 
 **A new game starts with NR off.** Turn it on with Delete or in the menu; the choice is kept for that game. The other settings
 start at Faster, 100 % strength, with Per frame at 1/2, and Foveated and Steady lighting on. While NR is off the network isn't loaded.
+
+### Look: styles and sliders
+
+![The Witcher 3 with NR off and in the three styles](docs/images/styles-witcher.jpg)
+
+![Tomb Raider with NR off and in the three styles](docs/images/styles-tomb-raider.jpg)
+
+*The Witcher 3 and Tomb Raider, 1920×1080 captures at Faster. Natural with its Detail at 60 %, as it starts.*
+
+<img src="docs/images/menu-look.png" alt="The Look page" width="430">
+
+| Setting | What it is for |
+|---|---|
+| **Style** | **Standard**: the network's own look, and the default. **Natural**: softer contrast, sunlit places darker. **Cinematic**: muted colours, a little softer |
+| **Light** | How strongly the network relights the picture, 0 to 200 % |
+| **Detail** | Its fine texture, 0 to 100 %. Lower is steadier in motion: 50 % about halves the flicker |
+| **Skin detail** | The same for skin alone, which the network finds by itself. Auto: as Detail. A subtle one |
+| **Colour** | 0 % keeps the game's own colours and takes only light and detail |
+
+![Light at 0 and 200 %, Detail at 0 % and Colour at 0 %](docs/images/look-sliders.jpg)
+
+*Standard, with one slider moved in each picture.*
+
+Everything starts at the network's own values. None of it costs time that could be measured, except the two graded styles: 0.2 ms at most
+with the whole network in one frame.
+
+Natural flickers a quarter more than Standard at full detail, so choosing it sets Detail to 60 %, unless you have set your own. That makes it
+as steady as Standard. Detail at 100 % gives NVIDIA's Natural.
+
+Compared with pictures from NVIDIA's DLL on an RTX 5090, one Witcher 3 still at 1920×1080, as the share of its change that is reproduced:
+
+| | Native | Faster |
+|---|---|---|
+| Standard | 96 % | 84 % |
+| Natural, Detail 100 % | 96 % | 83 % |
+| Natural, Detail 60 % | 90 % | |
+| Cinematic | 97 % | 84 % |
+
+The reference is a JPEG; its compression noise, measured on the same file's unprocessed picture, is taken off.
+
+In HDR, Natural's grade would leave strong colours dull, so that part of it is given back. Pure green stays darker than with Standard.
 
 ### Multi-pass, for games with time to spare
 
@@ -152,6 +194,8 @@ downloading. It can be run again; finished steps are skipped.
 
 To remove the layer: `tools/install_layer.sh --remove`. Weights and shaders stay in `~/.local/share/everlit`, settings in `~/.config/everlit`.
 
+To update: close your games, then `git pull` and run `tools/setup.sh` with the DLL again. An update from before the Look page compiles the shaders once more.
+
 Coming from linux-amdnr-rdna3: run `tools/install_layer.sh` with no game open. It takes the old layer out and moves its settings, shaders and weights.
 
 ## Use
@@ -194,14 +238,18 @@ On a busy GPU a change can take one longer frame (49 ms in a test).
 
 The **HDR** page can show an SDR game in HDR. Turn HDR on in the desktop first. It works with NR on or off and with frame generation.
 
+<img src="docs/images/menu-hdr.png" alt="The HDR page" width="430">
+
 | Setting | What it is for |
 |---|---|
 | **Auto HDR** | Off by default. Brightens the top of the picture and leaves the rest as it was |
-| **Peak** | Your display's brightest white, 300 to 2000 nits |
-| **Paper white** | How bright the game's normal white is. In a game with HDR of its own: tells NR the same |
+| **Automatic** | On by default. Takes the display's peak from the desktop (tested with KDE Plasma) and shows the game's white as bright as other SDR programs. Made to follow when you change the brightness |
+| **Peak** | With Automatic off: your display's brightest white, 300 to 2000 nits |
+| **Paper white** | With Automatic off: how bright the game's normal white is. In a game with HDR of its own: tells NR the same |
 
 The game needs Wayland: windows on X11 or XWayland are not offered HDR. Under Proton that means `PROTON_ENABLE_WAYLAND=1`. White text in
-menus goes to the peak as well; lower Peak if it is too bright. Settings files call these `auto_hdr`, `peak_nits` and `paper_white`.
+menus goes to the peak as well; if it is too bright, turn Automatic off and lower Peak. Paper white reads 203 with Automatic on whatever your brightness is:
+the desktop shows a signal of 203 nits at its own white. Settings files call these `auto_hdr`, `hdr_brightness_from_desktop`, `peak_nits` and `paper_white`.
 
 ### Frame limiter
 
@@ -220,7 +268,7 @@ Turning smoothing on sets the frame limit to Off. Auto on the LSFG page takes th
 ## If something is wrong
 
 - **Nothing happens:** NR starts off in a new game, press Delete. Give the first start a minute or two. Then check that the game is 64-bit and uses Vulkan or Proton, and that `EVERLIT=1` reaches it.
-- **Flicker or shimmer:** keep Steady lighting on. Object outlines still flicker a little.
+- **Flicker or shimmer:** keep Steady lighting on, then lower Detail on the Look page. Object outlines still flicker a little.
 - **Muzzle flashes and other very short lights:** on 1/2 and 1/3 the flash itself can show slightly wrong colours, because it is gone before
   the network has answered. All avoids most of it.
 - **The frame rate slides down while the GPU is mostly idle:** try turning the game's AMD Anti-Lag 2 off. That cured it in one game (Longshot).
@@ -233,7 +281,7 @@ Turning smoothing on sets the frame limit to Off. Auto on the LSFG page takes th
 - `src/core/`: `libamdnr_vk`, the network with everything around it, C interface in [`include/amdnr_vk.h`](include/amdnr_vk.h)
 - `src/layer/`: the Vulkan layer and its menu
 - `src/shaders/`: HDR, steady lighting, motion and reuse, foveation
-- `tools/tune_shaders.py`, `patches/`: the network's shaders rewritten for the 8060S, with byte-identical results
+- `tools/tune_shaders.py`, `patches/`: the network's shaders rewritten for the 8060S, with byte-identical results, and the grade of Natural and Cinematic, which upstream has for RDNA 4 only
 - [`docs/GATES.md`](docs/GATES.md): the working log, with every measurement on the way
 
 Tests: `cmake --build build && ctest --test-dir build` (needs the GPU and the weights).
@@ -243,7 +291,7 @@ Tests: `cmake --build build && ctest --test-dir build` (needs the GPU and the we
 The network's engine and shaders are [DLSSNR-RDNA3](https://github.com/saaaaaaaaaaaaaaaaaas/DLSSNR-RDNA3) by mochizuki0323 (MIT), fetched at
 `v0.1.1-z1e.5` and patched at build time. The menu is [Dear ImGui](https://github.com/ocornut/imgui) (MIT) with the Roboto font.
 See [`THIRD_PARTY.md`](THIRD_PARTY.md). DLSS and the network's weights are NVIDIA's; the game pictures belong to their owners,
-CD PROJEKT RED and Microsoft.
+CD PROJEKT RED, Crystal Dynamics and Microsoft.
 
 Written with [Claude Code](https://claude.com/claude-code).
 

@@ -23,7 +23,7 @@ constexpr ImU32 kSolid = IM_COL32(32, 32, 34, 255), kBack = IM_COL32(32, 32, 34,
                 kBars = IM_COL32(150, 150, 156, 255);
 constexpr float kMargin = 10.0f;   // from the screen's top and right edges, in its own pixels
 const char* const kNames[6] = {"Fastest", "Faster", "Fast", "Balanced", "High", "Native"};
-const char* const kPages[7] = {"Picture", "Multi-Pass", "LSFG", "HDR", "Limiter", "Performance", "Hotkeys"};
+const char* const kPages[8] = {"Picture", "Look", "Multi-Pass", "LSFG", "HDR", "Limiter", "Performance", "Hotkeys"};
 
 ImGuiKey nav_key(int c) {
     switch (c) {
@@ -241,8 +241,8 @@ bool Menu::frame(const InputFrame& in, const MenuInfo& info, Settings& s, float 
         if (down && code == s.key_menu) { open_ = !open_; cursor_ = false; bind_ = 0; compare = open_ ? compare : 0.0f; continue; }
         if (down && code == s.key_toggle) { s.on = !s.on; changed(); toast_ = open_ ? 0.0f : 2.0f; continue; }
         if (!open_) continue;
-        if (down && code == KEY_RIGHTBRACE) page_ = (page_ + 1) % 7;
-        else if (down && code == KEY_LEFTBRACE) page_ = (page_ + 6) % 7;
+        if (down && code == KEY_RIGHTBRACE) page_ = (page_ + 1) % 8;
+        else if (down && code == KEY_LEFTBRACE) page_ = (page_ + 7) % 8;
         else if (const ImGuiKey k = nav_key(code)) io.AddKeyEvent(k, down);
     }
     if (save_ > 0 && (save_ -= dt) <= 0) {
@@ -310,7 +310,7 @@ void Menu::window(const MenuInfo& i, Settings& s) {
     }
     space(10);
     { const float y = ImGui::GetCursorScreenPos().y + 40 * k; d->AddLine(ImVec2(w.x, y), ImVec2(w.x + full, y), kLine, std::max(1.0f, k)); }
-    if (const int hit = tabs(kPages, 7, page_, k); hit >= 0) page_ = hit;
+    if (const int hit = tabs(kPages, 8, page_, k); hit >= 0) page_ = hit;
     space(20);
 
     const float top = ImGui::GetCursorPosY();
@@ -344,6 +344,27 @@ void Menu::window(const MenuInfo& i, Settings& s) {
         p = compare * 100;
         if (slider("Compare", &p, 0, 100, p < 0.5f ? "Off" : "%.0f%%", k, "A line across the screen: the game's own picture on its left.")) compare = std::round(p) / 100;
     } else if (page_ == 1) {
+        static const char* const kStyles[3] = {"Standard", "Natural", "Cinematic"};
+        static const char* const kAbout[3] = {"The network's own look.", "Softer contrast. Detail starts at 60% to stay steady.", "The network's film-like grade."};
+        text(kText, "Style");
+        ImGui::PushID("style");
+        if (const int hit = pills(kStyles, 3, s.style, k); hit >= 0 && hit != s.style) {
+            if (std::fabs(s.detail - kStyleDetail[s.style]) < 0.01f) s.detail = kStyleDetail[hit];   // not one of the player's own
+            s.style = hit; changed();
+        }
+        ImGui::PopID();
+        muted(kAbout[s.style], small);
+        space(8);
+        const auto percent = [&](const char* name, float* v, float top, const char* what) {
+            float p = *v * 100;
+            if (slider(name, &p, 0, top, "%.0f%%", k, what, 5)) { *v = std::round(p / 5) / 20; changed(); }
+        };
+        percent("Light", &s.light, 200, "How strongly the network relights the picture.");
+        percent("Detail", &s.detail, 100, "The network's fine texture. Lower is steadier in motion.");   // above 100 % it takes the lighting away again
+        float p = s.skin < 0 ? -5.0f : s.skin * 100;   // the left end: as Detail
+        if (slider("Skin detail", &p, -5, 100, p < -2.5f ? "Auto" : "%.0f%%", k, "Texture on skin. Auto: the same as Detail.", 5)) { s.skin = p < -2.5f ? -1.0f : std::round(p / 5) / 20; changed(); }
+        percent("Colour", &s.colour, 100, "0% keeps the game's own colours and takes only light and detail.");
+    } else if (page_ == 2) {
         static const char* const kPasses[3] = {"1", "2", "3"};
         const float y0 = ImGui::GetCursorPosY();
         ImGui::SetCursorPosY(y0 + (38 * k - ImGui::GetTextLineHeight()) / 2); text(kText, "Passes");
@@ -361,7 +382,7 @@ void Menu::window(const MenuInfo& i, Settings& s) {
         else if (!s.on || !i.running) std::snprintf(line, sizeof line, "Off");
         else std::snprintf(line, sizeof line, "%u×%u  ·  %.1f ms", i.pass2_w, i.pass2_h, i.gpu_ms);
         if (line[0]) muted(line, small);
-    } else if (page_ == 2) {
+    } else if (page_ == 3) {
         const std::string problem = lsfg().problem(); const bool can = problem.empty();
         const auto set = [&] { s.fg_own = true; save_fg_ = true; changed(); };
         const auto flip = [&](const char* name, const char* id, bool* v, const char* what = nullptr) { return switch_row(name, id, v, full, k, what); };
@@ -398,7 +419,7 @@ void Menu::window(const MenuInfo& i, Settings& s) {
                 ImGui::PopTextWrapPos(); ImGui::PopFont();
             }
         }
-    } else if (page_ == 3) {
+    } else if (page_ == 4) {
         ImGui::AlignTextToFramePadding(); text(kText, "Signal"); ImGui::SameLine(130 * k);
         text(kText, i.expanding ? "SDR to HDR10" : i.signal == VK_COLOR_SPACE_HDR10_ST2084_EXT ? "HDR10" : i.hdr ? "scRGB (HDR)" : "SDR");
         const bool own_hdr = i.hdr && !i.expanding, can = i.hdr_offered && !own_hdr;
@@ -406,12 +427,21 @@ void Menu::window(const MenuInfo& i, Settings& s) {
         bool on = s.auto_hdr && can;
         if (switch_row("Auto HDR", "autohdr", &on, full, k, "Shows an SDR game in HDR.") && can) { s.auto_hdr = on; changed(); }
         ImGui::BeginDisabled(!on);
-        if (float p = s.peak; slider("Peak", &p, 300, 2000, "%.0f nits", k, "Your display's brightest white.", 10)) { s.peak = std::round(p / 10) * 10; changed(); }
-        ImGui::EndDisabled(); ImGui::EndDisabled();
-        if (slider("Paper white", &s.paper_white, 80, 500, "%.0f nits", k, "The same value as the game's own paper white or menu brightness. Used when the game runs in HDR. With Auto HDR: how bright the game's white is."))
-            { s.paper_white = std::round(s.paper_white); changed(); }
+        const bool desk = on && s.desktop_light && i.desk_peak > 0;
+        if (on && i.desk_peak > 0) {
+            bool from = s.desktop_light;
+            if (switch_row("Automatic", "desklight", &from, full, k, "Brightness from the desktop's display settings.")) { s.desktop_light = from; changed(); }
+        }
+        ImGui::BeginDisabled(desk);
+        if (float p = desk ? i.peak : s.peak; slider("Peak", &p, 300, 2000, "%.0f nits", k, "Your display's brightest white.", 10)) { s.peak = std::round(p / 10) * 10; changed(); }
+        ImGui::EndDisabled(); ImGui::EndDisabled(); ImGui::EndDisabled();
+        ImGui::BeginDisabled(desk);
+        if (float p = desk ? i.paper_white : s.paper_white; slider("Paper white", &p, 80, 500, "%.0f nits", k, "The same value as the game's own paper white or menu brightness. Used when the game runs in HDR. With Auto HDR: how bright the game's white is."))
+            { s.paper_white = std::round(p); changed(); }
+        ImGui::EndDisabled();
+        if (desk) { std::snprintf(line, sizeof line, "Desktop: white %.0f nits, peak %.0f nits", i.desk_white, i.desk_peak); muted(line, small); }
         if (!can) { ImGui::PushFont(nullptr, small); text(kWarn, own_hdr ? "This game is already in HDR" : "HDR is off on this display"); ImGui::PopFont(); }
-    } else if (page_ == 4) {
+    } else if (page_ == 5) {
         static const char* const kLimits[6] = {"Off", "30", "60", "90", "120", "Custom"}; static const int kFps[5] = {0, 30, 60, 90, 120};
         int at = 5; if (!custom_) for (int n = 0; n < 5; ++n) if (s.limit == kFps[n]) at = n;
         ImGui::BeginDisabled(i.by_fg);   // Auto FG sets the limit itself
@@ -430,7 +460,7 @@ void Menu::window(const MenuInfo& i, Settings& s) {
         ImGui::EndDisabled();
         if (i.limit_fps > 0) std::snprintf(line, sizeof line, i.by_fg ? "%.0f fps  ·  set by frame generation" : "%.0f fps", i.limit_fps); else if (s.smooth) std::snprintf(line, sizeof line, "Measuring"); else std::snprintf(line, sizeof line, "Off");
         muted(line, small);
-    } else if (page_ == 5) {
+    } else if (page_ == 6) {
         ImGui::AlignTextToFramePadding(); text(kText, "GPU time"); ImGui::SameLine(130 * k);
         std::snprintf(line, sizeof line, i.running && s.on ? "%.1f ms" : "Off", i.gpu_ms); text(kText, line);
         std::snprintf(line, sizeof line, "%.0f fps", fps_shown_);
@@ -471,10 +501,11 @@ void Menu::window(const MenuInfo& i, Settings& s) {
         text(failed_save_ ? kWarn : kMuted, failed_save_ ? "Couldn't save" : save_ > 0 ? "Saving" : "Saved");
         ImGui::SameLine(0, 0);
         const char* hint = "[ ]  pages   ·   Arrows, Enter";
-        const float bw = std::ceil(ImGui::CalcTextSize("Reset").x + 28 * k);
+        const char* const reset = page_ == 1 ? "Reset look" : "Reset";
+        const float bw = std::ceil(ImGui::CalcTextSize(reset).x + 28 * k);
         ImGui::SetCursorPos(ImVec2(full - 20 * k - bw - 14 * k - ImGui::CalcTextSize(hint).x, y + (bh - th) / 2)); text(kMuted, hint);
         ImGui::SetCursorPos(ImVec2(full - 20 * k - bw, y));
-        if (pill("Reset", false, ImVec2(bw, bh), k)) { const Settings def; if (page_ == 1) { s.passes = def.passes; s.pass2_performance = def.pass2_performance; s.pass2_strength = def.pass2_strength; s.pass2_colours = def.pass2_colours; } else if (page_ == 2) { s.fg_multiplier = def.fg_multiplier; s.fg_flow = def.fg_flow; s.fg_performance = def.fg_performance; s.fg_auto = def.fg_auto; s.fg_target = def.fg_target; s.fg_target_own = false; s.fg_own = save_fg_ = true; } else if (page_ == 3) { s.auto_hdr = def.auto_hdr; s.peak = def.peak; s.paper_white = def.paper_white; } else if (page_ == 4) { s.limit = def.limit; s.smooth = def.smooth; custom_ = false; } else { s.quality = def.quality; s.strength = def.strength; s.steady = def.steady; s.spread = def.spread; s.foveated = def.foveated; s.paper_white = def.paper_white; compare = 0; } changed(); }
+        if (pill(reset, false, ImVec2(bw, bh), k)) { const Settings def; if (page_ == 1) { s.style = def.style; s.light = def.light; s.detail = def.detail; s.skin = def.skin; s.colour = def.colour; } else if (page_ == 2) { s.passes = def.passes; s.pass2_performance = def.pass2_performance; s.pass2_strength = def.pass2_strength; s.pass2_colours = def.pass2_colours; } else if (page_ == 3) { s.fg_multiplier = def.fg_multiplier; s.fg_flow = def.fg_flow; s.fg_performance = def.fg_performance; s.fg_auto = def.fg_auto; s.fg_target = def.fg_target; s.fg_target_own = false; s.fg_own = save_fg_ = true; } else if (page_ == 4) { s.auto_hdr = def.auto_hdr; s.desktop_light = def.desktop_light; s.peak = def.peak; s.paper_white = def.paper_white; } else if (page_ == 5) { s.limit = def.limit; s.smooth = def.smooth; custom_ = false; } else { s.quality = def.quality; s.strength = def.strength; s.steady = def.steady; s.spread = def.spread; s.foveated = def.foveated; s.paper_white = def.paper_white; compare = 0; } changed(); }
         ImGui::PopFont();
     }
     space(12);

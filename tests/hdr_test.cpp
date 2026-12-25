@@ -35,6 +35,7 @@ static const double T2020[9] = {0.6274039, 0.3292830, 0.0433131, 0.0690973, 0.91
 static const double T709[9] = {1.6604910, -0.5876411, -0.0728499, -0.1245505, 1.1328999, -0.0083494, -0.0181508, -0.1005789, 1.1187297};
 static double luma2020(V3 v) { return 0.2627 * v[0] + 0.6780 * v[1] + 0.0593 * v[2]; }
 
+static AmdnrLook look_of(const std::string& s) { AmdnrLook k{AMDNR_STYLE_STANDARD, 1, 1, -1, 1}; int y = 0; if (std::sscanf(s.c_str(), "%d,%f,%f,%f,%f", &y, &k.light, &k.detail, &k.skin, &k.colour) > 0) k.style = AmdnrStyle(y); return k; }
 int main(int argc, char** argv) try {
     if (argc < 4) return 2;
     const auto arg = [&](const char* n, std::string d) { for (int i = 4; i + 1 < argc; ++i) if (!std::strcmp(argv[i], n)) return std::string(argv[i + 1]); return d; };
@@ -88,6 +89,7 @@ int main(int argc, char** argv) try {
     const auto run = [&](float strength) {
         const AmdnrControls k{strength, float(paper), arg("--steady", "0") == "1" ? 1.0f : 0.0f, uint32_t(atoi(arg("--spread", "0").c_str())), 1.0f, 1.0f};
         if (amdnr_set_controls(nr, &k) != AMDNR_OK) throw std::runtime_error(amdnr_last_error(nr));
+        const AmdnrLook look = look_of(arg("--look", "")); if (amdnr_set_look(nr, &look) != AMDNR_OK) throw std::runtime_error(amdnr_last_error(nr));
         for (int i = 0; i < frames; ++i) {
             ctx.upload(image, up.data(), up.size());
             AmdnrResult r = AMDNR_OK;

@@ -667,3 +667,37 @@ High cost 23.1 ms, and the Balanced it replaced matched almost as well for 19.2.
 High is now 1472x1040, not foveated, on the same screens as Balanced: 15.5 ms on All, 8.8 on 1/2, 8.0 on 1/3. 2560x1440, one set: 87 %. Its shape is not the
 screen's; it still matched best at both. Shimmer on a sliding picture is about 23 % below Balanced's. Whole-picture colour differences are in the README;
 High before: mean 0.9, 5 % over 2.3, 0.3 % over 5.
+
+## The Look page (2026-12-24)
+
+`amdnr_set_look`: style, light (local tone), detail (local structure), skin, colour. At the defaults the output is byte-identical to the build before
+(Native; Faster at 1/2, sliding). `look_test` writes pictures at any look.
+
+**The grade of Natural and Cinematic.** Upstream compiles it for RDNA 4 only; `patches/rdna3-style-grade.patch` puts it in the tuned post block as a shader of
+its own, the other 22 unchanged. Match with the RTX 5090 pictures in upstream's `renodx-style-stack` (JPEG noise of the same file, 4.18 codes squared, taken off):
+
+| | Native | Faster |
+|---|---|---|
+| Standard | 95.5 % | 83.7 % |
+| Natural | 96.1 % | 82.7 % |
+| Cinematic | 97.3 % | 83.9 % |
+| Standard, CC_SMALL_FP8 (about 25 % slower) | 96.6 % | 85.1 % |
+
+The lighter network is not what separates us from NVIDIA's picture, the size is. GPU time at 1920x1080, Faster, All: 5.4 ms Standard, 5.6 Natural, 5.65
+Cinematic, 5.5 to 5.7 with any slider moved.
+
+**Limits.** Above 100 % detail takes the light away again (broad change on two street pictures 4.2 at 100 %, 2.7 at 150 %), so it and skin end there.
+
+**Natural's flicker** comes from the network's Natural mode, not from the grade. Mean shimmer, sliding (`chain_test --pan 3`), two street pictures: Standard
+0.197 / 0.190; Natural without the grade 0.305 / 0.286; with it 0.247 / 0.248; at 70 % detail 0.205 / 0.210; at **60 %** 0.190 / 0.196 (match with the RTX 5090
+90.2 %). Holding the last frame longer (0.93) only gave 0.235.
+
+**Natural in HDR.** The grade dims strong colours by about a quarter on top of what the network takes. `ungrade()` in `amdnr_hdr.comp` gives that back by the
+colour's strength, never above the game's own. Luminance left of pure 150 nit red / green / blue: 0.76 / 0.50 / 0.60 before, 0.98 / 0.68 / 0.87 now (Standard
+0.95 / 0.78 / 0.83). Green's rest is the network's.
+
+**HDR brightness from the desktop** (`display_light()`, wp_color_management_v1 on a connection of its own). The protocol anchors a PQ signal's 203 nits to the
+output's reference white, so paper white is 203 and the peak is max / reference x 203; the desktop's SDR white as paper white would count twice. Here: peak
+1100, white 199, so 1122. Changing the brightness while a game runs is not tested yet.
+
+28 of 28 tests, no validation errors with synchronization checks (settings changed mid-run, 2 passes, native, Natural, Auto HDR).

@@ -116,7 +116,7 @@ set(AMDNR_HDR_SPV)
 foreach(pass 0 1 2)
   set(out ${CMAKE_BINARY_DIR}/gen/amdnr_hdr${pass}_spv.h)
   add_custom_command(OUTPUT ${out}
-    COMMAND ${GLSLANG} -V --target-env vulkan1.3 -DPASS=${pass} -I${UPSTREAM}/linux/shaders/wilsjo2 --vn amdnr_hdr${pass}_spv -o ${out}
+    COMMAND ${GLSLANG} -V --target-env vulkan1.3 -DPASS=${pass} -I${UPSTREAM}/linux/shaders/wilsjo2 -I${UPSTREAM}/linux/shaders/rdna4/include --vn amdnr_hdr${pass}_spv -o ${out}
             ${CMAKE_SOURCE_DIR}/src/shaders/amdnr_hdr.comp
     DEPENDS src/shaders/amdnr_hdr.comp ${UPSTREAM}/linux/shaders/wilsjo2/wilsjo2_common.glsl)
   list(APPEND AMDNR_HDR_SPV ${out})
@@ -175,6 +175,10 @@ set(RELPTR ${WAYLAND_PROTOCOLS}/unstable/relative-pointer/relative-pointer-unsta
 add_custom_command(OUTPUT ${GEN}/relative-pointer-client.h ${GEN}/relative-pointer.c
   COMMAND ${WAYLAND_SCANNER} client-header ${RELPTR} ${GEN}/relative-pointer-client.h
   COMMAND ${WAYLAND_SCANNER} private-code ${RELPTR} ${GEN}/relative-pointer.c DEPENDS ${RELPTR})
+set(COLOURS ${WAYLAND_PROTOCOLS}/staging/color-management/color-management-v1.xml)
+add_custom_command(OUTPUT ${GEN}/color-management-client.h ${GEN}/color-management.c
+  COMMAND ${WAYLAND_SCANNER} client-header ${COLOURS} ${GEN}/color-management-client.h
+  COMMAND ${WAYLAND_SCANNER} private-code ${COLOURS} ${GEN}/color-management.c DEPENDS ${COLOURS})
 add_executable(embed_font ${IMGUI}/misc/fonts/binary_to_compressed_c.cpp)
 add_custom_command(OUTPUT ${GEN}/roboto_font.h
   COMMAND embed_font ${IMGUI}/misc/fonts/Roboto-Medium.ttf roboto_font > ${GEN}/roboto_font.h DEPENDS embed_font)
@@ -193,7 +197,7 @@ foreach(stage vert frag)   # Auto HDR
 endforeach()
 enable_language(C)
 # One file, the library inside it: Proton's container imports a layer without looking beside it for more
-add_library(amdnr_layer SHARED $<TARGET_OBJECTS:amdnr_vk_code> src/layer/layer.cpp src/layer/menu.cpp src/layer/input.cpp ${GEN}/relative-pointer.c ${GEN}/relative-pointer-client.h
+add_library(amdnr_layer SHARED $<TARGET_OBJECTS:amdnr_vk_code> src/layer/layer.cpp src/layer/menu.cpp src/layer/input.cpp ${GEN}/relative-pointer.c ${GEN}/relative-pointer-client.h ${GEN}/color-management.c ${GEN}/color-management-client.h
   ${GEN}/roboto_font.h ${UI_SPV} ${EXPAND_SPV} ${IMGUI}/imgui.cpp ${IMGUI}/imgui_draw.cpp ${IMGUI}/imgui_tables.cpp ${IMGUI}/imgui_widgets.cpp
   ${IMGUI}/backends/imgui_impl_vulkan.cpp)
 target_include_directories(amdnr_layer PRIVATE ${UPSTREAM}/toolchain/Vulkan-Headers/include ${GEN} ${IMGUI} ${IMGUI}/backends)
@@ -230,6 +234,12 @@ add_executable(size_test tests/size_test.cpp)
 target_include_directories(size_test PRIVATE ${UPSTREAM}/toolchain/Vulkan-Headers/include ${UPSTREAM}/linux/src/core)
 target_compile_options(size_test PRIVATE ${NR_RDNA3_DEFINES} -DNR_INT4=1)
 target_link_libraries(size_test PRIVATE amdnr_vk Vulkan::Vulkan)
+
+# look_test: pictures at several looks (amdnr_set_look), written out to be looked at
+add_executable(look_test tests/look_test.cpp)
+target_include_directories(look_test PRIVATE ${UPSTREAM}/toolchain/Vulkan-Headers/include ${UPSTREAM}/linux/src/core)
+target_compile_options(look_test PRIVATE ${NR_RDNA3_DEFINES} -DNR_INT4=1)
+target_link_libraries(look_test PRIVATE amdnr_vk Vulkan::Vulkan)
 
 add_executable(hdr_test tests/hdr_test.cpp)
 target_include_directories(hdr_test PRIVATE ${UPSTREAM}/toolchain/Vulkan-Headers/include ${UPSTREAM}/linux/src/core)

@@ -1,7 +1,7 @@
 // chain_test: the player's own settings (half per frame, foveated, steady lighting), frame after frame, no window.
 //   chain_test <in.rgba8> <W> <H> [--preset ..] [--frames N] [--two 1|2|3 passes] [--perf 0|1] [--strength2 0..1] [--full 1: whole network every frame]
 //              [--pan N: slides the picture and measures what still jumps] [--toggle 1: changes every setting mid-run] [--dump-raw out]
-//              [--steady 0|1] [--spread 1|2] [--foveated 0|1] [--dump-frames out [--last 12]: the last frames, RGBA16F]
+//              [--look style 0..2,light,detail,skin,colour] [--steady 0|1] [--spread 1|2] [--foveated 0|1] [--dump-frames out [--last 12]: the last frames, RGBA16F]
 //              [--flash x,y: from frame 24 on a burst of blue muzzle flashes there (0..1 of the frame), HDR10 in RGBA16F; dump with --last 16]
 //              [--passes N: that many separate contexts in a row, for comparison]
 // Exit 0: the result is finite, changed, and keeps the frame's own alpha.
@@ -65,6 +65,7 @@ std::string arg(int argc, char** argv, const char* name, const char* def) {
 
 }  // namespace
 
+static AmdnrLook look_of(const std::string& s) { AmdnrLook k{AMDNR_STYLE_STANDARD, 1, 1, -1, 1}; int y = 0; if (std::sscanf(s.c_str(), "%d,%f,%f,%f,%f", &y, &k.light, &k.detail, &k.skin, &k.colour) > 0) k.style = AmdnrStyle(y); return k; }
 int main(int argc, char** argv) try {
     setenv("EVERLIT_STALE_MS", "60000", 0);   // frames come slower here than in a game
     if (argc < 4) { std::fprintf(stderr, "usage: headless_test <in.rgba8> <W> <H> [options]\n"); return 2; }
@@ -135,7 +136,8 @@ int main(int argc, char** argv) try {
         chain.push_back(c);
     }
     AmdnrControls k0{}; k0.strength = 1; k0.paper_white_nits = 203; k0.steady = std::stof(arg(argc, argv, "--steady", full ? "0" : "1")); k0.spread = uint32_t(atoi(arg(argc, argv, "--spread", full ? "1" : "2").c_str())); k0.pass2_strength = std::stof(arg(argc, argv, "--strength2", "0.8")); k0.pass2_keep_colour = arg(argc, argv, "--colour", "1") == "1";
-    for (auto c : chain) amdnr_set_controls(c, &k0);
+    const AmdnrLook look = look_of(arg(argc, argv, "--look", ""));
+    for (auto c : chain) { amdnr_set_controls(c, &k0); if (amdnr_set_look(c, &look) != AMDNR_OK) { std::fprintf(stderr, "%s\n", amdnr_last_error(c)); return 1; } }
     uint32_t ww = 0, wh = 0;
     amdnr_get_work_extent(nr, &ww, &wh);
     uint32_t w2 = 0, h2 = 0; if (cfg.passes > 1) amdnr_get_pass2_extent(nr, &w2, &h2); else amdnr_get_work_extent(chain.back(), &w2, &h2);
@@ -154,8 +156,9 @@ int main(int argc, char** argv) try {
         if (arg(argc, argv, "--toggle", "0") == "1" && i < frames - 12) {   // every setting changed at every point of a run
             AmdnrControls k = k0; k.spread = i % 7 < 5 ? 2 + uint32_t(i) / 9 % 2 : 1; k.steady = i % 11 < 8 ? 1.0f : 0.0f; k.pass2_strength = float(i % 5) / 4; k.pass2_keep_colour = float(i % 3) / 2; k.strength = i % 13 ? 1.0f : 0.5f;
             amdnr_set_controls(nr, &k);
+            const AmdnrLook l{AmdnrStyle(i % 3), float(i % 5) / 2, float(i % 4) / 2, i % 2 ? -1.0f : float(i % 7) / 3, float(i % 6) / 5}; amdnr_set_look(nr, &l);
             if (i == 17 && (amdnr_resize(nr, W / 2, H / 2) != AMDNR_OK || amdnr_resize(nr, W, H) != AMDNR_OK)) { std::fprintf(stderr, "resize: %s\n", amdnr_last_error(nr)); return 1; }
-        } else if (arg(argc, argv, "--toggle", "0") == "1") amdnr_set_controls(nr, &k0);
+        } else if (arg(argc, argv, "--toggle", "0") == "1") { amdnr_set_controls(nr, &k0); amdnr_set_look(nr, &look); }
         // each frame processes the original again
         static constexpr char kBurst[] = "A..BB..A.B......";   // 16 frames, `.` between the shots
         const char shot = flash && i >= 24 ? kBurst[(i - 24) % 16] : '.';
