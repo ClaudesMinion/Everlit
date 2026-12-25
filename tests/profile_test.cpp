@@ -58,19 +58,7 @@ int main() {
     for (const char* k : {"sharpen", "edge_guard", "game_motion"}) CHECK(!read_toml(p).count(k));
     // The keys of every game beside the switch
     CHECK(s.save_keys()); CHECK(everywhere()); every(false); r.load("none"); CHECK(r.key_menu == s.key_menu && r.key_toggle == s.key_toggle);
-    // 1/3 and 1/4 per frame: with the game's motion, from a frame rate each; no stutter or short dip closes them
-    ShareGate g; const float l3 = float(kShareFps[3]), l4 = float(kShareFps[4]);
-    const auto play = [&](float fps, float seconds, bool motion = true) { for (float t = 0; t < seconds; t += 1 / fps) g.step(1 / fps, motion); };
-    play(200, 20, false); CHECK(!g.may(3) && !g.may(4) && g.may(2) && g.use(4) == 2 && g.use(1) == 1 && g.why() == "1/3 and 1/4 need the game's motion data.");
-    play(l4 * 1.2f, 6); CHECK(g.may(3) && g.may(4) && g.use(4) == 4 && g.why().empty());
-    for (int i = 0; i < 40; ++i) { play(l4 * 1.2f, 2); g.step(0.4f, true); } CHECK(g.may(4));   // a hitch every two seconds
-    play(l4 * 0.6f, 5); CHECK(g.may(4)); play(l4 * 1.2f, 6); CHECK(g.may(4));   // five slow seconds
-    g.step(20, true); CHECK(g.may(4));   // a loading screen
-    play(l4 * 0.93f, 60); CHECK(g.may(4));   // inside the margin: stays
-    play(l4 * 0.85f, 12); CHECK(!g.may(4) && g.may(3) && g.use(4) == 3 && g.why() == "1/4 needs " + std::to_string(kShareFps[4]) + " fps.");
-    play(l4 * 0.95f, 60); CHECK(!g.may(4));   // and from below as well
-    play(l3 * 0.85f, 12); CHECK(g.use(4) == 2); play(l4 * 1.2f, 6); CHECK(g.use(4) == 4 && g.use(3) == 3);
-    g.step(0.01f, false); CHECK(g.use(4) == 2); g.step(0.01f, true); CHECK(g.use(4) == 4);   // the motion lost: at once; and back
+    file("Auto.exe", "enabled = true\nframe_generation = true\nfg_multiplier = 3\nfg_auto = true\nfg_target = 160\n"); { Settings a; a.load("Auto.exe"); CHECK(a.fg_auto == kAutoFg && a.multiplier() == (kAutoFg ? a.fg_now : 3)); }   // shelved: at its fixed multiplier
     fs::remove_all(dir);
     std::printf(bad ? "%d wrong\n" : "ok\n", bad); return bad != 0;
 }

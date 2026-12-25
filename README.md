@@ -244,13 +244,8 @@ Your own lsfg-vk configuration is only read, never changed. In HDR games there i
 | Setting | What it is for |
 |---|---|
 | **Model** | LSFG 4.0 is cleaner, 3.1 costs less at 2x. Both work in HDR. Shown with lsfg-vk 2.1.0 or later |
-| **Multiplier** | 2x, 3x or 4x: how many frames are shown for each one the game makes. **Auto** chooses between them while you play |
-| **Target** | With Auto: how many frames per second to show, up to your display's refresh rate. Starts just below it |
+| **Multiplier** | 2x, 3x or 4x: how many frames are shown for each one the game makes |
 | **Flow scale**, **Performance** | Lower, or on, costs less GPU time. Performance is for LSFG 3.1 only |
-
-Auto holds the game to the target divided by the multiplier, so real and generated frames come evenly. It goes up a step when the game can't
-keep up and down again when there is time to spare, at most every four seconds. If 4x isn't enough either, fewer frames than the target are shown.
-On a busy GPU a change can take one longer frame (49 ms in a test).
 
 ### Auto HDR
 
@@ -281,7 +276,7 @@ The **Limiter** page holds the game to a frame rate. It works with NR on or off.
 Smoothing works whether the GPU or the processor limits the game. It lowers the limit after a second of late frames and raises it after five seconds of a
 lighter load. When NR is switched or its quality changed it measures again, for about two seconds. Expect it to cost about 2 to 8 % of the frame rate, most in uneven games.
 
-Turning smoothing on sets the frame limit to Off. Auto on the LSFG page takes the place of both.
+Turning smoothing on sets the frame limit to Off.
 
 ## If something is wrong
 

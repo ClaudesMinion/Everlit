@@ -246,7 +246,7 @@ public:
         fg_rows_ = {row("Frame generation", toggle(&s_.fg, own), problem)};
         if (model) fg_rows_ += model_ = row("Model", model, fg_.v4_files() ? "4.0 is cleaner. 3.1 costs less at 2x." : amdnr::Lsfg::kNoV4);
         fg_rows_ += QList<QWidget*>{
-                    row("Multiplier", pills({"2x", "3x", "4x", "Auto"}, [this] { return s_.fg_auto ? 3 : s_.fg_multiplier - 2; }, [this](int v) {
+                    row("Multiplier", pills(amdnr::kAutoFg ? QStringList{"2x", "3x", "4x", "Auto"} : QStringList{"2x", "3x", "4x"}, [this] { return s_.fg_auto ? 3 : s_.fg_multiplier - 2; }, [this](int v) {
                         s_.fg_own = true; s_.fg_auto = v == 3; if (!s_.fg_auto) { s_.fg_multiplier = v + 2; return; }
                         if (!s_.fg_target_own && desk_.refresh > 0) { s_.fg_target = std::max(30, int((desk_.refresh - 3) / 5) * 5); s_.fg_target_own = true; }   // just inside VRR
                     })),

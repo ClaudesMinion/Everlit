@@ -59,7 +59,8 @@ int main(int argc, char** argv) {
             pill("Model", "3.1")->click(); CHECK(fast->isEnabled() && fast->isChecked() && read("RDR.exe")["fg_model"] == "3.1");   // as it was
             pill("Model", "4.0")->click(); CHECK(!fast->isEnabled() && read("RDR.exe")["fg_model"] == "4.0" && read("RDR.exe")["fg_performance"] == "true");
         }
-        pill("Multiplier", "Auto")->click(); { auto t = read("RDR.exe"); CHECK(t["fg_auto"] == "true" && t["fg_target"] == "160"); } CHECK(!row("Target")->isHidden() && row("Target")->findChild<QSlider*>()->maximum() == 165 && !row("Frame limit")->isEnabled());
+        if (!amdnr::kAutoFg) CHECK(row("Multiplier")->findChildren<QPushButton*>().size() == 3 && row("Target")->isHidden()); else {
+        pill("Multiplier", "Auto")->click(); { auto t = read("RDR.exe"); CHECK(t["fg_auto"] == "true" && t["fg_target"] == "160"); } CHECK(!row("Target")->isHidden() && row("Target")->findChild<QSlider*>()->maximum() == 165 && !row("Frame limit")->isEnabled()); }
     } else { std::printf("frame generation not tested: %s\n", f.look_problem().c_str()); CHECK(row("Frame generation")->toolTip().contains(QString::fromStdString(f.look_problem()).left(12))); CHECK(!row("Flow scale")->findChild<QSlider*>()->isEnabled()); }
     flip("Auto HDR"); CHECK(!row("Automatic")->isHidden() && !row("Peak")->isEnabled() && !row("Paper white")->isEnabled()); CHECK(row("Peak")->findChild<QSlider*>()->value() == 1015);
     flip("Automatic"); CHECK(row("Peak")->isEnabled()); shot("game_on");

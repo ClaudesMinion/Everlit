@@ -457,7 +457,7 @@ void Menu::window(const MenuInfo& i, Settings& s) {
             ImGui::SetCursorPosY(y + (38 * k - ImGui::GetTextLineHeight()) / 2); text(kText, "Multiplier");
             ImGui::SetCursorPos(ImVec2(130 * k, y));
             const int at = s.fg_auto ? 3 : s.fg_multiplier - 2;
-            if (const int hit = pills(times, 4, at, k); hit >= 0 && hit != at) { s.fg_auto = hit == 3; if (s.fg_auto) { s.fg_now = 2; if (!s.fg_target_own && i.refresh > 0) { s.fg_target = std::max(30, int((i.refresh - 3) / 5) * 5); s.fg_target_own = true; } } else   // just inside VRR
+            if (const int hit = pills(times, amdnr::kAutoFg ? 4 : 3, at, k); hit >= 0 && hit != at) { s.fg_auto = hit == 3; if (s.fg_auto) { s.fg_now = 2; if (!s.fg_target_own && i.refresh > 0) { s.fg_target = std::max(30, int((i.refresh - 3) / 5) * 5); s.fg_target_own = true; } } else   // just inside VRR
                  s.fg_multiplier = hit + 2; set(); }
         }
         if (s.fg_auto) {

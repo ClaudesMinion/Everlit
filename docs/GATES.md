@@ -556,6 +556,8 @@ Both manifests in one folder came out the other way round, and 40 fps at 2x then
 Step 0, a live change of multiplier (2x 3x 2x 4x 2x): with time to spare at 40 fps no frame longer than 25.1 ms; with the GPU full (Balanced, All)
 the longest was 49.0 ms. Under 50, so the dwell stays 4 s.
 
+**Auto FG is shelved (owner, 2026-12-25)**: a change of multiplier can take one frame of 49 ms. The code stays, `kAutoFg` in `profile.hpp` is false: no Auto and no Target in the menu
+or the app, and a game saved on Auto runs at its fixed multiplier. As it was measured:
 Auto FG: Fast for 120 stays at 2x (60 fps, 16.67 ms); Balanced + All for 160 goes 2x, 3x, 4x (24-28 ms); Native + All 4x and short of the target; 20 ms
 of CPU work for 120 goes to 3x and an even 25.0 ms. `pacer_test`: no steady load from 4 to 40 ms makes it change more than twice in two minutes.
 

@@ -103,6 +103,8 @@ inline int quality_of(const std::string& word, int other) {   // and by the name
     const auto i = old.find(word); return i == old.end() ? other : i->second;
 }
 
+// Auto FG (2x to 4x chosen while playing) is shelved, owner 2026-12-25: a change of multiplier can take a 49 ms frame. true brings it back, in the menu and the app
+inline constexpr bool kAutoFg = false;
 struct Settings {
     // A new game starts with NR off: the player turns it on, and that is kept for the game
     bool enabled = true, on = false, steady = true, foveated = true, hud = false;
@@ -155,7 +157,7 @@ struct Settings {
             fg = flag("frame_generation", false); fg_performance = flag("fg_performance", true);
             fg_multiplier = int(number(g, "fg_multiplier", 2, 2, 20)); fg_flow = number(g, "fg_flow_scale", 0.8f, 0.25f, 1.0f);
             const auto m = g.find("fg_model"); fg_v4 = m == g.end() || m->second != "3.1";
-            fg_auto = flag("fg_auto", false); fg_target = int(number(g, "fg_target", 120, 30, 360)); fg_target_own = g.count("fg_target");
+            fg_auto = kAutoFg && flag("fg_auto", false); fg_target = int(number(g, "fg_target", 120, 30, 360)); fg_target_own = g.count("fg_target");
         }
         const auto key = [&](const char* k, int& code) { const auto i = c.find(k); if (i != c.end()) if (const int v = key_code(i->second)) code = v; };
         key("menu", key_menu); key("toggle", key_toggle);
