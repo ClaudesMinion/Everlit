@@ -71,10 +71,12 @@ struct Candidate {
     VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED, stencil = VK_IMAGE_LAYOUT_UNDEFINED;   // UNDEFINED: not known
     VkQueue queue = VK_NULL_HANDLE; uint32_t owner = VK_QUEUE_FAMILY_IGNORED; bool cleared = false;   // the last pass to use it began with a clear
     uint64_t touched = 0, read = 0; uint32_t scored = 0, above = 0, failed = 0, flat = 0, reads = 0; bool locked = false; float mean = 0, covered = 0, plane = 0, lean = 0, mid = 0, distance = 0; int unit = 0, flip = 0;
+    Trust trust; Clock::time_point passed{}, read_at{}; float last = 0;   // since it was locked; the last good check, the last check, its score
 };
 struct Use { VkImage image; VkImageLayout layout, stencil; uint32_t owner; bool cleared; };   // UNDEFINED: says nothing about it
 struct Pass { struct A { VkImageLayout layout, stencil; bool clear; }; std::vector<A> all; };
 constexpr uint32_t kLockKnown = 10;   // frames for one that was locked in this game before
+constexpr int kProven = 100, kShutAfter = 4;   // good checks after which a loss is the scene's doing, not the image's; losses short of that until it is shut out
 struct Taken { VkFence fence = VK_NULL_HANDLE; VkImage image[2] = {}; };   // read by the network's work of that frame
 constexpr int kBurst = 4;   // frames in a row of a set for the bench
 struct Shot {
@@ -110,14 +112,16 @@ struct Probe::State {
 
     std::vector<Taken> taken; Taken lent{}; bool lending = false;
     // How far each kind is let in. Gained while the player looks: at the next cut, or slowly after half a minute without one
-    float in[2] = {}; Clock::time_point since[2]{}, stepped{}; std::vector<Clock::time_point> losses[2]; bool barred[2] = {};
+    float in[2] = {}; Clock::time_point since[2]{}, stepped{}; std::unordered_map<std::string, int> strikes[2];   // strikes: losses soon after locking, by description
     std::string known[2]; uint64_t cut = 0, shown_at = 0; std::vector<float> scene; uint64_t scene_at = 0;   // cut: the frame the last one was seen in; shown_at: the last with the network's work
     std::string describe(const Candidate& c) const { char b[48]; std::snprintf(b, sizeof b, "%s %.3f", name_of(c.format), screen.width ? double(c.w) / screen.width : 0.0); return b; }
     bool was(const Candidate& c) const { return !known[c.kind].empty() && known[c.kind] == describe(c); }
+    int struck(const Candidate& c) const { const auto i = strikes[c.kind].find(describe(c)); return i == strikes[c.kind].end() ? 0 : i->second; }
+    uint32_t enough(const Candidate& c) const { uint32_t n = was(c) ? kLockKnown : uint32_t(kLockAfter); for (int i = struck(c); i > 0; --i) n = std::max(n * 3, 30u); return n; }   // longer each time it let us down
     void look(const std::vector<Cell>& cells);
     Candidate* current(Kind k, VkQueue q, uint32_t family) {   // the locked one, or, where a game keeps two or three in turn, the one of this frame
         Candidate* c = nullptr; for (auto& [i, x] : all) if (x.kind == k && x.locked) c = &x;
-        if (!c || barred[k]) return nullptr;
+        if (!c) return nullptr;
         if (c->touched == frame) return ready(*c, q, family) ? c : nullptr;
         for (auto& [i, x] : all) if (x.kind == k && x.touched == frame && x.format == c->format && x.w == c->w && x.h == c->h && x.above >= kLockKnown && !x.failed && ready(x, q, family)) return &x;
         return nullptr;
@@ -158,14 +162,16 @@ struct Probe::State {
         }
         for (const Taken& t : taken) for (const VkImage u : t.image) if (u) if (const auto c = all.find(u); u == image || (mem && c != all.end() && c->second.memory == mem)) { WaitForFences(device, 1, &t.fence, VK_TRUE, 1000000000ull); break; }
     }
-    void drop(Candidate& c, bool destroyed) {
-        if (c.locked) { const int k = c.kind; ++(destroyed ? gone : lost)[k]; held[k] += std::chrono::duration<double>(Clock::now() - locked_at[k]).count(); }
-        if (c.locked && !destroyed) {   // more than one an hour: not to be relied on in this game
-            auto& l = losses[c.kind]; const auto now = Clock::now(); std::erase_if(l, [&](const auto t) { return now - t > std::chrono::hours(1); }); l.push_back(now);
-            if (l.size() > 1) { barred[c.kind] = true; known[c.kind].clear(); }
+    enum Why { kDestroyed, kUnread, kReplaced, kMissed };
+    void drop(Candidate& c, Why why) {
+        if (c.locked) {
+            const int k = c.kind; const bool counts = why == kMissed || why == kUnread; ++(why == kDestroyed ? gone : lost)[k]; held[k] += std::chrono::duration<double>(Clock::now() - locked_at[k]).count(); in[k] = 0;
+            // One that held for long and then failed met an odd scene and may come back at once. One that fails again and again soon after is shut out for this run
+            if (c.trust.passes >= kProven) strikes[k].erase(describe(c)); else if (counts) ++strikes[k][describe(c)];
+            if (struck(c) >= kShutAfter) known[k].clear();
+            if (log.is_open()) log << "let go t=" << int(std::chrono::duration<double>(Clock::now() - start).count()) << (k ? " motion #" : " depth #") << c.id << (why == kDestroyed ? " destroyed" : why == kUnread ? " unreadable" : why == kReplaced ? " replaced" : c.trust.why == Verdict::kWrong ? " wrong" : " under the line") << " last=" << c.last << " passes=" << c.trust.passes << " strikes=" << struck(c) << (struck(c) >= kShutAfter ? " SHUT OUT" : "") << std::endl;
         }
-        if (c.locked) in[c.kind] = 0;
-        c.locked = false; c.above = c.failed = 0;
+        c.locked = false; c.above = c.failed = 0; c.trust = {};
     }
     void note(VkCommandBuffer cmd, const Use& u) { Shard& s = shard(cmd); std::lock_guard g(s.m); s.cmds[cmd].push_back(u); }
     template <class B> void barriers(VkCommandBuffer cmd, uint32_t n, const B* b) {
@@ -252,7 +258,7 @@ VKAPI_ATTR void VKAPI_CALL DestroyImage(VkDevice h, VkImage image, const VkAlloc
     P* p = of(h);
     if (image && p->images.has(uint64_t(image))) {
         p->lock(p->user);
-        { std::lock_guard g(p->m); if (const auto i = p->all.find(image); i != p->all.end()) { p->wait_for(image, VK_NULL_HANDLE); p->drop(i->second, true); if (i->second.view) p->DestroyImageView(h, i->second.view, nullptr); p->all.erase(i); p->images.only(p->all); } }
+        { std::lock_guard g(p->m); if (const auto i = p->all.find(image); i != p->all.end()) { p->wait_for(image, VK_NULL_HANDLE); p->drop(i->second, Probe::State::kDestroyed); if (i->second.view) p->DestroyImageView(h, i->second.view, nullptr); p->all.erase(i); p->images.only(p->all); } }
         p->unlock(p->user);
     }
     p->DestroyImage(h, image, a);
@@ -490,9 +496,10 @@ Candidate* Probe::State::pick(Kind k, VkQueue q, uint32_t family) {
     for (auto& [i, c] : all) if (c.kind == k && c.locked) held_ = &c;
     const auto order = [&](const Candidate& c) { return std::tuple(held_ || !was(c), c.read, c.id); };   // the one of the last time first
     for (auto& [i, c] : all) if (c.kind == k && !c.locked && ready(c, q, family) && (!next || order(c) < order(*next))) next = &c;
-    if (held_ && (burst || frame + 1 >= held_->read + 10)) {
-        if (ready(*held_, q, family)) return held_;
-        held_->read = frame + 1; if (++held_->failed >= kDropAfter) drop(*held_, false);   // it can no longer be read
+    if (held_ && (burst || frame + 1 >= held_->read + 10 || (frame + 1 >= held_->read + 3 && Clock::now() - held_->read_at > std::chrono::milliseconds(160)))) {   // at low frame rates by the clock
+        held_->read_at = Clock::now();
+        if (ready(*held_, q, family)) { held_->failed = 0; return held_; }
+        held_->read = frame + 1; if (++held_->failed >= uint32_t(kDropAfter)) drop(*held_, kUnread);   // it can no longer be read
         return nullptr;
     }
     return held_ && frame % 4 ? nullptr : next;
@@ -541,10 +548,10 @@ AmdnrGameData Probe::take(VkCommandBuffer cmd, VkQueue q, uint32_t family, VkFen
     const bool first = p.shown_at + 2 < p.frame; p.shown_at = p.frame; p.lending = false; p.lent = {fence, {}};
     for (int i = 0; i < 2; ++i) {
         const Candidate* held = nullptr; for (const auto& [im, c] : p.all) if (c.kind == i && c.locked) held = &c;
-        if (!held || p.barred[i]) { p.in[i] = 0; continue; }
+        if (!held) { p.in[i] = 0; continue; }
         if (first) p.in[i] = 1;   // the network has only just come on: nothing of it was there to change
         if (p.in[i] < 1 && p.cut + 12 > p.frame && p.cut) p.in[i] = 1;
-        if (p.in[i] < 1 && now - p.since[i] > std::chrono::seconds(30)) p.in[i] = std::min(1.f, p.in[i] + dt / 5);
+        if (p.in[i] < 1 && now - p.since[i] > std::chrono::seconds(p.locks[i] > 1 && !p.struck(*held) ? 5 : 30)) p.in[i] = std::min(1.f, p.in[i] + dt / 5);
         Candidate* const c = p.in[i] > 0 ? p.current(Kind(i), q, family) : nullptr;
         if (!c) continue;
         p.turn(cmd, *c, true); p.lent.image[i] = c->image; p.lending = true;
@@ -562,7 +569,7 @@ void Probe::give_back(VkCommandBuffer cmd) {
 }
 Probe::Status Probe::status() {
     State& p = *s; std::lock_guard g(p.m); Status o;
-    for (const auto& [i, c] : p.all) if (c.locked && !p.barred[c.kind]) (c.kind ? o.motion : o.depth) = true;
+    for (const auto& [i, c] : p.all) if (c.locked) (c.kind ? o.motion : o.depth) = true;
     if (o.motion) o.motion_used = p.in[1];
     return o;
 }
@@ -601,21 +608,26 @@ void Probe::State::score(Shot& x) {
     for (int i = 0; i < 2; ++i) {
         if (!have[i] || (i && !x.ours)) continue;
         const auto f = std::find_if(all.begin(), all.end(), [&](const auto& k) { return k.second.id == x.ids[i]; }); if (f == all.end()) continue;
-        Candidate& k = f->second; const bool alive = i ? v.alive : d.alive, scored = i ? v.scored : d.scored, pass = i ? v.pass() : d.pass(typed(k.format));
+        Candidate& k = f->second; const bool alive = i ? v.alive : d.alive, scored = i ? v.scored : d.scored, pass = i ? v.pass() : d.pass(typed(k.format)); const Verdict said = i ? v.verdict() : d.verdict(typed(k.format)); const auto now = Clock::now();
         if (!alive) ++k.flat;
         if (i && alive) k.covered += (v.covered - k.covered) * 0.05f;
+        if (k.locked) {
+            if (said != Verdict::kUnsure) k.last = i ? v.score : d.score;
+            if (said == Verdict::kPass) k.passed = now;
+            if (k.trust.lost(said, std::chrono::duration<double>(now - start).count())) { drop(k, kMissed); continue; }
+        }
         if (!alive && i) continue;   // no motion in a still picture is right
-        if (alive && !scored) continue;   // nothing to tell by
+        if (!scored && (alive || k.locked)) continue;   // nothing to tell by
         ++k.scored; const float q = i ? v.score : d.score; k.mean += (q - k.mean) / float(std::min(k.scored, 60u));
         if (!i && alive) { k.plane += (d.plane - k.plane) / float(std::min(k.scored, 60u)); k.lean += (d.lean - k.lean) / float(std::min(k.scored, 60u)); k.mid += (d.mid - k.mid) / float(std::min(k.scored, 60u)); k.distance += (float(d.distance) - k.distance) / float(std::min(k.scored, 60u)); }
         if (i && pass) { k.unit = v.unit; k.flip = v.flip; }
-        if (pass) { k.failed = 0; ++k.above; } else { ++k.failed; if (k.locked) { if (k.failed >= uint32_t(kDropAfter)) drop(k, false); } else k.above = k.above > 2 ? k.above - 2 : 0; }
-        const auto enough = [&](const Candidate& o) { return was(o) ? kLockKnown : uint32_t(kLockAfter); };
-        if (!k.locked && k.above >= enough(k)) {   // the best of those as far as that
-            Candidate* b = &k; for (auto& [im, o] : all) if (o.kind == k.kind) { if (o.locked) { b = nullptr; break; } if (o.above >= enough(k) / 2 && o.mean > b->mean) b = &o; }
+        if (pass) { k.failed = 0; ++k.above; } else if (!k.locked) { ++k.failed; k.above = k.above > 2 ? k.above - 2 : 0; }
+        if (!k.locked && k.above >= enough(k) && struck(k) < kShutAfter) {   // the best of those as far as that
+            for (auto& [im, o] : all) if (o.kind == k.kind && o.locked && now - o.passed > std::chrono::seconds(10)) drop(o, kReplaced);   // the one in use has had nothing to show for long, this one has
+            Candidate* b = &k; for (auto& [im, o] : all) if (o.kind == k.kind) { if (o.locked) { b = nullptr; break; } if (o.above >= enough(k) / 2 && o.mean > b->mean && struck(o) < kShutAfter) b = &o; }
             if (b && b->above >= enough(*b)) {
                 const bool soon = was(*b) && Clock::now() - start < std::chrono::seconds(60) && !locks[i];   // as it was the last time: there from the start
-                b->locked = true; b->failed = 0; ++locks[i]; locked_at[i] = since[i] = Clock::now(); in[i] = soon || shown_at + 2 < frame ? 1.f : 0.f; if (!barred[i]) known[i] = describe(*b);
+                b->locked = true; b->failed = 0; b->trust = {}; b->passed = b->read_at = now; ++locks[i]; locked_at[i] = since[i] = Clock::now(); in[i] = soon || shown_at + 2 < frame ? 1.f : 0.f; known[i] = describe(*b);
             }
         }
     }
@@ -640,7 +652,7 @@ void Probe::State::line(bool last) {   // with `m`
         std::vector<const Candidate*> v; for (const auto& [i, c] : all) if (c.kind == k && shape(c)) v.push_back(&c);
         std::sort(v.begin(), v.end(), [](auto* a, auto* b) { return std::pair(a->locked, a->mean) > std::pair(b->locked, b->mean); });
         for (size_t i = 0; i < v.size() && i < 6; ++i) { const Candidate& c = *v[i];
-            std::snprintf(b, sizeof b, " [#%u %s %ux%u%s%s%s score=%.2f n=%u flat=%u/%u", c.id, name_of(c.format), c.w, c.h, c.locked ? " LOCKED" : "", c.layout ? "" : " state?", c.cleared ? " cleared" : "", c.mean, c.scored, c.flat, c.reads); log << b;
+            std::snprintf(b, sizeof b, " [#%u %s %ux%u%s%s%s score=%.2f n=%u flat=%u/%u", c.id, name_of(c.format), c.w, c.h, c.locked ? " LOCKED" : struck(c) >= kShutAfter ? " SHUT" : "", c.layout ? "" : " state?", c.cleared ? " cleared" : "", c.mean, c.scored, c.flat, c.reads); log << b;
             if (k) std::snprintf(b, sizeof b, " cover=%.2f unit=%d flip=%d]", c.covered, c.unit, c.flip); else std::snprintf(b, sizeof b, " plane=%.2f near=%s]", c.plane, c.lean > 0 ? "high" : "low");
             log << b; }
     }

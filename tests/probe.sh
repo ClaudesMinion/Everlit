@@ -27,5 +27,17 @@ KNOWN='depth_image = "D32F 1.000"\nmotion_image = "RG16F 1.000"\n'
 one again 'in use depth=1.00 motion=1.00' '' --frames 160 & pids+=($!)
 one again_lost 'lost=1.*lost=1.*in use depth=0.00 motion=0.00' 'LOCKED' --drop 200 & pids+=($!)
 for p in "${pids[@]}"; do wait "$p" || bad=1; done; pids=(); KNOWN=
+# pauses, loading screens and a second of doubt cost nothing; one that was wrong for a while comes back; a mask in a depth format is not the scene's depth
+KNOWN='depth_image = "D32F 1.000"\nmotion_image = "RG16F 1.000"\n'
+one pause "$real.*in use depth=1.00 motion=1.00" 'lost=[1-9]' --pause 200 330 & pids+=($!)
+one load "$real.*in use depth=1.00 motion=1.00" 'lost=[1-9]' --load 200 330 & pids+=($!)
+for p in "${pids[@]}"; do wait "$p" || bad=1; done; pids=()
+one doubt "$real.*in use depth=1.00 motion=1.00" 'lost=[1-9]' --doubt 200 250 & pids+=($!)
+one long_doubt 'motion n=3 locks=1 lost=1' 'RG16F [^]]* LOCKED' --doubt 200 420 & pids+=($!)
+for p in "${pids[@]}"; do wait "$p" || bad=1; done; pids=()
+one back 'locks=2 lost=1.* LOCKED.*locks=2 lost=1.* LOCKED' 'SHUT' --drop 160 --back 200 --frames 600 & pids+=($!)
+KNOWN=
+one mask 'depth n=3 locks=0.*RG16F [^]]* LOCKED' 'depth[^|]*LOCKED' --mask --depth d32s8 --via pass & pids+=($!)
+for p in "${pids[@]}"; do wait "$p" || bad=1; done; pids=()
 one churn "$real" '' --churn --depth d32s8 --via pass || bad=1
 exit $bad

@@ -4,6 +4,8 @@
 // A camera slides and turns over a floor with boxes. Beside the real depth and motion there are images that are neither: the picture's
 // brightness, noise, vectors at random, one flat value. --clear: the depth is cleared before present. --no-real: only the wrong ones.
 // --drop: from that frame on the real ones hold noise. --churn: an image made and destroyed every frame. --half: depth and motion at half size.
+// --back FRAME: with --drop, real again from there. --doubt A B: between these half of the motion's blocks are wrong. --pause A B: the camera stands.
+// --load A B: a black picture, the depth cleared, no motion. --mask: the "depth" is one flat value for each thing, its edges the picture's.
 // --shot: the picture as it was last presented, with everything on it, RGBA8.
 #define GLFW_INCLUDE_VULKAN
 #include <GLFW/glfw3.h>
@@ -33,10 +35,10 @@ static Camera camera(int f, bool still) { const float t = still ? 0.f : float(f)
 static uint16_t half(float f) { uint32_t x; std::memcpy(&x, &f, 4); const int e = int(x >> 23 & 255) - 112; if (e <= 0) return uint16_t(x >> 16 & 0x8000); return uint16_t((x >> 16 & 0x8000) | uint32_t(e) << 10 | (x >> 13 & 1023)); }
 
 int main(int argc, char** argv) {
-    uint32_t W = 1280, H = 800; int frames = 200, shot = 0, flip = 0, drop = 1 << 30; bool clear = false, still = false, real = true, linear = false, churn = false, small = false; std::vector<double> caps; auto next = std::chrono::steady_clock::now(); std::string shot_to, depth = "d32", via = "barrier", motion = "uv";
+    uint32_t W = 1280, H = 800; int frames = 200, shot = 0, flip = 0, drop = 1 << 30, back = 1 << 30, doubt[2] = {}, pause[2] = {}, load[2] = {}; bool clear = false, still = false, real = true, linear = false, churn = false, small = false, mask = false; std::vector<double> caps; auto next = std::chrono::steady_clock::now(); std::string shot_to, depth = "d32", via = "barrier", motion = "uv";
     for (int i = 1; i < argc; ++i) { const std::string a = argv[i];
         if (a == "--size") { W = uint32_t(atoi(argv[++i])); H = uint32_t(atoi(argv[++i])); } else if (a == "--frames") frames = atoi(argv[++i]); else if (a == "--depth") depth = argv[++i]; else if (a == "--via") via = argv[++i]; else if (a == "--motion") motion = argv[++i];
-        else if (a == "--shot") { shot = atoi(argv[++i]); shot_to = argv[++i]; } else if (a == "--flip") flip = atoi(argv[++i]); else if (a == "--drop") drop = atoi(argv[++i]); else if (a == "--clear") clear = true; else if (a == "--still") still = true; else if (a == "--no-real") real = false; else if (a == "--linear") linear = true; else if (a == "--churn") churn = true; else if (a == "--caps") { std::stringstream l(argv[++i]); for (std::string t; std::getline(l, t, ',');) caps.push_back(atof(t.c_str())); } else if (a == "--half") small = true; else return 2; }
+        else if (a == "--shot") { shot = atoi(argv[++i]); shot_to = argv[++i]; } else if (a == "--flip") flip = atoi(argv[++i]); else if (a == "--drop") drop = atoi(argv[++i]); else if (a == "--back") back = atoi(argv[++i]); else if (a == "--mask") mask = true; else if (a == "--doubt" || a == "--pause" || a == "--load") { int* const to = a == "--doubt" ? doubt : a == "--pause" ? pause : load; to[0] = atoi(argv[++i]); to[1] = atoi(argv[++i]); } else if (a == "--clear") clear = true; else if (a == "--still") still = true; else if (a == "--no-real") real = false; else if (a == "--linear") linear = true; else if (a == "--churn") churn = true; else if (a == "--caps") { std::stringstream l(argv[++i]); for (std::string t; std::getline(l, t, ',');) caps.push_back(atof(t.c_str())); } else if (a == "--half") small = true; else return 2; }
     const uint32_t dw = small ? W / 2 : W, dh = small ? H / 2 : H;
     if (!glfwInit()) return 77;
     glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API); glfwWindowHint(GLFW_DECORATED, 0); glfwWindowHint(GLFW_SCALE_FRAMEBUFFER, 0);
@@ -81,7 +83,8 @@ int main(int argc, char** argv) {
     std::vector<Box> boxes; for (uint32_t i = 0; i < 60; ++i) { const float x = (unit(hash(i, 1, 7)) - 0.5f) * 26, z = 4 + float(i) * 0.9f, s = 0.4f + unit(hash(i, 2, 7)) * 1.2f, h = 0.6f + unit(hash(i, 3, 7)) * 3.5f; if (std::fabs(x) > 2) boxes.push_back({{x - s, 0, z - s}, {x + s, h, z + s}, i + 1}); }
     const float fov = 0.75f, aspect = float(W) / float(H), near = 0.1f;
     const auto render = [&](int f) {
-        const Camera c = camera(f, still), l = camera(f - 1, still); const float cs = std::cos(c.yaw), sn = std::sin(c.yaw), lc = std::cos(l.yaw), ls = std::sin(l.yaw); const bool gone = f >= drop || !real;
+        const auto when = [&](int g) { return g < pause[0] || !pause[1] ? g : g < pause[1] ? pause[0] : g - (pause[1] - pause[0]); }; const auto in = [&](const int (&x)[2]) { return f >= x[0] && f < x[1]; }; const bool black = in(load), half_wrong = in(doubt);
+        const Camera c = camera(when(f), still), l = camera(when(f - 1), still); const float cs = std::cos(c.yaw), sn = std::sin(c.yaw), lc = std::cos(l.yaw), ls = std::sin(l.yaw); const bool gone = (f >= drop && f < back) || !real;
         std::vector<const Box*> seen; for (const Box& b : boxes) { const float z0 = c.at.z; const float w = std::fmod(b.lo.z - z0 + 5400.f, 54.f); (void)w; seen.push_back(&b); }
         const uint32_t T = std::clamp(std::thread::hardware_concurrency() / 2, 1u, 8u); std::vector<std::thread> t;
         for (uint32_t k = 0; k < T; ++k) t.emplace_back([&, k] { for (uint32_t y = k; y < H; y += T) for (uint32_t x = 0; x < W; ++x) {
@@ -96,13 +99,14 @@ int main(int argc, char** argv) {
             else { const float a = nrm.y > 0 ? p.x : nrm.x > 0 ? p.z : p.x, b = nrm.y > 0 ? p.z : p.y; const float lod = std::min(1.f, 6 / best), tx = .5f + (noise(a * 3, b * 3, id) - .5f) * .7f + (noise(a * 14, b * 14, id + 99) - .5f) * .7f * lod; const float s = nrm.y > 0 ? 1.f : nrm.x > 0 ? .55f : .75f;
                 r = tx * s * (.35f + .6f * unit(hash(id, 5, 1))); g = tx * s * (.35f + .6f * unit(hash(id, 6, 1))); bl = tx * s * (.35f + .6f * unit(hash(id, 7, 1))); z = best;
                 const V w{p.x - l.at.x, p.y - l.at.y, p.z - l.at.z}; const float zz = w.x * ls + w.z * lc, xx = w.x * lc - w.z * ls; mx = (xx / zz / (fov * aspect) + 1) / 2 - u; my = (1 - w.y / zz / fov) / 2 - v; }
+            if (black) r = g = bl = 0;
             uint8_t* o = map + 4 * i; o[0] = uint8_t(255 * std::clamp(bl, 0.f, 1.f)); o[1] = uint8_t(255 * std::clamp(g, 0.f, 1.f)); o[2] = uint8_t(255 * std::clamp(r, 0.f, 1.f)); o[3] = 255;
             const uint32_t h = hash(x, y, uint32_t(f)); const uint16_t lum = half(.2126f * r + .7152f * g + .0722f * bl), ns = uint16_t(h);
             std::memcpy(map + im[kLuma].offset + 2 * i, &lum, 2); std::memcpy(map + im[kNoise].offset + 2 * i, &ns, 2); const float rd[2] = {(unit(h) - .5f) * .02f, (unit(h * 31) - .5f) * .02f}; std::memcpy(map + im[kRandom].offset + 8 * i, rd, 8); const int16_t fl[2] = {1200, -700}; std::memcpy(map + im[kFlat].offset + 4 * i, fl, 4);
             if (small && ((x | y) & 1)) continue;
-            const size_t j = small ? size_t(y / 2) * dw + x / 2 : i; float dv = linear ? std::min(z, 1000.f) : z > 1e8f ? 0.f : near / z; if (gone) dv = unit(h);
+            const size_t j = small ? size_t(y / 2) * dw + x / 2 : i; float dv = linear ? std::min(z, 1000.f) : z > 1e8f ? 0.f : near / z; if (gone) dv = unit(h); else if (mask) dv = float(id) / 64.f; else if (black) dv = 0;
             if (db == 2) { const uint16_t d16 = uint16_t(std::lround(65535 * std::clamp(dv, 0.f, 1.f))); std::memcpy(map + im[kDepth].offset + 2 * j, &d16, 2); } else std::memcpy(map + im[kDepth].offset + 4 * j, &dv, 4);
-            float vx = mx * (flip & 1 ? -1.f : 1.f), vy = my * (flip & 2 ? -1.f : 1.f); if (motion == "half") { vx *= 2; vy *= 2; } else if (motion == "pixels") { vx *= float(dw); vy *= float(dh); } if (gone) { vx = rd[0]; vy = rd[1]; }
+            float vx = mx * (flip & 1 ? -1.f : 1.f), vy = my * (flip & 2 ? -1.f : 1.f); if (motion == "half") { vx *= 2; vy *= 2; } else if (motion == "pixels") { vx *= float(dw); vy *= float(dh); } if (gone || (half_wrong && hash(x / 24, y / 24, 5) % 100 < 52)) { vx = rd[0]; vy = rd[1]; } else if (black) vx = vy = 0;
             const uint16_t hv[2] = {half(vx), half(vy)}; std::memcpy(map + im[kMotion].offset + 4 * j, hv, 4);
         } });
         for (auto& x : t) x.join();

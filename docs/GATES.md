@@ -737,7 +737,7 @@ the carry step's block motion. Nothing is shown. Unset, none of its functions is
 
 **Lines.** Depth: its steps lie on the picture's edges at least 0.20 more often than chance has it (0 chance, 1 always); an image in a colour format must also be made
 of planes (0.40), or the picture's own brightness passes (0.48 on the first line, 0.18 on the second; real linear depth 0.42 and 0.89). Motion: 0.55 of the moving,
-textured cells agree with ours (real 0.97, vectors at random 0.17). Locked after 60 good readings, dropped after three bad ones in a row. **Set on the test window only;
+textured cells agree with ours (real 0.97, vectors at random 0.17). Locked after 60 good readings, dropped after three bad ones in a row (changed since: "Game data: when to let go"). **Set on the test window only;
 no game has been measured yet.**
 
 **Test** (`tests/probe.sh`, a camera through boxes, beside it the picture's brightness, noise, random and constant vectors): right pair locked with D32, D32S8, D16 and
@@ -751,7 +751,28 @@ Two faults it found: a frame without a depth candidate was scored as image 0, an
 
 | Game | Depth candidates | Depth locked? | Alive at present? | Size | Motion candidates | Motion locked? | Share of screen covered | Stable over 5 min? | CPU cost |
 |---|---|---|---|---|---|---|---|---|---|
-| to be played | | | | | | | | | |
+| Red Dead Redemption (2026-12-25, 4 min 39 s, HDR10, 2560x1600, the rules before "Game data: when to let go") | 11 | wrongly: a flat full-size buffer. The real one (D32FS8, two in turn, planes 0.36 to 0.63) was shut out at 44 s, before play | yes | 1707x1067 | 5 | yes, the right one (RG16F, pixels, score 0.67 to 0.88), but used only from 55 to 74 s | 98 % | no: let go at 74 and 88 s, then shut out though right to the end | 70 to 200 ms of a worker thread a second: 7 to 20 % of one core |
+| to be played: GTA 6, Gears, RDR again | | | | | | | | | |
+
+### Game data: when to let go (2026-12-25)
+
+The owner's RDR run lost its game data and never got it back. The image was right all along; the rules were wrong. Three misses in a row dropped it, and around the second
+loss its checks averaged about 0.53 against a line of 0.55: under the line, not wrong (the wrong images in that game score 0.07 to 0.14). The second loss within an hour then
+shut it out for the rest of the run. New rules, two of them the owner's (three answers, two speeds):
+
+- **A check has three answers.** Pass, miss, or can't tell. A still camera, a black or empty picture, a flat depth and a missing motion of our own to compare with say
+  nothing and count for nothing. (No vectors at all while the picture moves is a miss: they are wrong for that picture.)
+- **Two speeds.** No better than chance (depth under 0.07, motion under 0.25): gone after three checks, about half a second. Only under the line: gone when three quarters of
+  the checks of two seconds missed. The locked image is checked every tenth frame, at low frame rates every 160 ms.
+- **It comes back.** An image that held for 100 good checks and then failed is let in again after 10 good ones. One that fails sooner needs three times as many each time and
+  is shut out for the run after the fourth. This goes by image, so shutting one out leaves the others free.
+- **A depth format is no longer taken on trust.** It has to be made of planes too (0.20): in RDR a flat mask with the picture's outlines scored 0.98 and was locked as depth.
+- An image with nothing to show for ten seconds makes way for another that has proved itself.
+- The log says when and why an image was let go (`let go t= ... wrong | under the line | unreadable`) and marks one that is shut out.
+
+**Tests.** `trust_test` (the rules alone, at 30, 75 and 100 fps). `probe.sh`, six new cases under the validation layer: a pause, a loading screen, a second of half wrong
+motion (all kept, in use to the end), half wrong motion that stays (let go), noise that ends (locked again), a mask as depth (never locked). The build before fails three
+of them: loading screen, a second of doubt, mask. `ctest` 43 of 43. **Not yet played.**
 
 ## Sharpening, a trial (2026-12-25)
 
