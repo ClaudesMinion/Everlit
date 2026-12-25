@@ -969,3 +969,9 @@ The off and on columns are over different frames of the clip (18 and 13): compar
 - Synchronization validation with lsfg-vk loaded (HDR change, Auto HDR, model switch): no synchronization errors. The only messages are `VkInstanceCreateInfo` and `VkPresentInfoKHR`
   `pNext-pNext`, about private structures lsfg-vk adds itself (types 1280507905 and 1280507907, "LSF").
 - The real 2.0.0 package put in place of 2.1.0: no Model row, the old file, and a note in the menu and the app saying where to get 2.1.0.
+
+## The fixed test pictures (2026-12-25)
+
+`tools/bench.py`: two sets in `~/.local/share/everlit/bench/`, their names and SHA-256 in `tests/bench_set.txt`; `match` gives the table for the five quality levels and refuses when a
+picture is missing, changed or not in the list (tried). The sets are still to be filled with stills from the owner's games, NR off. Until then the README's match figures stay those of
+2026-12-24, whose pictures no longer exist.
