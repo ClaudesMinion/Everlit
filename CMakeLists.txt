@@ -293,6 +293,10 @@ target_include_directories(look_test PRIVATE ${UPSTREAM}/toolchain/Vulkan-Header
 target_compile_options(look_test PRIVATE ${NR_RDNA3_DEFINES} -DNR_INT4=1)
 target_link_libraries(look_test PRIVATE amdnr_vk Vulkan::Vulkan)
 
+# shown_layer: a layer for below lsfg-vk that writes what is really presented (tests/shown_layer.cpp)
+add_library(shown_layer MODULE tests/shown_layer.cpp)
+target_include_directories(shown_layer PRIVATE ${UPSTREAM}/toolchain/Vulkan-Headers/include)
+
 # guide_test: what the game's own depth and motion do for the picture, against a scene whose both are known
 add_executable(guide_test tests/guide_test.cpp)
 target_include_directories(guide_test PRIVATE ${UPSTREAM}/toolchain/Vulkan-Headers/include ${UPSTREAM}/linux/src/core)

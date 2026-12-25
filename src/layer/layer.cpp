@@ -485,6 +485,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateSwapchain(VkDevice h, const VkSwapchainCrea
     for (VkImage i : im) s->slots.push_back(Slot{i});
     LOG("swapchain %ux%u, format %d, colour space %d (%s)%s", s->extent.width, s->extent.height, int(ci->imageFormat), int(ci->imageColorSpace),
         expand ? "SDR" : s->space == VK_COLOR_SPACE_HDR10_ST2084_EXT ? "HDR10" : s->space == VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT ? "scRGB" : "SDR", expand ? ", shown as HDR10 by Auto HDR" : usable ? "" : ": cannot be processed");
+    { std::lock_guard<std::recursive_mutex> g(d->queue_mutex); if (lsfg().signal(s->space)) lsfg().write(d->settings); }   // takes effect at the first frame, as a change in the menu does
     d->pacer.reset(); d->fg_can = lsfg().problem().empty();
     std::lock_guard g(d->lock); d->menu_on = *out; d->swapchains[*out] = std::move(s);
     return r;

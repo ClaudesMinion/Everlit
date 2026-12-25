@@ -442,6 +442,15 @@ void Menu::window(const MenuInfo& i, Settings& s) {
         ImGui::BeginDisabled(!can);
         bool on = s.fg && can;
         if (flip("Frame generation", "fg", &on) && can) { s.fg = on; set(); }
+        if (lsfg().models()) {
+            static const char* const models[2] = {"4.0", "3.1"}; const bool live[2] = {lsfg().v4_files(), true};
+            const float y = ImGui::GetCursorPosY();
+            ImGui::SetCursorPosY(y + (38 * k - ImGui::GetTextLineHeight()) / 2); text(kText, "Model");
+            ImGui::SetCursorPos(ImVec2(130 * k, y));
+            const int at = lsfg().v4(s) ? 0 : 1;
+            if (const int hit = pills(models, 2, at, k, live); hit >= 0 && hit != at) { s.fg_v4 = hit == 0; set(); }
+            tip("4.0 is cleaner. 3.1 costs less at 2x.", k);
+        }
         {
             static const char* const times[4] = {"2x", "3x", "4x", "Auto"};
             const float y = ImGui::GetCursorPosY();
@@ -457,7 +466,10 @@ void Menu::window(const MenuInfo& i, Settings& s) {
         }
         float p = s.fg_flow * 100;
         if (slider("Flow scale", &p, 25, 100, "%.0f%%", k, "Lower costs less GPU time.")) { s.fg_flow = std::round(p) / 100; set(); }
-        if (flip("Performance", "fgperf", &s.fg_performance, "Costs less GPU time.")) set();
+        const bool v4 = lsfg().v4(s); bool light = s.fg_performance && !v4;   // its own setting stays, for 3.1
+        ImGui::BeginDisabled(v4);
+        if (flip("Performance", "fgperf", &light, v4 ? "Only LSFG 3.1 has it." : "Costs less GPU time.") && !v4) { s.fg_performance = light; set(); }
+        ImGui::EndDisabled();
         ImGui::EndDisabled();
         if (!can) { ImGui::PushFont(nullptr, small); ImGui::PushTextWrapPos(0); text(kWarn, problem.c_str()); ImGui::PopTextWrapPos(); ImGui::PopFont(); }
         else {
@@ -466,7 +478,8 @@ void Menu::window(const MenuInfo& i, Settings& s) {
             else if (on) std::snprintf(line, sizeof line, "%.0f fps  ·  shown at up to %.0f", fps_shown_, fps_shown_ * float(s.fg_multiplier));
             else line[0] = 0;
             if (line[0]) muted(line, small);
-            if (i.signal == VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT) {   // lsfg-vk 2.0.0 clips it at 1.0, 80 nits
+            if (!lsfg().models() || !lsfg().v4_files()) { ImGui::PushFont(nullptr, small); ImGui::PushTextWrapPos(0); text(kWarn, lsfg().models() ? amdnr::Lsfg::kNoV4 : amdnr::Lsfg::kOld); ImGui::PopTextWrapPos(); ImGui::PopFont(); }
+            if (i.signal == VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT && !lsfg().models()) {   // lsfg-vk 2.0.0 clips it at 1.0, 80 nits
                 ImGui::PushFont(nullptr, small); ImGui::PushTextWrapPos(0);
                 text(kWarn, "This game uses scRGB HDR, and lsfg-vk cuts off its highlights. Choose HDR10 in the game if it has it.");
                 ImGui::PopTextWrapPos(); ImGui::PopFont();

@@ -50,7 +50,7 @@ int main() {
     // The menu's own save: unknown lines stay, and everything comes back as it was set
     Settings s; s.load("Keep.exe"); CHECK(s.quality == 0 && s.on && !s.fg_own);
     s.quality = 4; s.style = 1; s.detail = 0.6f; s.skin = 0.35f; s.sharpen = 0.4f; s.edge_guard = 0.5f; s.game_motion = false; s.depth_image = "D32F 1.000"; s.limit = 75; s.spread = 3;
-    s.fg = s.fg_own = true; s.fg_multiplier = 3;
+    s.fg = s.fg_own = true; s.fg_multiplier = 3; s.fg_v4 = false;
     CHECK(s.save_game("Keep.exe"));
     const std::string t = text(p); CHECK(t.find("# my notes\n") == 0); CHECK(t.find("some_day = \"what = this # is\"\n") != std::string::npos); CHECK(t.find("fg_target = 160\n") != std::string::npos);
     Settings r; r.load("Keep.exe"); CHECK(r.lines() == [&] { Settings w = s; w.fg_target = 160; w.fg_target_own = true; return w.lines(); }());

@@ -240,14 +240,23 @@ public:
         section("Frame generation");
         const auto own = [this] { s_.fg_own = true; };
         const QString problem = QString::fromStdString(fg_.look_problem());
-        fg_rows_ = {row("Frame generation", toggle(&s_.fg, own), problem),
+        QWidget* model = fg_.models() ? pills({"4.0", "3.1"}, [this] { return fg_.v4(s_) ? 0 : 1; }, [this](int v) { s_.fg_v4 = v == 0; s_.fg_own = true; }) : nullptr;
+        auto* fast = new Switch; connect(fast, &QAbstractButton::clicked, this, [this](bool on) { s_.fg_performance = on; s_.fg_own = true; changed(); });
+        refresh_.push_back([this, fast] { fast->setChecked(s_.fg_performance && !fg_.v4(s_)); });   // its own setting stays, for 3.1
+        fg_rows_ = {row("Frame generation", toggle(&s_.fg, own), problem)};
+        if (model) fg_rows_ += model_ = row("Model", model, fg_.v4_files() ? "4.0 is cleaner. 3.1 costs less at 2x." : amdnr::Lsfg::kNoV4);
+        fg_rows_ += QList<QWidget*>{
                     row("Multiplier", pills({"2x", "3x", "4x", "Auto"}, [this] { return s_.fg_auto ? 3 : s_.fg_multiplier - 2; }, [this](int v) {
                         s_.fg_own = true; s_.fg_auto = v == 3; if (!s_.fg_auto) { s_.fg_multiplier = v + 2; return; }
                         if (!s_.fg_target_own && desk_.refresh > 0) { s_.fg_target = std::max(30, int((desk_.refresh - 3) / 5) * 5); s_.fg_target_own = true; }   // just inside VRR
                     })),
                     target_ = row("Target", slider(30, top, 1, " fps", [this] { return s_.fg_target; }, [this](int v) { s_.fg_target = v; s_.fg_own = s_.fg_target_own = true; }), "Frames shown per second."),
                     row("Flow scale", percent(&s_.fg_flow, 25, 100, 1, own), "Lower costs less GPU time."),
-                    row("Performance", toggle(&s_.fg_performance, own), "Costs less GPU time.")};
+                    fast_ = row("Performance", fast, "Costs less GPU time. Only LSFG 3.1 has it.")};
+
+        if (const char* what = !problem.isEmpty() ? nullptr : !fg_.models() ? amdnr::Lsfg::kOld : !fg_.v4_files() ? amdnr::Lsfg::kNoV4 : nullptr; what || !problem.isEmpty()) {
+            auto* note = named(new QLabel(what ? QString(what) : problem), "detail"); note->setWordWrap(true); note->setContentsMargins(0, 12, 0, 12); card_->rows->addWidget(note);
+        }
 
         section("HDR");
         row("Auto HDR", toggle(&s_.auto_hdr), "Shows an SDR game in HDR.");
@@ -320,7 +329,7 @@ private:
     bool desk() const { return s_.auto_hdr && s_.desktop_light && desk_.light.peak > 0 && desk_.light.white > 0; }   // then as the layer has it: white at 203 nits, the peak as far above it as the display's
 
     void page() {
-        stop_binding(); refresh_.clear(); passes_.clear(); fg_rows_.clear(); card_ = nullptr;
+        stop_binding(); refresh_.clear(); passes_.clear(); fg_rows_.clear(); card_ = nullptr; model_ = nullptr;
         auto* w = named(new QWidget, "page"); auto* across = new QHBoxLayout(w); across->setContentsMargins(32, 28, 32, 32);
         auto* column = new QWidget; column->setMaximumWidth(680); across->addStretch(1); across->addWidget(column, 1000); across->addStretch(1);   // in the middle of a wide window
         all_ = new QVBoxLayout(column); all_->setSpacing(0); all_->setContentsMargins(0, 0, 0, 0);
@@ -428,7 +437,8 @@ private:
         for (QWidget* w : passes_) w->setEnabled(s_.passes > 1);
         const bool can = fg_.look_problem().empty(), by_fg = can && s_.fg && s_.fg_auto;   // Auto sets the limit itself
         limit_->setEnabled(!by_fg && !s_.smooth); smooth_->setEnabled(!by_fg); custom_row_->setEnabled(!by_fg);
-        for (QWidget* w : fg_rows_) for (QObject* c : w->children()) if (auto* k = qobject_cast<QWidget*>(c)) k->setEnabled(can);   // the row itself stays, for its tooltip
+        for (QWidget* w : fg_rows_) for (QObject* c : w->children()) if (auto* k = qobject_cast<QWidget*>(c)) k->setEnabled(can && !(w == fast_ && fg_.v4(s_)));   // the row itself stays, for its tooltip
+        if (model_) model_->findChildren<QPushButton*>()[0]->setEnabled(can && fg_.v4_files());
         custom_row_->setVisible(custom_ && !s_.smooth); target_->setVisible(s_.fg_auto); automatic_->setVisible(s_.auto_hdr && desk_.light.peak > 0);
         peak_->setEnabled(s_.auto_hdr && !desk()); paper_->setEnabled(!desk());
     }
@@ -439,7 +449,7 @@ private:
     std::string game_; std::vector<std::string> listed_; fs::file_time_type stamp_;
     Settings s_, was_, keys_; amdnr::Lsfg fg_; bool custom_ = false; int bind_ = 0;
     std::vector<std::function<void()>> refresh_; QList<QWidget*> passes_, fg_rows_;
-    QWidget *quality_ = nullptr, *share_ = nullptr, *fovea_ = nullptr, *limit_ = nullptr, *custom_row_ = nullptr, *smooth_ = nullptr, *target_ = nullptr, *automatic_ = nullptr, *peak_ = nullptr, *paper_ = nullptr;
+    QWidget *quality_ = nullptr, *share_ = nullptr, *model_ = nullptr, *fast_ = nullptr, *fovea_ = nullptr, *limit_ = nullptr, *custom_row_ = nullptr, *smooth_ = nullptr, *target_ = nullptr, *automatic_ = nullptr, *peak_ = nullptr, *paper_ = nullptr;
 };
 
 #ifndef EVERLIT_APP_TEST

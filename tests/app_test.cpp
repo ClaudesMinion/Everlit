@@ -51,6 +51,14 @@ int main(int argc, char** argv) {
     if (f.look_problem().empty()) {
         CHECK(!read("RDR.exe").count("frame_generation"));
         pill("Multiplier", "3x")->click(); flip("Frame generation"); { auto t = read("RDR.exe"); CHECK(t["frame_generation"] == "true" && t["fg_multiplier"] == "3" && t["fg_auto"] == "false" && t.count("fg_flow_scale") && t.count("fg_performance") && !t.count("fg_target")); }
+        const auto rows = [&](const char* name) { int n = 0; for (QWidget* x : w.findChildren<QWidget*>()) n += x->property("row") == name; return n; };
+        CHECK(rows("Model") == (f.models() ? 1 : 0));   // only lsfg-vk 2.1.0 has two models
+        if (f.models() && f.v4_files()) {
+            auto* fast = row("Performance", 1)->findChild<QAbstractButton*>();   // the first is Multi-Pass's
+            CHECK(pill("Model", "4.0")->isChecked() && !fast->isEnabled() && !fast->isChecked() && read("RDR.exe")["fg_performance"] == "true");
+            pill("Model", "3.1")->click(); CHECK(fast->isEnabled() && fast->isChecked() && read("RDR.exe")["fg_model"] == "3.1");   // as it was
+            pill("Model", "4.0")->click(); CHECK(!fast->isEnabled() && read("RDR.exe")["fg_model"] == "4.0" && read("RDR.exe")["fg_performance"] == "true");
+        }
         pill("Multiplier", "Auto")->click(); { auto t = read("RDR.exe"); CHECK(t["fg_auto"] == "true" && t["fg_target"] == "160"); } CHECK(!row("Target")->isHidden() && row("Target")->findChild<QSlider*>()->maximum() == 165 && !row("Frame limit")->isEnabled());
     } else { std::printf("frame generation not tested: %s\n", f.look_problem().c_str()); CHECK(row("Frame generation")->toolTip().contains(QString::fromStdString(f.look_problem()).left(12))); CHECK(!row("Flow scale")->findChild<QSlider*>()->isEnabled()); }
     flip("Auto HDR"); CHECK(!row("Automatic")->isHidden() && !row("Peak")->isEnabled() && !row("Paper white")->isEnabled()); CHECK(row("Peak")->findChild<QSlider*>()->value() == 1015);

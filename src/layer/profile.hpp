@@ -115,7 +115,7 @@ struct Settings {
     float edge_guard = 1; bool game_motion = true;   // with EVERLIT_GAME_DATA=1, once the game's depth and motion are found (probe.hpp)
     std::string depth_image, motion_image;           // which they were, for the next start
     bool fg = false, fg_performance = true, fg_own = false;   // frame generation (lsfg.hpp); fg_own: set in our menu
-    int fg_multiplier = 2; float fg_flow = 0.8f;
+    int fg_multiplier = 2; float fg_flow = 0.8f; bool fg_v4 = true;   // fg_v4: the LSFG 4.0 model, else 3.1; fg_performance is kept for 3.1, 4.0 has none
     bool fg_auto = false; int fg_target = 120;   // Auto FG: the multiplier is chosen to show this many frames per second
     bool fg_target_own = false;                  // chosen, not the default
     int fg_now = 2;                              // the one it has chosen; never saved
@@ -154,6 +154,7 @@ struct Settings {
         if ((fg_own = g.count("frame_generation"))) {
             fg = flag("frame_generation", false); fg_performance = flag("fg_performance", true);
             fg_multiplier = int(number(g, "fg_multiplier", 2, 2, 20)); fg_flow = number(g, "fg_flow_scale", 0.8f, 0.25f, 1.0f);
+            const auto m = g.find("fg_model"); fg_v4 = m == g.end() || m->second != "3.1";
             fg_auto = flag("fg_auto", false); fg_target = int(number(g, "fg_target", 120, 30, 360)); fg_target_own = g.count("fg_target");
         }
         const auto key = [&](const char* k, int& code) { const auto i = c.find(k); if (i != c.end()) if (const int v = key_code(i->second)) code = v; };
@@ -173,7 +174,7 @@ struct Settings {
             {"sharpen", sharpen > 0 ? Maybe(n("%.2f", sharpen)) : none}, {"edge_guard", edge_guard < 1 ? Maybe(n("%.2f", edge_guard)) : none}, {"game_motion", game_motion ? none : Maybe("false")},
             {"depth_image", depth_image.empty() ? none : Maybe(q(depth_image))}, {"motion_image", motion_image.empty() ? none : Maybe(q(motion_image))}, {"two_frames", none}};   // an older version's word for spread
         if (fg_own) {
-            for (auto& x : Changes{{"frame_generation", b(fg)}, {"fg_multiplier", std::to_string(fg_multiplier)}, {"fg_flow_scale", n("%.2f", fg_flow)}, {"fg_performance", b(fg_performance)}, {"fg_auto", b(fg_auto)}}) c.push_back(x);
+            for (auto& x : Changes{{"frame_generation", b(fg)}, {"fg_multiplier", std::to_string(fg_multiplier)}, {"fg_flow_scale", n("%.2f", fg_flow)}, {"fg_model", q(fg_v4 ? "4.0" : "3.1")}, {"fg_performance", b(fg_performance)}, {"fg_auto", b(fg_auto)}}) c.push_back(x);
             if (fg_target_own) c.push_back({"fg_target", std::to_string(fg_target)});
         }
         return c;

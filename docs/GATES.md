@@ -898,3 +898,43 @@ stays. All and 1/2 are always open.
 `Settings::wanted_here()` decides per program: the launch option first, then the game's own file, then the switch. Tests: `profile`, `app` (every control, without a screen),
 `everywhere` (real windows: who gets the layer, a new game's file, settings made beforehand). Frame generation 3x set beforehand runs at 3x from the first start. Installing and
 removing tried in an empty home folder.
+
+## LSFG 4.0 (2026-12-25)
+
+lsfg-vk 2.1.0 (`lsfg-vk-bin`), Everlit's own file for it now also carries `model`, `color_space` and `transfer_function`.
+
+- **Order**: game, Everlit, lsfg-vk. It gets what Everlit presents, so HDR10 where Auto HDR converts an SDR game. The keys come from that swapchain and follow each new one:
+  SDR `srgb/srgb`, HDR10 `hdr10/pq`, scRGB `scrgb/linear`. A change is taken in at the first frame and costs one more new swapchain, as a change in the menu does.
+- **Version**: older versions refuse a file with unknown keys, so whether the library knows `lsfg-4.0` is read from the library itself, first where the loader looks and then from the
+  one that was loaded. With 2.0.0 the file and the scRGB warning are as before, and the page says where to get 2.1.0.
+- **No silent fallback**: only the model `default` falls back to 3.1. Asked for 4.0 without its shaders lsfg-vk fails, so Everlit looks for them in `lsfg-vk.dll` (resources 101
+  to 163) and otherwise asks for 3.1 and says so on the page. What the file asks for is therefore what runs. Tried with a DLL without them.
+- **Generated frames**, captured below lsfg-vk (`tests/shown_layer.cpp`), still picture, brightest value in real and generated frames alike: HDR10 203 nits, scRGB 203 (2.0.0 cut it at
+  80), Auto HDR 1122, SDR 255; LSFG 3.1 the same in all three HDR cases. The scRGB warning shows only on older versions.
+- Switched 4.0, 3.1, 4.0 in the menu while running: followed at once, Performance off with 4.0 and back as it was with 3.1.
+
+Cost, `lsfg-vk-cli benchmark`, 2560x1600, flow scale 80 %, ms a real frame:
+
+| | 2x | 3x |
+|---|---|---|
+| LSFG 4.0 | 1.62 | 1.93 |
+| LSFG 3.1 | 1.12 | 1.93 |
+| LSFG 3.1, Performance | 0.71 | 1.21 |
+
+Default 4.0 (decided 2026-12-25).
+
+Picture, 2x, flow scale 80 %, 1920x1200: every second frame of a clip hidden and compared with what each model made of it (a picture panning one way, a cut-out figure the other,
+a still HUD; 24 and 52 pixels a frame). PSNR in dB, higher is closer. With NR on the truth is the full clip with NR on every frame, and real frames alone reach 47 to 48 against it.
+
+| | normal, NR off | fast, NR off | normal, NR on | fast, NR on |
+|---|---|---|---|---|
+| LSFG 4.0 | 39.7 | 36.9 | 38.8 | 36.6 |
+| LSFG 3.1 | 37.2 | 32.4 | 36.7 | 33.6 |
+| LSFG 3.1, Performance | 34.9 | 32.6 | 34.8 | 33.0 |
+
+The off and on columns are over different frames of the clip (18 and 13): compare within a column. In the fast turn 3.1 breaks up still HUD text, 4.0 keeps it readable.
+
+- The full `ctest` (42) passes. SDR to HDR10 with 500 frames at 2560x1600, NR and frame generation on, both models and Auto HDR: no freeze, longest frame 39 ms.
+- Synchronization validation with lsfg-vk loaded (HDR change, Auto HDR, model switch): no synchronization errors. The only messages are `VkInstanceCreateInfo` and `VkPresentInfoKHR`
+  `pNext-pNext`, about private structures lsfg-vk adds itself (types 1280507905 and 1280507907, "LSF").
+- The real 2.0.0 package put in place of 2.1.0: no Model row, the old file, and a note in the menu and the app saying where to get 2.1.0.

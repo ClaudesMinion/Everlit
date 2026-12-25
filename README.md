@@ -228,16 +228,25 @@ network's shaders while you see the game's own picture. After that they are kept
 
 ### Frame generation (optional)
 
-The **LSFG** page controls [lsfg-vk](https://github.com/PancakeTAS/lsfg-vk) 2. It is not part of this project: install it
-yourself, together with Lossless Scaling from Steam, before or after this. Nothing needs linking. Each time a game starts,
+The **LSFG** page controls [lsfg-vk](https://lsfg-vk.dev). It is not part of this project. **You need two things, and both have to be new enough:**
+
+1. **lsfg-vk 2.1.0 or later**, the Linux part. On Arch and CachyOS: `paru -S lsfg-vk-bin` (from the AUR; CachyOS's own `lsfg-vk` was still 2.0.0 in
+   December 2026). Elsewhere: [builds.lsfg-vk.dev](https://builds.lsfg-vk.dev), see its [installation guide](https://lsfg-vk.dev/docs/getting-started/).
+   `lsfg-vk-cli healthcheck` shows which version you have.
+2. **Lossless Scaling** from Steam, on its `lsfg-vk` beta: Properties, Betas, `lsfg-vk`. Steam updates only this part, never the first.
+
+With lsfg-vk 2.0.0 frame generation still works, but without LSFG 4.0 and with HDR highlights cut off in scRGB games.
+
+Nothing needs linking. Each time a game starts,
 NR looks for both and takes over that game's lsfg-vk profile, on or off as you had it. Without a profile it starts off.
-Your own lsfg-vk configuration is only read, never changed.
+Your own lsfg-vk configuration is only read, never changed. In HDR games there is nothing to set: lsfg-vk is told which kind of HDR it gets.
 
 | Setting | What it is for |
 |---|---|
+| **Model** | LSFG 4.0 is cleaner, 3.1 costs less at 2x. Both work in HDR. Shown with lsfg-vk 2.1.0 or later |
 | **Multiplier** | 2x, 3x or 4x: how many frames are shown for each one the game makes. **Auto** chooses between them while you play |
 | **Target** | With Auto: how many frames per second to show, up to your display's refresh rate. Starts just below it |
-| **Flow scale**, **Performance** | Lower, or on, costs less GPU time |
+| **Flow scale**, **Performance** | Lower, or on, costs less GPU time. Performance is for LSFG 3.1 only |
 
 Auto holds the game to the target divided by the multiplier, so real and generated frames come evenly. It goes up a step when the game can't
 keep up and down again when there is time to spare, at most every four seconds. If 4x isn't enough either, fewer frames than the target are shown.
