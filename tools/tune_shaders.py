@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """The Ultra network's shaders tuned for the Radeon 8060S (gfx1151, 20 WGPs).
 
-    python3 tools/tune_shaders.py SHIPPED_DIR OUT_DIR
+    python3 tools/tune_shaders.py SHIPPED_DIR OUT_DIR [KERNEL[,KERNEL]:NAME=value,-NAME...]
+
+A trial (tools/kernel_try.py) gives kernels more settings after OUT_DIR, on top of theirs here.
 
 OUT_DIR becomes SHIPPED_DIR (upstream's network-CC_SMALL_FP8_OPTIMIZED-ultra) with the kernels of TUNED recompiled from
 upstream's sources plus patches/rdna3-8060s.patch. Every change keeps the output bit for bit (tests/tuned_check.py):
@@ -40,8 +42,13 @@ GRADED = {"fswinimagepost32": "fswinimagepost32_grade"}
 
 
 def main():
-    if len(sys.argv) != 3:
+    if len(sys.argv) < 3:
         sys.exit(__doc__)
+    for spec in sys.argv[3:]:
+        names, _, change = spec.partition(":")
+        for name in names.split(","):
+            new = change.split(","); given = {c.lstrip("-").split("=")[0] for c in new}
+            TUNED[name] = [c for c in TUNED[name] if c.lstrip("-").split("=")[0] not in given] + new
     shipped, out = Path(sys.argv[1]), Path(sys.argv[2])
     base = json.loads((SRC / "pipelines.json").read_text())["pipelines"]
     over = json.loads((SRC / "pipelines-CC_SMALL_FP8_OPTIMIZED-ultra.json").read_text())

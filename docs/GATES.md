@@ -1004,3 +1004,58 @@ undecoded, and the network and lsfg-vk took it for SDR too. Cause: since Auto HD
 `VK_EXT_swapchain_colorspace`. RADV offers them to everyone (90 formats, with Everlit 9), and Wine does not ask. The hiding is gone; a game sees what it sees without Everlit.
 The test had demanded the hiding. `auto_hdr` now has HDR10 and scRGB without the extension, by themselves and as Wine asks for them: the old layer fails all three, the new one passes,
 validation and synchronization 0.
+
+## Kernel project, session 1: the map (2026-12-25)
+
+`docs/BRIEF-kernel-balanced-at-3.5ms.md`. Ultra as shipped, mains, performance profile, GPU idle, Mesa 26.3.3, a barrier and a timestamp after each dispatch. Median of three
+rounds (9.702 to 9.786, 4.863 to 4.922). `tools/kernel_map.py`.
+
+| Group | 1344x832 | | 832x528 | |
+|---|---|---|---|---|
+| Full-resolution blocks | 3.32 ms | 34 % | 1.37 ms | 28 % |
+| Persistent Swin | 3.65 | 37 % | 1.67 | 34 % |
+| ViT and its neighbours (`gemm*`, `vitattn`) | 2.29 | 24 % | 1.58 | 32 % |
+| Split Swin, decoder | 0.47 | 5 % | 0.27 | 5 % |
+| Sum | **9.72** | | **4.89** | |
+
+Single `gemm*`, `attn` and `ffwd3` times are not exact: some of those dispatches overlap on purpose, so only their sums count.
+
+**The floor.** The matrix operations alone: counted from the machine code where a kernel has no loops (the six full-resolution ones), from the weights' shapes elsewhere. This GPU
+does 6.65 million 16x16x16 ones a millisecond (`wmma_rate`, 54 TFLOPS, by which it ran at about 2.64 GHz). The network runs at the power limit (102 W) and 2.22 GHz on average,
+so 5.55 million. Memory is left out: it can overlap, which makes this the kindest floor.
+
+| 1344x832 | now | floor | to win at most | of its time already matrix work |
+|---|---|---|---|---|
+| pre block | 1.084 ms | 0.630 | 0.45 | 58 % |
+| post block | 1.022 | 0.563 | 0.46 | 55 % |
+| fswinpds64 | 0.864 | 0.363 | **0.50** | 42 % |
+| fswinpup64 | 0.643 | 0.363 | 0.28 | 56 % |
+| fswinpds128 | 0.610 | 0.320 | 0.29 | 52 % |
+| fswinpup256 | 0.552 | 0.348 | 0.20 | 63 % |
+| fswinpup128 | 0.508 | 0.320 | 0.19 | 63 % |
+| fswinpds256 | 0.470 | 0.348 | 0.12 | 74 % |
+| the other four full-resolution ones | 1.210 | 0.709 | 0.50 | 59 % |
+| ViT, together | 2.16 | 1.03 | **1.13** | 48 % |
+| Whole network | 9.72 | 5.59 | **4.13 (42 %)** | |
+
+**Gate 1.** 42 % is above the gate's 25 %, so work may go on. **But the goal needs 47 % and is out of reach by this route**: Balanced would not reach 3.5 ms at 1/3 even with no
+instruction left but the matrix ones. Half the gap, already a lot, is about 21 %: Balanced near 4.8 ms at 1/3 and 5.3 at 1/2.
+
+The estimate of 22 December that the full-resolution blocks sit four times above their floor was wrong: it counted memory only. The matrix work itself is more than half.
+
+**The loop.** `tools/kernel_try.py`: settings on top of a kernel's own, a hash of every value the network makes compared layer by layer, then times. About ten seconds a try,
+0.5 % noise. It passes a harmless change and names the first layer of a wrong one.
+
+| Pre and post block, 1344x832 | pre | post | bytes | |
+|---|---|---|---|---|
+| NR_ACT_ALT=0 | -0.6 % | -0.3 % | same | noise, dropped |
+| NR_ACT_ALT=1 | +0.1 | -0.2 | same | dropped |
+| without NR_OP_DWSEL | -0.3 | -0.2 | same | dropped |
+| NR_EXPAND_GROUP=2 | 0.0 | +0.2 | same | dropped |
+| without NR_PROB_LATE_SHUFFLE | -0.2 | -0.1 | same | dropped |
+| without NR_XH_ACC | +0.3 | +0.2 | same | dropped |
+| NR_ACT_PAT=5 (pre only) | +0.6 | | same | dropped |
+| no e4m3 rounding at all (pre only) | -4.8 | | **different** | not allowed; shows the most that rounding in fewer instructions could give |
+
+Kept: nothing. No source has been rewritten yet; settings have nothing left to give, as on 22 December. Next by the map: `fswinpds64` (least of its time is matrix work, 104
+spilled registers) and the ViT, before the full-resolution blocks the brief puts first.
