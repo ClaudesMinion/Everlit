@@ -1,0 +1,578 @@
+#include "probe.hpp"
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <cstdio>
+#include <cstring>
+#include <deque>
+#include <filesystem>
+#include <fstream>
+#include <mutex>
+#include <shared_mutex>
+#include <string>
+#include <thread>
+#include <unordered_map>
+#include "probe_score.hpp"
+#include "profile.hpp"
+#include "amdnr_probe0_spv.h"
+#include "amdnr_probe1_spv.h"
+
+namespace amdnr {
+namespace {
+using Clock = std::chrono::steady_clock;
+void* key(const void* h) { return *reinterpret_cast<void* const*>(h); }
+constexpr int kGrid = 208;          // cells across the screen
+constexpr size_t kMost = 32;        // of each kind
+constexpr uint32_t kShots = 4;
+
+#define PROBE_FUNCTIONS(X) X(CreateImage) X(DestroyImage) X(BindImageMemory) X(BindImageMemory2) X(BindImageMemory2KHR) X(FreeMemory) X(AllocateMemory) \
+    X(GetDeviceImageMemoryRequirements) X(GetDeviceImageMemoryRequirementsKHR) X(CreateImageView) X(DestroyImageView) X(CreateRenderPass) X(CreateRenderPass2) \
+    X(CreateRenderPass2KHR) X(DestroyRenderPass) X(CreateFramebuffer) X(DestroyFramebuffer) X(BeginCommandBuffer) X(CmdExecuteCommands) X(CmdPipelineBarrier) \
+    X(CmdPipelineBarrier2) X(CmdPipelineBarrier2KHR) X(CmdWaitEvents) X(CmdWaitEvents2) X(CmdWaitEvents2KHR) X(CmdBeginRenderPass) X(CmdBeginRenderPass2) \
+    X(CmdBeginRenderPass2KHR) X(CmdBeginRendering) X(CmdBeginRenderingKHR)
+#define OWN_FUNCTIONS(X) X(GetImageMemoryRequirements) X(CreateBuffer) X(DestroyBuffer) X(GetBufferMemoryRequirements) X(BindBufferMemory) X(MapMemory) \
+    X(InvalidateMappedMemoryRanges) X(CreateSampler) X(DestroySampler) X(CreateDescriptorSetLayout) X(DestroyDescriptorSetLayout) X(CreatePipelineLayout) \
+    X(DestroyPipelineLayout) X(CreateDescriptorPool) X(DestroyDescriptorPool) X(AllocateDescriptorSets) X(UpdateDescriptorSets) X(CreateShaderModule) \
+    X(DestroyShaderModule) X(CreateComputePipelines) X(DestroyPipeline) X(CmdBindPipeline) X(CmdBindDescriptorSets) X(CmdPushConstants) X(CmdDispatch) \
+    X(CmdBlitImage) X(CmdCopyImageToBuffer) X(WaitForFences)
+
+enum Kind { kDepth, kMotion, kNone };
+Kind kind_of(VkFormat f) {
+    switch (f) {
+        case VK_FORMAT_D32_SFLOAT: case VK_FORMAT_D32_SFLOAT_S8_UINT: case VK_FORMAT_D24_UNORM_S8_UINT: case VK_FORMAT_D16_UNORM:
+        case VK_FORMAT_R32_SFLOAT: case VK_FORMAT_R16_SFLOAT: case VK_FORMAT_R16_UNORM: return kDepth;
+        case VK_FORMAT_R16G16_SFLOAT: case VK_FORMAT_R16G16_SNORM: case VK_FORMAT_R16G16_UNORM: case VK_FORMAT_R32G32_SFLOAT: case VK_FORMAT_R8G8_SNORM: return kMotion;
+        default: return kNone;
+    }
+}
+const char* name_of(VkFormat f) {
+    switch (f) {
+        case VK_FORMAT_D32_SFLOAT: return "D32F"; case VK_FORMAT_D32_SFLOAT_S8_UINT: return "D32FS8"; case VK_FORMAT_D24_UNORM_S8_UINT: return "D24S8"; case VK_FORMAT_D16_UNORM: return "D16";
+        case VK_FORMAT_R32_SFLOAT: return "R32F"; case VK_FORMAT_R16_SFLOAT: return "R16F"; case VK_FORMAT_R16_UNORM: return "R16"; case VK_FORMAT_R16G16_SFLOAT: return "RG16F";
+        case VK_FORMAT_R16G16_SNORM: return "RG16S"; case VK_FORMAT_R16G16_UNORM: return "RG16"; case VK_FORMAT_R32G32_SFLOAT: return "RG32F"; case VK_FORMAT_R8G8_SNORM: return "RG8S"; default: return "?";
+    }
+}
+bool typed(VkFormat f) { return f == VK_FORMAT_D32_SFLOAT || f == VK_FORMAT_D32_SFLOAT_S8_UINT || f == VK_FORMAT_D24_UNORM_S8_UINT || f == VK_FORMAT_D16_UNORM; }
+bool with_stencil(VkFormat f) { return f == VK_FORMAT_D32_SFLOAT_S8_UINT || f == VK_FORMAT_D24_UNORM_S8_UINT; }
+
+// Handles worth a lock, asked about on every barrier of the game: one bit each, wrong only towards "maybe"
+struct Maybe {
+    std::array<std::atomic<uint64_t>, 64> w{};
+    static uint32_t bit(uint64_t h) { return uint32_t((h * 0x9E3779B97F4A7C15ull) >> 52); }
+    bool has(uint64_t h) const { const uint32_t b = bit(h); return w[b >> 6].load(std::memory_order_acquire) >> (b & 63) & 1; }
+    void add(uint64_t h) { const uint32_t b = bit(h); w[b >> 6].fetch_or(1ull << (b & 63)); }
+    template <class M> void only(const M& m) { std::array<uint64_t, 64> n{}; for (const auto& [h, v] : m) { const uint32_t b = bit(uint64_t(h)); n[b >> 6] |= 1ull << (b & 63); } for (int i = 0; i < 64; ++i) w[size_t(i)].store(n[size_t(i)]); }
+};
+
+struct Candidate {
+    VkImage image; uint32_t id; Kind kind; VkFormat format; uint32_t w, h; VkDeviceMemory memory = VK_NULL_HANDLE; VkImageView view = VK_NULL_HANDLE;
+    VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED, stencil = VK_IMAGE_LAYOUT_UNDEFINED;   // UNDEFINED: not known
+    VkQueue queue = VK_NULL_HANDLE; uint32_t owner = VK_QUEUE_FAMILY_IGNORED; bool cleared = false;   // the last pass to use it began with a clear
+    uint64_t touched = 0, read = 0; uint32_t scored = 0, above = 0, failed = 0, flat = 0, reads = 0; bool locked = false; float mean = 0, covered = 0, plane = 0, lean = 0; int unit = 0, flip = 0;
+};
+struct Use { VkImage image; VkImageLayout layout, stencil; uint32_t owner; bool cleared; };   // UNDEFINED: says nothing about it
+struct Pass { struct A { VkImageLayout layout, stencil; bool clear; }; std::vector<A> all; };
+struct Shot {
+    enum { kFree, kRecorded, kSent, kScoring } at = kFree;
+    VkFence fence = VK_NULL_HANDLE; VkBuffer buffer = VK_NULL_HANDLE; VkDeviceMemory memory = VK_NULL_HANDLE; Cell* cells = nullptr; VkDescriptorSet set[2] = {};
+    VkImage used[2] = {}; uint32_t ids[2] = {}; bool ours = false; float net_w = 0, net_h = 0;
+    VkBuffer dump = VK_NULL_HANDLE; VkDeviceMemory dump_memory = VK_NULL_HANDLE; char* dumped = nullptr; VkDeviceSize sizes[3] = {}; uint32_t dw[2] = {}, dh[2] = {}; VkFormat dump_format = VK_FORMAT_UNDEFINED;
+};
+}  // namespace
+
+struct Probe::State {
+    VkDevice device; VkPhysicalDevice physical; PFN_vkGetPhysicalDeviceFormatProperties format_properties; VkPhysicalDeviceMemoryProperties memory{};
+#define X(f) PFN_vk##f f = nullptr;
+    PROBE_FUNCTIONS(X) OWN_FUNCTIONS(X)
+#undef X
+    void (*lock)(void*) = nullptr; void (*unlock)(void*) = nullptr; void* user = nullptr;
+    std::mutex m;   // after the queue lock
+    std::unordered_map<VkImage, Candidate> all; Maybe images; uint32_t next_id = 1;   // 0: none
+    std::shared_mutex objects; std::unordered_map<VkImageView, VkImage> views; Maybe view_bits;
+    std::unordered_map<VkRenderPass, Pass> passes; std::unordered_map<VkFramebuffer, std::vector<VkImageView>> framebuffers;
+    struct Shard { std::mutex m; std::unordered_map<VkCommandBuffer, std::vector<Use>> cmds; }; std::array<Shard, 16> shards;
+    Shard& shard(VkCommandBuffer c) { return shards[(reinterpret_cast<uintptr_t>(c) >> 6) * 0x9E3779B1u >> 7 & 15]; }
+
+    std::array<Shot, kShots> shots; Shot* open = nullptr;
+    VkImage small = VK_NULL_HANDLE; VkDeviceMemory small_memory = VK_NULL_HANDLE; VkImageView small_view = VK_NULL_HANDLE; bool small_new = true;
+    VkBuffer none = VK_NULL_HANDLE; VkDeviceMemory none_memory = VK_NULL_HANDLE;
+    VkSampler sampler = VK_NULL_HANDLE; VkDescriptorSetLayout set_layout = VK_NULL_HANDLE; VkPipelineLayout layout = VK_NULL_HANDLE; VkPipeline pipe[2] = {}; VkDescriptorPool pool = VK_NULL_HANDLE;
+    bool broken = false; int gw = 0, gh = 0; VkExtent2D screen{};
+    uint64_t frame = 0; uint32_t lost[2] = {}, gone[2] = {}, locks[2] = {}; Clock::time_point locked_at[2]{}; double held[2] = {};
+    std::string log_to, dump_to; std::ofstream log; int dumps = 0; Clock::time_point dump_at{}, start = Clock::now(), line_at = start, frame_at{};
+    std::vector<float> times; double cpu = 0;   // of the last second
+    std::thread worker; std::condition_variable wake; std::deque<Shot*> work; bool quit = false;
+
+    uint32_t type(uint32_t bits, VkMemoryPropertyFlags want) const { for (uint32_t i = 0; i < memory.memoryTypeCount; ++i) if ((bits >> i & 1) && (memory.memoryTypes[i].propertyFlags & want) == want) return i; return UINT32_MAX; }
+    bool buffer(VkDeviceSize size, VkBufferUsageFlags usage, VkBuffer& b, VkDeviceMemory& mem, void** map) {
+        VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO}; bi.size = size; bi.usage = usage;
+        if (CreateBuffer(device, &bi, nullptr, &b)) { b = VK_NULL_HANDLE; return false; }
+        VkMemoryRequirements q; GetBufferMemoryRequirements(device, b, &q);
+        VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO}; ai.allocationSize = q.size;
+        const VkMemoryPropertyFlags seen = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+        ai.memoryTypeIndex = map ? type(q.memoryTypeBits, seen | VK_MEMORY_PROPERTY_HOST_CACHED_BIT) : type(q.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+        if (map && ai.memoryTypeIndex == UINT32_MAX) ai.memoryTypeIndex = type(q.memoryTypeBits, seen);
+        if (ai.memoryTypeIndex == UINT32_MAX || AllocateMemory(device, &ai, nullptr, &mem)) { mem = VK_NULL_HANDLE; return false; }
+        return !BindBufferMemory(device, b, mem, 0) && (!map || !MapMemory(device, mem, 0, VK_WHOLE_SIZE, 0, map));
+    }
+    bool shape(const Candidate& c) const {   // the screen's
+        if (!screen.width) return false;
+        const float a = float(c.w) / float(c.h), b = float(screen.width) / float(screen.height), part = float(c.w) / float(screen.width);
+        return std::fabs(a / b - 1) <= 0.02f && part >= 0.25f && part <= 1.001f;
+    }
+    // A create info that could be depth or motion: the same answer when the game only asks how big the image would be
+    bool fits(const VkImageCreateInfo& c) const {
+        if (c.imageType != VK_IMAGE_TYPE_2D || kind_of(c.format) == kNone || c.samples != VK_SAMPLE_COUNT_1_BIT || c.arrayLayers != 1 || c.tiling != VK_IMAGE_TILING_OPTIMAL) return false;
+        if (c.extent.width < 480 || c.extent.height < 270 || c.extent.width < c.extent.height) return false;
+        if (c.flags & (VK_IMAGE_CREATE_SPARSE_BINDING_BIT | VK_IMAGE_CREATE_SPARSE_RESIDENCY_BIT | VK_IMAGE_CREATE_SPARSE_ALIASED_BIT | VK_IMAGE_CREATE_PROTECTED_BIT)) return false;
+        const VkImageUsageFlags drawn = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        if (!(c.usage & drawn) || (c.usage & VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT)) return false;
+        for (auto* p = static_cast<const VkBaseInStructure*>(c.pNext); p; p = p->pNext) if (p->sType == VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO && reinterpret_cast<const VkExternalMemoryImageCreateInfo*>(p)->handleTypes) return false;
+        VkFormatProperties f; format_properties(physical, c.format, &f);
+        return f.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
+    }
+    void wait_for(VkImage image, VkDeviceMemory mem) {   // our own reading of it, before the game takes it away; with the queue lock and `m`
+        for (Shot& s : shots) if (s.at == Shot::kSent) for (const VkImage u : s.used) {
+            if (!u) continue;
+            const auto c = all.find(u);
+            if (u == image || (mem && c != all.end() && c->second.memory == mem)) { WaitForFences(device, 1, &s.fence, VK_TRUE, 1000000000ull); break; }
+        }
+    }
+    void drop(Candidate& c, bool destroyed) {
+        if (c.locked) { const int k = c.kind; ++(destroyed ? gone : lost)[k]; held[k] += std::chrono::duration<double>(Clock::now() - locked_at[k]).count(); }
+        c.locked = false; c.above = c.failed = 0;
+    }
+    void note(VkCommandBuffer cmd, const Use& u) { Shard& s = shard(cmd); std::lock_guard g(s.m); s.cmds[cmd].push_back(u); }
+    template <class B> void barriers(VkCommandBuffer cmd, uint32_t n, const B* b) {
+        for (uint32_t i = 0; i < n; ++i) {
+            if (!images.has(uint64_t(b[i].image))) continue;
+            const auto& r = b[i].subresourceRange;
+            if (r.baseMipLevel || r.baseArrayLayer || b[i].newLayout == VK_IMAGE_LAYOUT_UNDEFINED) continue;
+            const bool main = r.aspectMask & (VK_IMAGE_ASPECT_COLOR_BIT | VK_IMAGE_ASPECT_DEPTH_BIT), st = r.aspectMask & VK_IMAGE_ASPECT_STENCIL_BIT;
+            const bool moves = b[i].srcQueueFamilyIndex != b[i].dstQueueFamilyIndex;
+            note(cmd, {b[i].image, main ? b[i].newLayout : VK_IMAGE_LAYOUT_UNDEFINED, st ? b[i].newLayout : VK_IMAGE_LAYOUT_UNDEFINED, moves ? b[i].dstQueueFamilyIndex : VK_QUEUE_FAMILY_IGNORED, false});
+        }
+    }
+    void attachment(VkCommandBuffer cmd, VkImageView v, VkImageLayout l, VkImageLayout st, bool clear) {
+        if (!v || !view_bits.has(uint64_t(v))) return;
+        VkImage im; { std::shared_lock g(objects); const auto i = views.find(v); if (i == views.end()) return; im = i->second; }
+        note(cmd, {im, l, st, VK_QUEUE_FAMILY_IGNORED, clear});
+    }
+    void begin_pass(VkCommandBuffer cmd, const VkRenderPassBeginInfo* b) {
+        std::vector<VkImageView> v; Pass p;
+        {
+            std::shared_lock g(objects);
+            const auto r = passes.find(b->renderPass); if (r == passes.end()) return;
+            if (const auto f = framebuffers.find(b->framebuffer); f != framebuffers.end()) v = f->second;
+            p = r->second;
+        }
+        for (auto* n = static_cast<const VkBaseInStructure*>(b->pNext); n; n = n->pNext) if (n->sType == VK_STRUCTURE_TYPE_RENDER_PASS_ATTACHMENT_BEGIN_INFO) { const auto* a = reinterpret_cast<const VkRenderPassAttachmentBeginInfo*>(n); if (a->attachmentCount) v.assign(a->pAttachments, a->pAttachments + a->attachmentCount); }
+        for (size_t i = 0; i < v.size() && i < p.all.size(); ++i) attachment(cmd, v[i], p.all[i].layout, p.all[i].stencil, p.all[i].clear);
+    }
+    bool prepare(); bool ready(Candidate& c, VkQueue q, uint32_t family); void score(Shot& s); void write(Shot& s); void line(bool last); void run(); Candidate* pick(Kind k, VkQueue q, uint32_t family);
+    static VkImageLayout reading(const Candidate& c) {   // the layout to read it in; its own where that can be read
+        switch (c.layout) {
+            case VK_IMAGE_LAYOUT_GENERAL: case VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL: case VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL: case VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL:
+            case VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL: case VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_STENCIL_ATTACHMENT_OPTIMAL: return c.layout;
+            case VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL: return VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL;
+            default: return typed(c.format) ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        }
+    }
+    void turn(VkCommandBuffer cmd, const Candidate& c, bool there) {
+        const VkImageLayout r = reading(c); VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+        b.srcAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT; b.dstAccessMask = b.srcAccessMask; b.oldLayout = there ? c.layout : r; b.newLayout = there ? r : c.layout;
+        b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED; b.image = c.image;
+        const bool both = with_stencil(c.format) && r != c.layout && c.layout != VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
+        b.subresourceRange = {VkImageAspectFlags(typed(c.format) ? VK_IMAGE_ASPECT_DEPTH_BIT | (both ? VK_IMAGE_ASPECT_STENCIL_BIT : 0) : VK_IMAGE_ASPECT_COLOR_BIT), 0, 1, 0, 1};
+        if (with_stencil(c.format) && r == c.layout && c.stencil == c.layout) b.subresourceRange.aspectMask |= VK_IMAGE_ASPECT_STENCIL_BIT;
+        if (with_stencil(c.format) && !(b.subresourceRange.aspectMask & VK_IMAGE_ASPECT_STENCIL_BIT) && r == c.layout) {   // half an image's barrier needs a feature the game may not have: memory only
+            const VkMemoryBarrier mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, b.srcAccessMask, b.dstAccessMask};
+            CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 1, &mb, 0, nullptr, 0, nullptr); return;
+        }
+        CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
+    }
+};
+
+namespace {
+std::shared_mutex g_lock; std::unordered_map<void*, Probe::State*> g_probes; std::atomic<uint32_t> g_generation{1};
+Probe::State* of(const void* h) {   // asked on every barrier of the game: remembered per thread
+    thread_local void* k = nullptr; thread_local Probe::State* s = nullptr; thread_local uint32_t gen = 0;
+    void* const now = key(h); const uint32_t g = g_generation.load(std::memory_order_acquire);
+    if (now != k || gen != g) { std::shared_lock l(g_lock); const auto i = g_probes.find(now); s = i == g_probes.end() ? nullptr : i->second; k = now; gen = g; }
+    return s;
+}
+using P = Probe::State;
+thread_local int t_own = 0;
+
+VKAPI_ATTR VkResult VKAPI_CALL CreateImage(VkDevice h, const VkImageCreateInfo* ci, const VkAllocationCallbacks* a, VkImage* out) {
+    P* p = of(h);
+    if (t_own || !p->fits(*ci)) return p->CreateImage(h, ci, a, out);
+    VkImageCreateInfo mine = *ci; mine.usage |= VK_IMAGE_USAGE_SAMPLED_BIT;
+    const VkResult r = p->CreateImage(h, &mine, a, out);
+    if (r != VK_SUCCESS) return p->CreateImage(h, ci, a, out);
+    struct Queue { P* p; explicit Queue(P* x) : p(x) { p->lock(p->user); } ~Queue() { p->unlock(p->user); } } queue(p);   // an old one may go: not under a frame being recorded
+    std::lock_guard g(p->m);
+    const Kind k = kind_of(ci->format);
+    std::vector<Candidate*> same; for (auto& [i, c] : p->all) if (c.kind == k) same.push_back(&c);
+    if (same.size() >= kMost) {   // the newest win; one of another shape than the screen goes first
+        Candidate* old = nullptr;
+        for (Candidate* c : same) if (!c->locked && (!old || std::pair(p->shape(*c), c->id) < std::pair(p->shape(*old), old->id))) old = c;
+        if (old) { p->wait_for(old->image, VK_NULL_HANDLE); if (old->view) p->DestroyImageView(h, old->view, nullptr); p->all.erase(old->image); p->images.only(p->all); }
+    }
+    p->all[*out] = Candidate{*out, p->next_id++, k, ci->format, ci->extent.width, ci->extent.height}; p->all[*out].read = p->frame;   // to the back of the queue: one made anew every frame would hold up the rest
+    p->images.add(uint64_t(*out));
+    return r;
+}
+VKAPI_ATTR void VKAPI_CALL DestroyImage(VkDevice h, VkImage image, const VkAllocationCallbacks* a) {
+    P* p = of(h);
+    if (image && p->images.has(uint64_t(image))) {
+        p->lock(p->user);
+        { std::lock_guard g(p->m); if (const auto i = p->all.find(image); i != p->all.end()) { p->wait_for(image, VK_NULL_HANDLE); p->drop(i->second, true); if (i->second.view) p->DestroyImageView(h, i->second.view, nullptr); p->all.erase(i); p->images.only(p->all); } }
+        p->unlock(p->user);
+    }
+    p->DestroyImage(h, image, a);
+}
+void bound(P* p, VkImage i, VkDeviceMemory m) { if (!p->images.has(uint64_t(i))) return; std::lock_guard g(p->m); if (const auto c = p->all.find(i); c != p->all.end()) c->second.memory = m; }
+VKAPI_ATTR VkResult VKAPI_CALL BindImageMemory(VkDevice h, VkImage i, VkDeviceMemory m, VkDeviceSize o) { P* p = of(h); bound(p, i, m); return p->BindImageMemory(h, i, m, o); }
+VKAPI_ATTR VkResult VKAPI_CALL BindImageMemory2(VkDevice h, uint32_t n, const VkBindImageMemoryInfo* b) { P* p = of(h); for (uint32_t i = 0; i < n; ++i) bound(p, b[i].image, b[i].memory); return (p->BindImageMemory2 ? p->BindImageMemory2 : p->BindImageMemory2KHR)(h, n, b); }
+VKAPI_ATTR void VKAPI_CALL FreeMemory(VkDevice h, VkDeviceMemory mem, const VkAllocationCallbacks* a) {
+    P* p = of(h); bool ours = false;
+    if (mem) { std::lock_guard g(p->m); for (auto& [i, c] : p->all) ours |= c.memory == mem; }
+    if (ours) { p->lock(p->user); { std::lock_guard g(p->m); p->wait_for(VK_NULL_HANDLE, mem); for (auto& [i, c] : p->all) if (c.memory == mem) { c.memory = VK_NULL_HANDLE; c.layout = VK_IMAGE_LAYOUT_UNDEFINED; } } p->unlock(p->user); }
+    p->FreeMemory(h, mem, a);
+}
+VKAPI_ATTR void VKAPI_CALL GetDeviceImageMemoryRequirements(VkDevice h, const VkDeviceImageMemoryRequirements* q, VkMemoryRequirements2* out) {
+    P* p = of(h); const auto f = p->GetDeviceImageMemoryRequirements ? p->GetDeviceImageMemoryRequirements : p->GetDeviceImageMemoryRequirementsKHR;
+    if (!p->fits(*q->pCreateInfo)) return f(h, q, out);
+    VkImageCreateInfo c = *q->pCreateInfo; c.usage |= VK_IMAGE_USAGE_SAMPLED_BIT; VkDeviceImageMemoryRequirements mine = *q; mine.pCreateInfo = &c; f(h, &mine, out);
+}
+VKAPI_ATTR VkResult VKAPI_CALL CreateImageView(VkDevice h, const VkImageViewCreateInfo* ci, const VkAllocationCallbacks* a, VkImageView* out) {
+    P* p = of(h); const VkResult r = p->CreateImageView(h, ci, a, out);
+    if (r == VK_SUCCESS && p->images.has(uint64_t(ci->image)) && !ci->subresourceRange.baseMipLevel && !ci->subresourceRange.baseArrayLayer) { std::unique_lock g(p->objects); p->views[*out] = ci->image; p->view_bits.add(uint64_t(*out)); }
+    return r;
+}
+VKAPI_ATTR void VKAPI_CALL DestroyImageView(VkDevice h, VkImageView v, const VkAllocationCallbacks* a) {
+    P* p = of(h); if (v && p->view_bits.has(uint64_t(v))) { std::unique_lock g(p->objects); if (p->views.erase(v)) p->view_bits.only(p->views); }
+    p->DestroyImageView(h, v, a);
+}
+template <class I> Pass pass_of(const I* ci) {
+    Pass p;
+    for (uint32_t i = 0; i < ci->attachmentCount; ++i) {
+        const auto& d = ci->pAttachments[i]; VkImageLayout st = d.finalLayout;
+        if constexpr (std::is_same_v<I, VkRenderPassCreateInfo2>) for (auto* n = static_cast<const VkBaseInStructure*>(d.pNext); n; n = n->pNext) if (n->sType == VK_STRUCTURE_TYPE_ATTACHMENT_DESCRIPTION_STENCIL_LAYOUT) st = reinterpret_cast<const VkAttachmentDescriptionStencilLayout*>(n)->stencilFinalLayout;
+        p.all.push_back({d.finalLayout, st, d.loadOp == VK_ATTACHMENT_LOAD_OP_CLEAR});
+    }
+    return p;
+}
+VKAPI_ATTR VkResult VKAPI_CALL CreateRenderPass(VkDevice h, const VkRenderPassCreateInfo* ci, const VkAllocationCallbacks* a, VkRenderPass* out) { P* p = of(h); const VkResult r = p->CreateRenderPass(h, ci, a, out); if (!r) { std::unique_lock g(p->objects); p->passes[*out] = pass_of(ci); } return r; }
+VKAPI_ATTR VkResult VKAPI_CALL CreateRenderPass2(VkDevice h, const VkRenderPassCreateInfo2* ci, const VkAllocationCallbacks* a, VkRenderPass* out) { P* p = of(h); const VkResult r = (p->CreateRenderPass2 ? p->CreateRenderPass2 : p->CreateRenderPass2KHR)(h, ci, a, out); if (!r) { std::unique_lock g(p->objects); p->passes[*out] = pass_of(ci); } return r; }
+VKAPI_ATTR void VKAPI_CALL DestroyRenderPass(VkDevice h, VkRenderPass r, const VkAllocationCallbacks* a) { P* p = of(h); { std::unique_lock g(p->objects); p->passes.erase(r); } p->DestroyRenderPass(h, r, a); }
+VKAPI_ATTR VkResult VKAPI_CALL CreateFramebuffer(VkDevice h, const VkFramebufferCreateInfo* ci, const VkAllocationCallbacks* a, VkFramebuffer* out) {
+    P* p = of(h); const VkResult r = p->CreateFramebuffer(h, ci, a, out);
+    if (!r && !(ci->flags & VK_FRAMEBUFFER_CREATE_IMAGELESS_BIT)) { std::unique_lock g(p->objects); p->framebuffers[*out].assign(ci->pAttachments, ci->pAttachments + ci->attachmentCount); }
+    return r;
+}
+VKAPI_ATTR void VKAPI_CALL DestroyFramebuffer(VkDevice h, VkFramebuffer f, const VkAllocationCallbacks* a) { P* p = of(h); { std::unique_lock g(p->objects); p->framebuffers.erase(f); } p->DestroyFramebuffer(h, f, a); }
+VKAPI_ATTR VkResult VKAPI_CALL BeginCommandBuffer(VkCommandBuffer c, const VkCommandBufferBeginInfo* b) { P* p = of(c); { P::Shard& s = p->shard(c); std::lock_guard g(s.m); if (const auto i = s.cmds.find(c); i != s.cmds.end()) i->second.clear(); } return p->BeginCommandBuffer(c, b); }
+VKAPI_ATTR void VKAPI_CALL CmdExecuteCommands(VkCommandBuffer c, uint32_t n, const VkCommandBuffer* k) {
+    P* p = of(c);
+    for (uint32_t i = 0; i < n; ++i) { std::vector<Use> u; { P::Shard& s = p->shard(k[i]); std::lock_guard g(s.m); if (const auto f = s.cmds.find(k[i]); f != s.cmds.end()) u = f->second; } for (const Use& x : u) p->note(c, x); }
+    p->CmdExecuteCommands(c, n, k);
+}
+VKAPI_ATTR void VKAPI_CALL CmdPipelineBarrier(VkCommandBuffer c, VkPipelineStageFlags s, VkPipelineStageFlags d, VkDependencyFlags f, uint32_t m, const VkMemoryBarrier* mb, uint32_t b, const VkBufferMemoryBarrier* bb, uint32_t n, const VkImageMemoryBarrier* ib) { P* p = of(c); p->barriers(c, n, ib); p->CmdPipelineBarrier(c, s, d, f, m, mb, b, bb, n, ib); }
+VKAPI_ATTR void VKAPI_CALL CmdPipelineBarrier2(VkCommandBuffer c, const VkDependencyInfo* d) { P* p = of(c); p->barriers(c, d->imageMemoryBarrierCount, d->pImageMemoryBarriers); (p->CmdPipelineBarrier2 ? p->CmdPipelineBarrier2 : p->CmdPipelineBarrier2KHR)(c, d); }
+VKAPI_ATTR void VKAPI_CALL CmdWaitEvents(VkCommandBuffer c, uint32_t e, const VkEvent* ev, VkPipelineStageFlags s, VkPipelineStageFlags d, uint32_t m, const VkMemoryBarrier* mb, uint32_t b, const VkBufferMemoryBarrier* bb, uint32_t n, const VkImageMemoryBarrier* ib) { P* p = of(c); p->barriers(c, n, ib); p->CmdWaitEvents(c, e, ev, s, d, m, mb, b, bb, n, ib); }
+VKAPI_ATTR void VKAPI_CALL CmdWaitEvents2(VkCommandBuffer c, uint32_t e, const VkEvent* ev, const VkDependencyInfo* d) { P* p = of(c); for (uint32_t i = 0; i < e; ++i) p->barriers(c, d[i].imageMemoryBarrierCount, d[i].pImageMemoryBarriers); (p->CmdWaitEvents2 ? p->CmdWaitEvents2 : p->CmdWaitEvents2KHR)(c, e, ev, d); }
+VKAPI_ATTR void VKAPI_CALL CmdBeginRenderPass(VkCommandBuffer c, const VkRenderPassBeginInfo* b, VkSubpassContents s) { P* p = of(c); p->begin_pass(c, b); p->CmdBeginRenderPass(c, b, s); }
+VKAPI_ATTR void VKAPI_CALL CmdBeginRenderPass2(VkCommandBuffer c, const VkRenderPassBeginInfo* b, const VkSubpassBeginInfo* s) { P* p = of(c); p->begin_pass(c, b); (p->CmdBeginRenderPass2 ? p->CmdBeginRenderPass2 : p->CmdBeginRenderPass2KHR)(c, b, s); }
+VKAPI_ATTR void VKAPI_CALL CmdBeginRendering(VkCommandBuffer c, const VkRenderingInfo* r) {
+    P* p = of(c);
+    const auto one = [&](const VkRenderingAttachmentInfo* a, bool st) { if (a) p->attachment(c, a->imageView, st ? VK_IMAGE_LAYOUT_UNDEFINED : a->imageLayout, st ? a->imageLayout : VK_IMAGE_LAYOUT_UNDEFINED, !st && a->loadOp == VK_ATTACHMENT_LOAD_OP_CLEAR); };
+    for (uint32_t i = 0; i < r->colorAttachmentCount; ++i) one(&r->pColorAttachments[i], false);
+    one(r->pDepthAttachment, false); one(r->pStencilAttachment, true);
+    (p->CmdBeginRendering ? p->CmdBeginRendering : p->CmdBeginRenderingKHR)(c, r);
+}
+const char* env_of(const char* n) { const char* e = own_env(n); return e && *e ? e : nullptr; }
+}  // namespace
+
+bool Probe::on() { static const bool y = [] { const char* e = env_of("GAME_DATA"); return e && *e == '1'; }(); return y; }
+bool Probe::logs() { static const bool y = env_of("GAME_DATA_LOG") != nullptr; return y; }
+PFN_vkVoidFunction Probe::hook(const char* n) {
+    if (!on()) return nullptr;
+#define X(f) if (!std::strcmp(n, "vk" #f)) return reinterpret_cast<PFN_vkVoidFunction>(&f);
+    X(CreateImage) X(DestroyImage) X(BindImageMemory) X(BindImageMemory2) X(FreeMemory) X(GetDeviceImageMemoryRequirements) X(CreateImageView) X(DestroyImageView)
+    X(CreateRenderPass) X(CreateRenderPass2) X(DestroyRenderPass) X(CreateFramebuffer) X(DestroyFramebuffer) X(BeginCommandBuffer) X(CmdExecuteCommands)
+    X(CmdPipelineBarrier) X(CmdPipelineBarrier2) X(CmdWaitEvents) X(CmdWaitEvents2) X(CmdBeginRenderPass) X(CmdBeginRenderPass2) X(CmdBeginRendering)
+#undef X
+#define X(f) if (!std::strcmp(n, "vk" #f "KHR")) return reinterpret_cast<PFN_vkVoidFunction>(&f);
+    X(BindImageMemory2) X(GetDeviceImageMemoryRequirements) X(CreateRenderPass2) X(CmdPipelineBarrier2) X(CmdWaitEvents2) X(CmdBeginRenderPass2) X(CmdBeginRendering)
+#undef X
+    return nullptr;
+}
+
+Probe::Own::Own() { ++t_own; }
+Probe::Own::~Own() { --t_own; }
+Probe::Probe() : s(new State) {}
+std::shared_ptr<Probe> Probe::make(VkDevice device, VkPhysicalDevice physical, PFN_vkGetDeviceProcAddr gdpa, VkInstance instance, PFN_vkGetInstanceProcAddr gipa) {
+    if (!on() && !logs()) return nullptr;
+    std::shared_ptr<Probe> p(new Probe); State& s = *p->s;
+    s.device = device; s.physical = physical;
+#define X(f) s.f = reinterpret_cast<PFN_vk##f>(gdpa(device, "vk" #f));
+    PROBE_FUNCTIONS(X) OWN_FUNCTIONS(X)
+#undef X
+    s.format_properties = reinterpret_cast<PFN_vkGetPhysicalDeviceFormatProperties>(gipa(instance, "vkGetPhysicalDeviceFormatProperties"));
+    reinterpret_cast<PFN_vkGetPhysicalDeviceMemoryProperties>(gipa(instance, "vkGetPhysicalDeviceMemoryProperties"))(physical, &s.memory);
+    if (const char* e = env_of("GAME_DATA_LOG")) { s.log_to = e; s.log.open(e, std::ios::app); }
+    if (const char* e = env_of("GAME_DATA_DUMP")) s.dump_to = e;
+    if (s.log) s.log << "start game=" << game_name() << " probe=" << (on() ? 1 : 0) << std::endl;
+    if (on()) { s.worker = std::thread([&s] { s.run(); }); std::unique_lock g(g_lock); g_probes[key(device)] = &s; ++g_generation; }
+    return p;
+}
+void Probe::queue_lock(void (*l)(void*), void (*u)(void*), void* user) { s->lock = l; s->unlock = u; s->user = user; }
+Probe::~Probe() { stop(); delete s; }
+void Probe::stop() {
+    State& p = *s;
+    if (!p.device) return;
+    { std::unique_lock g(g_lock); if (g_probes.erase(key(p.device))) ++g_generation; }
+    if (p.worker.joinable()) { { std::lock_guard g(p.m); p.quit = true; } p.wake.notify_all(); p.worker.join(); }
+    { std::lock_guard g(p.m); p.line(true); }
+    for (auto& [i, c] : p.all) if (c.view) p.DestroyImageView(p.device, c.view, nullptr);
+    for (Shot& x : p.shots) { for (const VkBuffer b : {x.buffer, x.dump}) if (b) p.DestroyBuffer(p.device, b, nullptr); for (const VkDeviceMemory b : {x.memory, x.dump_memory}) if (b) p.FreeMemory(p.device, b, nullptr); }
+    if (p.none) p.DestroyBuffer(p.device, p.none, nullptr);
+    if (p.none_memory) p.FreeMemory(p.device, p.none_memory, nullptr);
+    if (p.small_view) p.DestroyImageView(p.device, p.small_view, nullptr);
+    if (p.small) p.DestroyImage(p.device, p.small, nullptr);
+    if (p.small_memory) p.FreeMemory(p.device, p.small_memory, nullptr);
+    for (const VkPipeline x : p.pipe) if (x) p.DestroyPipeline(p.device, x, nullptr);
+    if (p.pool) p.DestroyDescriptorPool(p.device, p.pool, nullptr);
+    if (p.layout) p.DestroyPipelineLayout(p.device, p.layout, nullptr);
+    if (p.set_layout) p.DestroyDescriptorSetLayout(p.device, p.set_layout, nullptr);
+    if (p.sampler) p.DestroySampler(p.device, p.sampler, nullptr);
+    p.all.clear(); p.device = VK_NULL_HANDLE;
+}
+void Probe::submitted(VkQueue q, uint32_t family, const VkCommandBuffer* cmds, uint32_t n) {
+    if (!on()) return;
+    State& p = *s;
+    for (uint32_t i = 0; i < n; ++i) {
+        std::vector<Use> u; { State::Shard& x = p.shard(cmds[i]); std::lock_guard g(x.m); if (const auto f = x.cmds.find(cmds[i]); f != x.cmds.end()) u = f->second; }
+        if (u.empty()) continue;
+        std::lock_guard g(p.m);
+        for (const Use& x : u) if (const auto c = p.all.find(x.image); c != p.all.end()) {
+            Candidate& k = c->second; if (x.layout) k.layout = x.layout; if (x.stencil) k.stencil = x.stencil;
+            k.queue = q; k.owner = x.owner == VK_QUEUE_FAMILY_IGNORED ? family : x.owner; k.cleared = x.cleared; k.touched = p.frame;
+        }
+    }
+}
+
+bool Probe::State::prepare() {
+    if (pipe[1] || broken) return !broken;
+    broken = true;
+    VkSamplerCreateInfo si{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO}; si.addressModeU = si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    if (CreateSampler(device, &si, nullptr, &sampler)) return false;
+    VkDescriptorSetLayoutBinding b[5]{}; for (uint32_t i = 0; i < 5; ++i) b[i] = {i, i < 3 ? VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
+    VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO}; li.bindingCount = 5; li.pBindings = b;
+    if (CreateDescriptorSetLayout(device, &li, nullptr, &set_layout)) return false;
+    const VkPushConstantRange pr{VK_SHADER_STAGE_COMPUTE_BIT, 0, 32}; VkPipelineLayoutCreateInfo pi{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO}; pi.setLayoutCount = 1; pi.pSetLayouts = &set_layout; pi.pushConstantRangeCount = 1; pi.pPushConstantRanges = &pr;
+    if (CreatePipelineLayout(device, &pi, nullptr, &layout)) return false;
+    const VkDescriptorPoolSize ps[2]{{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 6 * kShots}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 4 * kShots}}; VkDescriptorPoolCreateInfo di{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO}; di.maxSets = 2 * kShots; di.poolSizeCount = 2; di.pPoolSizes = ps;
+    if (CreateDescriptorPool(device, &di, nullptr, &pool)) return false;
+    if (!buffer(16, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, none, none_memory, nullptr)) return false;
+    for (Shot& x : shots) {
+        void* map = nullptr;
+        if (!buffer(VkDeviceSize(kGrid) * kGrid * sizeof(Cell), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, x.buffer, x.memory, &map)) return false;
+        x.cells = static_cast<Cell*>(map);
+        const VkDescriptorSetLayout two[2] = {set_layout, set_layout}; VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO}; ai.descriptorPool = pool; ai.descriptorSetCount = 2; ai.pSetLayouts = two;
+        if (AllocateDescriptorSets(device, &ai, x.set)) return false;
+    }
+    const std::pair<const uint32_t*, size_t> code[2] = {{amdnr_probe0_spv, sizeof amdnr_probe0_spv}, {amdnr_probe1_spv, sizeof amdnr_probe1_spv}};
+    for (int i = 0; i < 2; ++i) {
+        VkShaderModuleCreateInfo mi{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO}; mi.codeSize = code[i].second; mi.pCode = code[i].first; VkShaderModule mod;
+        if (CreateShaderModule(device, &mi, nullptr, &mod)) return false;
+        VkComputePipelineCreateInfo ci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO}; ci.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_COMPUTE_BIT, mod, "main", nullptr}; ci.layout = layout;
+        const VkResult r = CreateComputePipelines(device, VK_NULL_HANDLE, 1, &ci, nullptr, &pipe[i]); DestroyShaderModule(device, mod, nullptr);
+        if (r) return false;
+    }
+    broken = false;
+    return true;
+}
+bool Probe::wants(VkExtent2D e) {
+    if (!on()) return false;
+    State& p = *s; std::lock_guard g(p.m);
+    p.screen = e;
+    for (const auto& [i, c] : p.all) if (p.shape(c)) return !p.broken;
+    return false;
+}
+void Probe::picture(VkCommandBuffer cmd, VkImage image, VkFormat format, VkExtent2D e, VkQueue q, uint32_t family, VkFence fence) {
+    State& p = *s; std::lock_guard g(p.m); p.open = nullptr;
+    if (!p.prepare()) return;
+    const int gw = kGrid, gh = std::min(kGrid, int(std::lround(double(kGrid) * e.height / e.width)));
+    if (gh < 32) return;
+    if (p.gh != gh) {   // another shape: every reading of the old one has to be over
+        for (Shot& x : p.shots) if (x.at == Shot::kSent) p.WaitForFences(p.device, 1, &x.fence, VK_TRUE, 1000000000ull);
+        if (p.small_view) p.DestroyImageView(p.device, p.small_view, nullptr);
+        if (p.small) p.DestroyImage(p.device, p.small, nullptr);
+        if (p.small_memory) p.FreeMemory(p.device, p.small_memory, nullptr);
+        p.small = VK_NULL_HANDLE; p.small_view = VK_NULL_HANDLE; p.small_memory = VK_NULL_HANDLE; p.gw = p.gh = 0; p.broken = true;
+        VkImageCreateInfo ii{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO}; ii.imageType = VK_IMAGE_TYPE_2D; ii.format = VK_FORMAT_R16G16B16A16_SFLOAT; ii.extent = {uint32_t(2 * gw), uint32_t(2 * gh), 1}; ii.mipLevels = ii.arrayLayers = 1; ii.samples = VK_SAMPLE_COUNT_1_BIT; ii.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        if (p.CreateImage(p.device, &ii, nullptr, &p.small)) { p.small = VK_NULL_HANDLE; return; }
+        VkMemoryRequirements r; p.GetImageMemoryRequirements(p.device, p.small, &r); VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO}; ai.allocationSize = r.size; ai.memoryTypeIndex = p.type(r.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+        if (ai.memoryTypeIndex == UINT32_MAX || p.AllocateMemory(p.device, &ai, nullptr, &p.small_memory) || p.BindImageMemory(p.device, p.small, p.small_memory, 0)) return;
+        VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO}; vi.image = p.small; vi.viewType = VK_IMAGE_VIEW_TYPE_2D; vi.format = ii.format; vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        if (p.CreateImageView(p.device, &vi, nullptr, &p.small_view)) return;
+        p.gw = gw; p.gh = gh; p.broken = false;
+    }
+    Shot* x = nullptr; for (Shot& y : p.shots) if (y.at == Shot::kFree) { x = &y; break; }
+    if (!x) return;   // the worker is behind: not this frame
+    Candidate* c[2] = {p.pick(kDepth, q, family), p.pick(kMotion, q, family)};
+    if (!c[0] && !c[1]) return;
+    *x = Shot{Shot::kRecorded, fence, x->buffer, x->memory, x->cells, {x->set[0], x->set[1]}};
+    for (int i = 0; i < 2; ++i) if (c[i]) { x->used[i] = c[i]->image; x->ids[i] = c[i]->id; c[i]->read = p.frame + 1; ++c[i]->reads; }
+    const VkAccessFlags any = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
+    VkImageMemoryBarrier b[2]{{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, nullptr, any, VK_ACCESS_TRANSFER_READ_BIT, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, image, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}},
+                              {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, nullptr, any, VK_ACCESS_TRANSFER_WRITE_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, p.small, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}}};
+    p.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 2, b);
+    VkImageBlit bl{}; bl.srcSubresource = bl.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}; bl.srcOffsets[1] = {int32_t(e.width), int32_t(e.height), 1}; bl.dstOffsets[1] = {2 * gw, 2 * gh, 1};
+    p.CmdBlitImage(cmd, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, p.small, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bl, VK_FILTER_LINEAR);
+    // a set for the bench: the picture as the game left it now, the candidates in compare()
+    const bool best = (c[0] && (c[0]->locked || c[0]->above > 30)) || (c[1] && (c[1]->locked || c[1]->above > 30));
+    if (!p.dump_to.empty() && p.dumps < 10 && best && Clock::now() - p.dump_at > std::chrono::seconds(20) && (!c[0] || c[0]->locked || std::none_of(p.all.begin(), p.all.end(), [](const auto& k) { return k.second.kind == kDepth && k.second.locked; }))) {
+        const uint32_t bpp = format == VK_FORMAT_R16G16B16A16_SFLOAT ? 8 : 4; void* map = nullptr;
+        x->sizes[0] = VkDeviceSize(e.width) * e.height * bpp; for (int i = 0; i < 2; ++i) if (c[i]) { x->dw[i] = c[i]->w; x->dh[i] = c[i]->h; x->sizes[1 + i] = VkDeviceSize(c[i]->w) * c[i]->h * (i ? 8 : 4); }
+        if (p.buffer(x->sizes[0] + x->sizes[1] + x->sizes[2], VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, x->dump, x->dump_memory, &map)) {
+            x->dumped = static_cast<char*>(map); x->dump_format = format; p.dump_at = Clock::now(); ++p.dumps;
+            VkBufferImageCopy r{}; r.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}; r.imageExtent = {e.width, e.height, 1}; p.CmdCopyImageToBuffer(cmd, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, x->dump, 1, &r);
+        } else { if (x->dump) p.DestroyBuffer(p.device, x->dump, nullptr); if (x->dump_memory) p.FreeMemory(p.device, x->dump_memory, nullptr); x->dump = VK_NULL_HANDLE; x->dump_memory = VK_NULL_HANDLE; p.dumps = 10; }
+    }
+    b[0].srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT; b[0].dstAccessMask = any; std::swap(b[0].oldLayout, b[0].newLayout);
+    b[1].srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT; b[1].dstAccessMask = VK_ACCESS_SHADER_READ_BIT; b[1].oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL; b[1].newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    p.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 2, b);
+    p.open = x;
+}
+bool Probe::State::ready(Candidate& c, VkQueue q, uint32_t family) {
+    if (!shape(c) || !c.layout || !c.memory || c.queue != q || c.owner != family) return false;
+    if (with_stencil(c.format) && reading(c) != c.layout && c.layout != VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL && c.stencil != c.layout) return false;
+    if (!c.view) {
+        VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO}; vi.image = c.image; vi.viewType = VK_IMAGE_VIEW_TYPE_2D; vi.format = c.format; vi.subresourceRange = {VkImageAspectFlags(typed(c.format) ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT), 0, 1, 0, 1};
+        VkImageViewUsageCreateInfo u{VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO, nullptr, VK_IMAGE_USAGE_SAMPLED_BIT}; vi.pNext = &u;
+        if (CreateImageView(device, &vi, nullptr, &c.view)) { c.view = VK_NULL_HANDLE; return false; }
+    }
+    return true;
+}
+// The one to read next: the locked one every tenth frame, the others in turn, seldom once one is locked
+Candidate* Probe::State::pick(Kind k, VkQueue q, uint32_t family) {
+    Candidate *held_ = nullptr, *next = nullptr;
+    for (auto& [i, c] : all) if (c.kind == k) { if (c.locked) held_ = &c; else if (ready(c, q, family) && (!next || c.read < next->read || (c.read == next->read && c.id < next->id))) next = &c; }
+    if (held_ && frame + 1 >= held_->read + 10) {
+        if (ready(*held_, q, family)) return held_;
+        held_->read = frame + 1; if (++held_->failed >= kDropAfter) drop(*held_, false);   // it can no longer be read
+        return nullptr;
+    }
+    return held_ && frame % 4 ? nullptr : next;
+}
+void Probe::compare(VkCommandBuffer cmd, const AmdnrMotion* ours) {
+    State& p = *s; std::lock_guard g(p.m); Shot* const x = p.open;
+    if (!x) return;
+    Candidate* c[2]; for (int i = 0; i < 2; ++i) { const auto f = p.all.find(x->used[i]); c[i] = x->used[i] && f != p.all.end() ? &f->second : nullptr; }
+    for (Candidate* k : c) if (k) p.turn(cmd, *k, true);
+    const VkMemoryBarrier mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT};
+    p.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &mb, 0, nullptr, 0, nullptr);
+    VkDescriptorImageInfo im[3]; im[0] = {p.sampler, p.small_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}; for (int i = 0; i < 2; ++i) im[1 + i] = c[i] ? VkDescriptorImageInfo{p.sampler, c[i]->view, State::reading(*c[i])} : im[0];
+    const int sets = x->dump ? 2 : 1;
+    for (int k = 0; k < sets; ++k) {
+        const VkDescriptorBufferInfo bu[2] = {{k ? x->dump : x->buffer, 0, VK_WHOLE_SIZE}, {ours ? ours->buffer : p.none, 0, VK_WHOLE_SIZE}}; VkWriteDescriptorSet w[5]{};
+        for (uint32_t i = 0; i < 5; ++i) w[i] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, x->set[k], i, 0, 1, i < 3 ? VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, i < 3 ? &im[i] : nullptr, i < 3 ? nullptr : &bu[i - 3], nullptr};
+        p.UpdateDescriptorSets(p.device, 5, w, 0, nullptr);
+    }
+    struct { int32_t w, h; uint32_t first, columns, rows; float sx, sy; uint32_t what; } k{p.gw, p.gh, ours ? ours->first : 0, ours ? ours->columns : 0, ours ? ours->rows : 0, ours ? ours->scale_x : 0, ours ? ours->scale_y : 0, 0};
+    x->ours = ours; x->net_w = ours ? float(ours->columns * 8) : 0; x->net_h = ours ? float(ours->rows * 8) : 0;
+    p.CmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p.pipe[0]); p.CmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p.layout, 0, 1, &x->set[0], 0, nullptr);
+    p.CmdPushConstants(cmd, p.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof k, &k); p.CmdDispatch(cmd, uint32_t(p.gw + 7) / 8, uint32_t(p.gh + 7) / 8, 1);
+    if (x->dump) {
+        p.CmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p.pipe[1]); p.CmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p.layout, 0, 1, &x->set[1], 0, nullptr);
+        for (int i = 0; i < 2; ++i) if (c[i]) { k.w = int32_t(x->dw[i]); k.h = int32_t(x->dh[i]); k.first = uint32_t((x->sizes[0] + (i ? x->sizes[1] : 0)) / 4); k.what = uint32_t(1 + i);
+            p.CmdPushConstants(cmd, p.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof k, &k); p.CmdDispatch(cmd, (x->dw[i] + 7) / 8, (x->dh[i] + 7) / 8, 1); }
+    }
+    const VkMemoryBarrier hb{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_HOST_READ_BIT};
+    p.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &hb, 0, nullptr, 0, nullptr);
+    for (Candidate* q : c) if (q) p.turn(cmd, *q, false);
+}
+void Probe::sent(bool ok) {
+    State& p = *s; std::lock_guard g(p.m); if (!p.open) return;
+    Shot& x = *p.open; p.open = nullptr; x.at = ok ? Shot::kSent : Shot::kFree;
+    if (!ok) { x.used[0] = x.used[1] = VK_NULL_HANDLE; if (x.dump) { p.DestroyBuffer(p.device, x.dump, nullptr); p.FreeMemory(p.device, x.dump_memory, nullptr); x.dump = VK_NULL_HANDLE; x.dump_memory = VK_NULL_HANDLE; --p.dumps; } }
+}
+void Probe::done(VkFence f) {
+    if (!on()) return;
+    State& p = *s; { std::lock_guard g(p.m); for (Shot& x : p.shots) if (x.at == Shot::kSent && x.fence == f) { x.at = Shot::kScoring; x.used[0] = x.used[1] = VK_NULL_HANDLE; p.work.push_back(&x); } }
+    p.wake.notify_one();
+}
+void Probe::State::run() {
+    std::unique_lock g(m);
+    for (;;) {
+        wake.wait(g, [&] { return quit || !work.empty(); });
+        if (quit) return;
+        Shot* x = work.front(); work.pop_front(); g.unlock();
+        const auto t = Clock::now(); score(*x); if (x->dump) write(*x); const double ms = std::chrono::duration<double, std::milli>(Clock::now() - t).count();
+        g.lock(); cpu += ms; x->at = Shot::kFree;
+    }
+}
+void Probe::State::score(Shot& x) {
+    int w, h; Candidate c[2]; bool have[2] = {};
+    { std::lock_guard g(m); w = gw; h = gh; for (int i = 0; i < 2; ++i) for (const auto& [im, k] : all) if (k.kind == Kind(i) && x.ids[i] == k.id && k.reads) { c[i] = k; have[i] = true; } }
+    const std::vector<Cell> cells(x.cells, x.cells + size_t(w) * h);
+    DepthScore d; MotionScore v;
+    if (have[0]) d = score_depth(cells, w, h, typed(c[0].format));
+    if (have[1] && x.ours) v = score_motion(cells, w, h, int(c[1].w), int(c[1].h), c[1].format == VK_FORMAT_R16G16_UNORM ? 0.5f : 0.f, x.net_w, x.net_h);
+    std::lock_guard g(m);
+    for (int i = 0; i < 2; ++i) {
+        if (!have[i] || (i && !x.ours)) continue;
+        const auto f = std::find_if(all.begin(), all.end(), [&](const auto& k) { return k.second.id == x.ids[i]; }); if (f == all.end()) continue;
+        Candidate& k = f->second; const bool alive = i ? v.alive : d.alive, scored = i ? v.scored : d.scored, pass = i ? v.pass() : d.pass(typed(k.format));
+        if (!alive) ++k.flat;
+        if (i && alive) k.covered += (v.covered - k.covered) * 0.05f;
+        if (!alive && i) continue;   // no motion in a still picture is right
+        if (alive && !scored) continue;   // nothing to tell by
+        ++k.scored; const float q = i ? v.score : d.score; k.mean += (q - k.mean) / float(std::min(k.scored, 60u));
+        if (!i && alive) { k.plane += (d.plane - k.plane) / float(std::min(k.scored, 60u)); k.lean += (d.lean - k.lean) / float(std::min(k.scored, 60u)); }
+        if (i && pass) { k.unit = v.unit; k.flip = v.flip; }
+        if (pass) { k.failed = 0; ++k.above; } else { ++k.failed; if (k.locked) { if (k.failed >= uint32_t(kDropAfter)) drop(k, false); } else k.above = k.above > 2 ? k.above - 2 : 0; }
+        if (!k.locked && k.above >= uint32_t(kLockAfter)) {   // the best of those as far as that
+            Candidate* b = &k; for (auto& [im, o] : all) if (o.kind == k.kind) { if (o.locked) { b = nullptr; break; } if (o.above >= uint32_t(kLockAfter) / 2 && o.mean > b->mean) b = &o; }
+            if (b && b->above >= uint32_t(kLockAfter)) { b->locked = true; b->failed = 0; ++locks[i]; locked_at[i] = Clock::now(); }
+        }
+    }
+}
+void Probe::State::write(Shot& x) {
+    std::error_code ec; const fs::path to = fs::path(dump_to) / game_name(); fs::create_directories(to, ec);
+    int n; Candidate c[2]{}; { std::lock_guard g(m); n = dumps; for (const auto& [i, k] : all) if (k.id == x.ids[k.kind]) c[k.kind] = k; }
+    char name[32]; std::snprintf(name, sizeof name, "set%02d", n); const char* what[3] = {"picture", "depth", "motion"}; const char* at = x.dumped;
+    for (int i = 0; i < 3; ++i) { if (x.sizes[i]) std::ofstream(to / (std::string(name) + "_" + what[i] + ".raw"), std::ios::binary).write(at, std::streamsize(x.sizes[i])); at += x.sizes[i]; }
+    std::ofstream(to / (std::string(name) + ".txt")) << "picture " << screen.width << "x" << screen.height << " vkformat " << int(x.dump_format) << "\ndepth " << x.dw[0] << "x" << x.dh[0] << " float32 from " << name_of(c[0].format) << " near " << (c[0].lean > 0 ? "high" : "low") << " locked " << c[0].locked
+        << "\nmotion " << x.dw[1] << "x" << x.dh[1] << " float32x2 from " << name_of(c[1].format) << " unit " << c[1].unit << " flip " << c[1].flip << " locked " << c[1].locked << "\n";
+    DestroyBuffer(device, x.dump, nullptr); FreeMemory(device, x.dump_memory, nullptr); x.dump = VK_NULL_HANDLE; x.dump_memory = VK_NULL_HANDLE;
+}
+void Probe::State::line(bool last) {   // with `m`
+    if (!log.is_open()) return;
+    std::sort(times.begin(), times.end()); double sum = 0; for (const float t : times) sum += t;
+    char b[256]; std::snprintf(b, sizeof b, "%s t=%.0f frames=%zu mean=%.3f p99=%.2f score_ms=%.2f", last ? "end" : "sec", std::chrono::duration<double>(Clock::now() - start).count(), times.size(), times.empty() ? 0 : sum / double(times.size()), times.empty() ? 0.f : times[(times.size() - 1) * 99 / 100], cpu);
+    log << b;
+    if (on()) for (int k = 0; k < 2; ++k) {
+        int n = 0; for (const auto& [i, c] : all) n += c.kind == k && shape(c);
+        log << (k ? " | motion n=" : " | depth n=") << n << " locks=" << locks[k] << " lost=" << lost[k] << " gone=" << gone[k];
+        std::vector<const Candidate*> v; for (const auto& [i, c] : all) if (c.kind == k && shape(c)) v.push_back(&c);
+        std::sort(v.begin(), v.end(), [](auto* a, auto* b) { return std::pair(a->locked, a->mean) > std::pair(b->locked, b->mean); });
+        for (size_t i = 0; i < v.size() && i < 6; ++i) { const Candidate& c = *v[i];
+            std::snprintf(b, sizeof b, " [#%u %s %ux%u%s%s%s score=%.2f n=%u flat=%u/%u", c.id, name_of(c.format), c.w, c.h, c.locked ? " LOCKED" : "", c.layout ? "" : " state?", c.cleared ? " cleared" : "", c.mean, c.scored, c.flat, c.reads); log << b;
+            if (k) std::snprintf(b, sizeof b, " cover=%.2f unit=%d flip=%d]", c.covered, c.unit, c.flip); else std::snprintf(b, sizeof b, " plane=%.2f near=%s]", c.plane, c.lean > 0 ? "high" : "low");
+            log << b; }
+    }
+    log << std::endl; times.clear(); cpu = 0;
+}
+void Probe::presented() {
+    State& p = *s; const auto now = Clock::now(); std::lock_guard g(p.m); ++p.frame;
+    if (p.frame_at.time_since_epoch().count()) p.times.push_back(std::chrono::duration<float, std::milli>(now - p.frame_at).count());
+    p.frame_at = now;
+    if (now - p.line_at >= std::chrono::seconds(1)) { p.line_at = now; p.line(false); }
+}
+}  // namespace amdnr

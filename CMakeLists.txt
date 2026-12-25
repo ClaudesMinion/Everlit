@@ -203,9 +203,15 @@ foreach(stage vert frag)   # Auto HDR
     DEPENDS src/shaders/amdnr_expand.${stage})
   list(APPEND EXPAND_SPV ${GEN}/amdnr_expand_${stage}_spv.h)
 endforeach()
+foreach(pass 0 1)   # the game data probe
+  add_custom_command(OUTPUT ${GEN}/amdnr_probe${pass}_spv.h
+    COMMAND ${GLSLANG} -V --target-env vulkan1.3 -DPASS=${pass} --vn amdnr_probe${pass}_spv -o ${GEN}/amdnr_probe${pass}_spv.h ${CMAKE_SOURCE_DIR}/src/shaders/amdnr_probe.comp
+    DEPENDS src/shaders/amdnr_probe.comp)
+  list(APPEND PROBE_SPV ${GEN}/amdnr_probe${pass}_spv.h)
+endforeach()
 enable_language(C)
 # One file, the library inside it: Proton's container imports a layer without looking beside it for more
-add_library(amdnr_layer SHARED $<TARGET_OBJECTS:amdnr_vk_code> src/layer/layer.cpp src/layer/menu.cpp src/layer/input.cpp ${GEN}/relative-pointer.c ${GEN}/relative-pointer-client.h ${GEN}/color-management.c ${GEN}/color-management-client.h
+add_library(amdnr_layer SHARED $<TARGET_OBJECTS:amdnr_vk_code> src/layer/layer.cpp src/layer/menu.cpp src/layer/input.cpp src/layer/probe.cpp ${PROBE_SPV} ${GEN}/relative-pointer.c ${GEN}/relative-pointer-client.h ${GEN}/color-management.c ${GEN}/color-management-client.h
   ${GEN}/roboto_font.h ${UI_SPV} ${EXPAND_SPV} ${IMGUI}/imgui.cpp ${IMGUI}/imgui_draw.cpp ${IMGUI}/imgui_tables.cpp ${IMGUI}/imgui_widgets.cpp
   ${IMGUI}/backends/imgui_impl_vulkan.cpp)
 target_include_directories(amdnr_layer PRIVATE ${UPSTREAM}/toolchain/Vulkan-Headers/include ${GEN} ${IMGUI} ${IMGUI}/backends)
@@ -223,6 +229,9 @@ configure_file(src/layer/everlit_layer.json.in ${CMAKE_BINARY_DIR}/layer/everlit
 find_package(glfw3 REQUIRED)
 add_executable(layer_test tests/layer_test.cpp)
 target_link_libraries(layer_test PRIVATE glfw Vulkan::Vulkan)
+# probe_test: a window whose depth and motion are known, for the game data probe (tests/probe_check.py judges)
+add_executable(probe_test tests/probe_test.cpp)
+target_link_libraries(probe_test PRIVATE glfw Vulkan::Vulkan Threads::Threads)
 
 # ---- tests --------------------------------------------------------------------------------------------------------
 add_executable(headless_test tests/headless_test.cpp)
@@ -270,6 +279,8 @@ target_link_libraries(expand_test PRIVATE Vulkan::Vulkan)
 add_test(NAME auto_hdr_colours COMMAND expand_test)
 add_test(NAME auto_hdr COMMAND bash ${CMAKE_SOURCE_DIR}/tests/auto_hdr.sh ${CMAKE_BINARY_DIR})
 set_tests_properties(auto_hdr PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120 RUN_SERIAL ON)
+add_test(NAME game_data COMMAND bash ${CMAKE_SOURCE_DIR}/tests/probe.sh ${CMAKE_BINARY_DIR})
+set_tests_properties(game_data PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 200 RUN_SERIAL ON)
 set(AMDNR_ROOT $ENV{HOME}/.local/share/everlit/root CACHE PATH "shader tree from tools/assemble_root.sh")
 set(AMDNR_TEST_PNG ${UPSTREAM}/docs/ngx-verification/310.9.16/renodx-style-stack/input/witcher3_1920x1080.png)
 set(AMDNR_TEST_IN ${CMAKE_BINARY_DIR}/test_1920x1200.rgba8)

@@ -165,6 +165,12 @@ AmdnrResult amdnr_set_look(AmdnrContext ctx, const AmdnrLook* look);
  * bottom while the picture around it moves. Known after about half a second. 0 [the default]: off. */
 AmdnrResult amdnr_set_hud(AmdnrContext ctx, int keep);
 
+/* The motion the last recorded dispatch measures, for work recorded after it into the same command buffer (compute, behind a barrier;
+ * read only). A vec4 per block, `first` on, `columns` x `rows` of them over the frame: xy times scale_x/y is where the block was one
+ * frame ago less where it is, in parts of the frame; w how well its light agrees (0 .. 1). AMDNR_ERROR_UNSUPPORTED: it measured none. */
+typedef struct AmdnrMotion { VkBuffer buffer; uint32_t first, columns, rows; float scale_x, scale_y; } AmdnrMotion;
+AmdnrResult amdnr_get_motion(AmdnrContext ctx, AmdnrMotion* out);
+
 /* Records the whole processing of one frame into cmd (recording, on the context's queue family). Submits from one
  * context must go to one queue, in order; the recorded work waits for earlier work on the frame and on the
  * context's own images. */

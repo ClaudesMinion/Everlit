@@ -27,6 +27,7 @@ typedef unsigned long XWindow;
 #include "expand.hpp"
 #include "menu.hpp"
 #include "pacer.hpp"
+#include "probe.hpp"
 
 using namespace amdnr;
 
@@ -79,6 +80,7 @@ struct Device {
     Network failed;           // the request that did not work: not tried again until it changes
     std::chrono::steady_clock::time_point last{};
 
+    std::shared_ptr<Probe> probe;   // null unless asked for (probe.hpp)
     Expand expand; bool expand_failed = false, expand_repace = false; int expand_missed = 0;   // Auto HDR
     PFN_vkSetHdrMetadataEXT SetHdrMetadataEXT = nullptr; float told_peak = 0;
     float refresh = 0;                 // the display's, 0: unknown
@@ -353,6 +355,8 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice phys, const VkDevic
     reinterpret_cast<PFN_vkGetPhysicalDeviceMemoryProperties>(next.gipa(next.handle, "vkGetPhysicalDeviceMemoryProperties"))(phys, &d->memory);
     for (const char* n : kWorkerAsks) kept_proc(next.handle, n);
     d->ready = problem.empty() && d->set_loader_data; d->problem = problem;
+    if (d->ready && (d->probe = Probe::make(*out, phys, d->gdpa, next.handle, next.gipa)))
+        d->probe->queue_lock([](void* u) { static_cast<Device*>(u)->queue_mutex.lock(); }, [](void* u) { static_cast<Device*>(u)->queue_mutex.unlock(); }, d.get());
     lsfg().load(d->settings);
     if (d->ready) LOG("on in %s: quality %s, %s", game_name().c_str(), kQuality[d->settings.quality], d->settings.on ? "on" : "off");
     else LOG("not running in %s: %s", game_name().c_str(), problem.c_str());
@@ -362,7 +366,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice phys, const VkDevic
 
 void free_swapchain(Device& d, Swapchain& s) {
     for (Slot& x : s.slots) {
-        if (x.pending) d.WaitForFences(d.handle, 1, &x.fence, VK_TRUE, UINT64_MAX);
+        if (x.pending) { d.WaitForFences(d.handle, 1, &x.fence, VK_TRUE, UINT64_MAX); if (d.probe) d.probe->done(x.fence); }
         if (x.view) d.DestroyImageView(d.handle, x.view, nullptr);
         if (x.pool) d.DestroyCommandPool(d.handle, x.pool, nullptr);
         if (x.fence) d.DestroyFence(d.handle, x.fence, nullptr);
@@ -386,6 +390,7 @@ VKAPI_ATTR void VKAPI_CALL DestroyDevice(VkDevice h, const VkAllocationCallbacks
     if (d->finished && d->made.ctx) amdnr_destroy(d->made.ctx);
     for (auto& [n, f] : d->retired) amdnr_destroy(n.ctx);
     if (d->now.ctx) amdnr_destroy(d->now.ctx);
+    if (d->probe) d->probe->stop();   // last: the library's calls pass through its hooks
     { std::lock_guard g(g_lock); g_devices.erase(key(h)); }   // after amdnr_destroy: its calls come through the loader
     d->DestroyDevice(h, a);
 }
@@ -399,9 +404,14 @@ VKAPI_ATTR void VKAPI_CALL GetDeviceQueue2(VkDevice h, const VkDeviceQueueInfo2*
     auto d = device_of(h); d->GetDeviceQueue2(h, i, q);
     if (*q) { std::lock_guard g(d->lock); d->queues[*q] = i->queueFamilyIndex; }
 }
-VKAPI_ATTR VkResult VKAPI_CALL QueueSubmit(VkQueue q, uint32_t n, const VkSubmitInfo* s, VkFence f) { auto d = device_of(q); std::lock_guard<std::recursive_mutex> g(d->queue_mutex); return d->QueueSubmit(q, n, s, f); }
-VKAPI_ATTR VkResult VKAPI_CALL QueueSubmit2(VkQueue q, uint32_t n, const VkSubmitInfo2* s, VkFence f) { auto d = device_of(q); std::lock_guard<std::recursive_mutex> g(d->queue_mutex); return d->QueueSubmit2(q, n, s, f); }
-VKAPI_ATTR VkResult VKAPI_CALL QueueSubmit2KHR(VkQueue q, uint32_t n, const VkSubmitInfo2* s, VkFence f) { auto d = device_of(q); std::lock_guard<std::recursive_mutex> g(d->queue_mutex); return d->QueueSubmit2KHR(q, n, s, f); }
+void seen(Device& d, VkQueue q, const VkCommandBuffer* c, uint32_t n) {   // for the probe
+    uint32_t family; { std::lock_guard g(d.lock); const auto f = d.queues.find(q); if (f == d.queues.end()) return; family = f->second; }
+    d.probe->submitted(q, family, c, n);
+}
+void seen2(Device& d, VkQueue q, uint32_t n, const VkSubmitInfo2* s) { for (uint32_t i = 0; i < n; ++i) for (uint32_t k = 0; k < s[i].commandBufferInfoCount; ++k) seen(d, q, &s[i].pCommandBufferInfos[k].commandBuffer, 1); }
+VKAPI_ATTR VkResult VKAPI_CALL QueueSubmit(VkQueue q, uint32_t n, const VkSubmitInfo* s, VkFence f) { auto d = device_of(q); std::lock_guard<std::recursive_mutex> g(d->queue_mutex); if (d->probe) { for (uint32_t i = 0; i < n; ++i) seen(*d, q, s[i].pCommandBuffers, s[i].commandBufferCount); } return d->QueueSubmit(q, n, s, f); }
+VKAPI_ATTR VkResult VKAPI_CALL QueueSubmit2(VkQueue q, uint32_t n, const VkSubmitInfo2* s, VkFence f) { auto d = device_of(q); std::lock_guard<std::recursive_mutex> g(d->queue_mutex); if (d->probe) { seen2(*d, q, n, s); } return d->QueueSubmit2(q, n, s, f); }
+VKAPI_ATTR VkResult VKAPI_CALL QueueSubmit2KHR(VkQueue q, uint32_t n, const VkSubmitInfo2* s, VkFence f) { auto d = device_of(q); std::lock_guard<std::recursive_mutex> g(d->queue_mutex); if (d->probe) { seen2(*d, q, n, s); } return d->QueueSubmit2KHR(q, n, s, f); }
 VKAPI_ATTR VkResult VKAPI_CALL QueueBindSparse(VkQueue q, uint32_t n, const VkBindSparseInfo* s, VkFence f) { auto d = device_of(q); std::lock_guard<std::recursive_mutex> g(d->queue_mutex); return d->QueueBindSparse(q, n, s, f); }
 VKAPI_ATTR VkResult VKAPI_CALL QueueWaitIdle(VkQueue q) { auto d = device_of(q); std::lock_guard<std::recursive_mutex> g(d->queue_mutex); return d->QueueWaitIdle(q); }
 VKAPI_ATTR VkResult VKAPI_CALL DeviceWaitIdle(VkDevice h) { auto d = device_of(h); std::lock_guard<std::recursive_mutex> g(d->queue_mutex); return d->DeviceWaitIdle(h); }
@@ -576,6 +586,7 @@ void networks(Device& d, const Swapchain& s, VkQueue q, uint32_t family) {
     if (!t.on || d.busy || (d.now.ctx && is(d.now)) || is(d.failed)) return;
     d.busy = true; d.made = {nullptr, s.extent.width, s.extent.height, t.quality, t.foveated, t.passes, t.pass2_performance, s.format};
     d.worker = std::thread([&d, q, family] {
+        const Probe::Own own;
         static const AmdnrPreset preset[6] = {AMDNR_PRESET_FASTEST, AMDNR_PRESET_FASTER, AMDNR_PRESET_FAST, AMDNR_PRESET_BALANCED, AMDNR_PRESET_HIGH, AMDNR_PRESET_NATIVE};
         const std::string root = (data_dir() / "root").string(), weights = (data_dir() / "weights/310.9.16").string();
         AmdnrDevice v{}; v.instance = d.instance.handle; v.physical_device = d.physical; v.device = d.handle; v.queue = q; v.queue_family = family;
@@ -589,6 +600,7 @@ void networks(Device& d, const Swapchain& s, VkQueue q, uint32_t family) {
 
 // Records and submits our work for image `index`. False: nothing was submitted, present the frame as it is.
 bool process(Device& d, Swapchain& s, uint32_t index, VkQueue q, uint32_t family, const VkPresentInfoKHR& pi) {
+    const Probe::Own own;
     const VkQueueFlags flags = d.families[family].queueFlags;
     if (!s.usable || !(flags & VK_QUEUE_COMPUTE_BIT) || index >= s.slots.size() || s.extent.width < 640 || s.extent.height < 360) return false;
     if (s.expand && !(flags & VK_QUEUE_GRAPHICS_BIT)) return false;   // drawn, not computed
@@ -630,14 +642,16 @@ bool process(Device& d, Swapchain& s, uint32_t index, VkQueue q, uint32_t family
             menu = d.menu.frame(in, i, d.settings, dt);
         }
     }
-    if (!run && !menu && !s.expand) return false;
+    const bool probing = d.probe && s.handle == d.menu_on && d.probe->wants(s.extent);
+    if (!run && !menu && !s.expand && !probing) return false;
     const DisplayLight light = lights();
 
     Slot& x = s.slots[index];
-    if (x.pending) { d.WaitForFences(d.handle, 1, &x.fence, VK_TRUE, UINT64_MAX); x.pending = false; }
+    if (x.pending) { d.WaitForFences(d.handle, 1, &x.fence, VK_TRUE, UINT64_MAX); x.pending = false; if (d.probe) d.probe->done(x.fence); }
     d.ResetFences(d.handle, 1, &x.fence); d.ResetCommandPool(d.handle, x.pool, 0);
     VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO}; bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     d.BeginCommandBuffer(x.cmd, &bi);
+    if (probing) d.probe->picture(x.cmd, s.expand ? s.pictures.all[index].image : x.image, s.expand ? s.game_format : s.format, s.extent, q, family, x.fence);
     VkImageLayout at = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
     const auto to = [&](VkImageLayout l) { barrier(d, x.cmd, x.image, at, l); at = l; };
     if (s.expand) {
@@ -674,9 +688,11 @@ bool process(Device& d, Swapchain& s, uint32_t index, VkQueue q, uint32_t family
             d.problem = amdnr_last_error(d.now.ctx); LOG("cannot run: %s", d.problem.c_str());
             d.EndCommandBuffer(x.cmd); d.failed = d.now; d.failed.ctx = nullptr;
             retire(d); d.now = {};
+            if (probing) d.probe->sent(false);
             return false;
         }
     }
+    if (probing) { AmdnrMotion m; d.probe->compare(x.cmd, run && amdnr_get_motion(d.now.ctx, &m) == AMDNR_OK ? &m : nullptr); }
     if (split) { to(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL); copy(d, x.cmd, s.kept, x.image, cut, s.extent.height); }
     if (menu || split) {
         to(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
@@ -695,7 +711,7 @@ bool process(Device& d, Swapchain& s, uint32_t index, VkQueue q, uint32_t family
     }
     to(VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
     // A recording that never runs may hold half of a network run: that network's counters are no longer true, so it goes
-    const auto lost = [&] { if (run) { LOG("a frame's work was not taken; the network starts again"); retire(d); d.now = {}; } return false; };
+    const auto lost = [&] { if (probing) d.probe->sent(false); if (run) { LOG("a frame's work was not taken; the network starts again"); retire(d); d.now = {}; } return false; };
     if (d.EndCommandBuffer(x.cmd) != VK_SUCCESS) return lost();
     const std::vector<VkPipelineStageFlags> stages(pi.waitSemaphoreCount, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
     VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
@@ -703,6 +719,7 @@ bool process(Device& d, Swapchain& s, uint32_t index, VkQueue q, uint32_t family
     si.commandBufferCount = 1; si.pCommandBuffers = &x.cmd; si.signalSemaphoreCount = 1; si.pSignalSemaphores = &x.done;
     if (d.QueueSubmit(q, 1, &si, x.fence) != VK_SUCCESS) return lost();
     x.pending = true;
+    if (probing) d.probe->sent(true);
     return true;
 }
 
@@ -724,6 +741,7 @@ VKAPI_ATTR VkResult VKAPI_CALL QueuePresent(VkQueue q, const VkPresentInfoKHR* p
             LOG("Auto HDR: the frames cannot be converted here"); d->expand_failed = d->expand_repace = true;
         }
     }
+    if (d->probe && paced) d->probe->presented();
     const VkResult r = d->QueuePresentKHR(q, &mine);   // lsfg-vk takes changed settings in here
     // a new swapchain gives it the present mode it paces with; "suboptimal" asks the game for one without failing anything
     const bool repace = r == VK_SUCCESS && (d->menu.take_repace() | std::exchange(d->expand_repace, false));
@@ -740,7 +758,7 @@ PFN_vkVoidFunction device_hook(const char* n) {
     H("vkQueueSubmit", QueueSubmit); H("vkQueueSubmit2", QueueSubmit2); H("vkQueueSubmit2KHR", QueueSubmit2KHR); H("vkQueueBindSparse", QueueBindSparse);
     H("vkQueueWaitIdle", QueueWaitIdle); H("vkDeviceWaitIdle", DeviceWaitIdle); H("vkCreateSwapchainKHR", CreateSwapchain);
     H("vkDestroySwapchainKHR", DestroySwapchain); H("vkGetSwapchainImagesKHR", GetSwapchainImages); H("vkQueuePresentKHR", QueuePresent);
-    return nullptr;
+    return Probe::hook(n);
 }
 }  // namespace
 
@@ -752,7 +770,8 @@ EXPORT VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL amdnr_layer_GetDeviceProcAddr(Vk
     if (!d) return nullptr;
     const PFN_vkVoidFunction next = d->gdpa(h, n);
     if (!next) return nullptr;   // not enabled on this device: do not pretend it is
-    const PFN_vkVoidFunction f = device_hook(n);
+    PFN_vkVoidFunction f = device_hook(n);
+    if (f && !d->probe && f == Probe::hook(n)) f = nullptr;   // a device the probe does not follow
     return f ? f : next;
 }
 EXPORT VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL amdnr_layer_GetInstanceProcAddr(VkInstance i, const char* n) {

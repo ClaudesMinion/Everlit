@@ -726,3 +726,27 @@ equal to the detail gives the same picture to the byte as "as detail" did, and a
 bridge with it. The network's own sense of skin follows faces and arms.
 
 Shimmer, sliding street, Faster (scenery / skin): 100/100 0.187, 50/100 0.104, 100/50 0.187, 50/50 0.103. No difference in time.
+
+## Game data probe, stage 1 (2026-12-25)
+
+`EVERLIT_GAME_DATA=1`: which of the images a game makes are its depth and its motion? `src/layer/probe.cpp` follows the layout of those that could be (barriers, render
+passes, dynamic rendering, in submit order), reads one depth and one motion candidate a frame at present into a 208-wide grid and compares them with the picture and with
+the carry step's block motion. Nothing is shown. Unset, none of its functions is handed out. The network's own images never count.
+
+**Lines.** Depth: its steps lie on the picture's edges at least 0.20 more often than chance has it (0 chance, 1 always); an image in a colour format must also be made
+of planes (0.40), or the picture's own brightness passes (0.48 on the first line, 0.18 on the second; real linear depth 0.42 and 0.89). Motion: 0.55 of the moving,
+textured cells agree with ours (real 0.97, vectors at random 0.17). Locked after 60 good readings, dropped after three bad ones in a row. **Set on the test window only;
+no game has been measured yet.**
+
+**Test** (`tests/probe.sh`, a camera through boxes, beside it the picture's brightness, noise, random and constant vectors): right pair locked with D32, D32S8, D16 and
+linear R32F, at full and half size, vectors in parts of the frame, of half of it and in pixels, every sign, state through both barriers, render pass and dynamic rendering;
+a depth cleared before present reads as flat; wrong ones alone never lock; both dropped when they turn to noise. No validation errors with synchronization checks.
+Two faults it found: a frame without a depth candidate was scored as image 0, and an image made anew every frame held up the others' turn.
+
+**Cost** in that window: 15.93 ms a frame off, 15.92 on. Unset, the picture is the installed build's to the byte.
+
+`EVERLIT_GAME_DATA_LOG=<file>`: a line a second (alone, without the probe: only frame times). `EVERLIT_GAME_DATA_DUMP=<folder>`: ten sets of picture, depth, motion.
+
+| Game | Depth candidates | Depth locked? | Alive at present? | Size | Motion candidates | Motion locked? | Share of screen covered | Stable over 5 min? | CPU cost |
+|---|---|---|---|---|---|---|---|---|---|
+| to be played | | | | | | | | | |

@@ -281,6 +281,7 @@ struct AmdnrContext_T {
     VkDescriptorPool hdr_pool = VK_NULL_HANDLE;
     VkDescriptorSet hdr_set[4] = {};   // this frame; spread: `source` and the answer into kept[0], kept[1]; this frame with `shown` as its edit
     VkImageView hdr_views[13] = {};
+    bool moved = false; uint32_t moved_which = 0; float moved_step = 0.0f;   // amdnr_get_motion: the last recorded frame's
     // amdnr_hud.comp
     bool hud = false, hu_fresh = true; uint32_t hu_odd = 0;
     VkDescriptorSetLayout hu_layout = VK_NULL_HANDLE;
@@ -1220,6 +1221,14 @@ AMDNR_API AmdnrResult amdnr_set_hud(AmdnrContext ctx, int keep) {
     return AMDNR_OK;
 }
 
+AMDNR_API AmdnrResult amdnr_get_motion(AmdnrContext ctx, AmdnrMotion* out) {
+    if (!ctx || !out) return AMDNR_ERROR_INVALID_ARGUMENT;
+    if (!ctx->moved || !ctx->sp_buffers[1]) return AMDNR_ERROR_UNSUPPORTED;
+    const uint32_t x = (ctx->w + 7) / 8, y = (ctx->h + 7) / 8;
+    *out = {ctx->sp_buffers[1], ctx->moved_which * x * y, x, y, ctx->moved_step / float(ctx->w), ctx->moved_step / float(ctx->h)};
+    return AMDNR_OK;
+}
+
 // ---- the network spread over two frames ---------------------------------------------------------------------------------
 // A run's second half was recorded with the first and must run before anything else does on the network: its tile counters
 // and sync words count whole runs, so a half left out would make every later wait run to its limit - the GPU hang that
@@ -1393,6 +1402,7 @@ static void spread_edit(AmdnrContext_T& c, VkCommandBuffer cmd, bool sdr) {
     else if (c.answers > 1 && c.answer[old].at + 1 == c.tick) { k.keep = hold; k.back = old; k.step = 1.0f; }   // a run every frame: the answer before is the last frame's
     if (fade || (still && k.keep > 0.0f)) c.find_motion(cmd, k, old);
     if (!still) c.find_motion(cmd, k, c.newest);
+    c.moved = k.keep > 0.0f; c.moved_which = k.back; c.moved_step = k.step;
     if (k.keep > 0.0f) {
         Reuse m = k; m.pass = 5;
         for (const uint32_t i : {c.newest, old}) if (!c.answer[i].mean && (i == c.newest || k.older > 0.0f)) { m.which = i; c.reuse_pass(cmd, m); c.answer[i].mean = true; }
@@ -1442,6 +1452,7 @@ AMDNR_API AmdnrResult amdnr_record_dispatch(AmdnrContext ctx, VkCommandBuffer cm
     }
     return guarded(ctx, [&] {
         AmdnrContext_T& c = *ctx;
+        c.moved = false;
         const bool steady = c.controls.steady > 0.0f;
         const uint32_t spread = c.controls.spread;
         const bool track = spread > 1 || steady;   // the edit follows the picture's motion (amdnr_reuse.comp)

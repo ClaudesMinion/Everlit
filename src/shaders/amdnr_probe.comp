@@ -1,0 +1,29 @@
+#version 460
+// The game data probe (probe.cpp): the picture, one depth and one motion candidate and our own motion on one small grid, for the CPU
+// to compare. PASS 1: a candidate at its full size, for a dump.
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0) uniform sampler2D picture;   // twice the grid's size
+layout(set = 0, binding = 1) uniform sampler2D depth;
+layout(set = 0, binding = 2) uniform sampler2D motion;
+layout(set = 0, binding = 3, std430) writeonly buffer Out { float o[]; };
+layout(set = 0, binding = 4, std430) readonly buffer Ours { vec4 mv[]; };
+layout(push_constant) uniform K { ivec2 size; uint first, columns, rows; float sx, sy; uint what; } k;
+void main() {
+    const ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(p, k.size))) return;
+#if PASS == 0
+    const vec2 uv = (vec2(p) + 0.5) / vec2(k.size);
+    const uint i = uint(p.y * k.size.x + p.x) * 8u;
+    vec3 c = vec3(0.0);
+    for (int n = 0; n < 4; ++n) c += 0.25 * texelFetch(picture, min(2 * p + ivec2(n & 1, n >> 1), textureSize(picture, 0) - 1), 0).rgb;
+    vec4 m = vec4(0.0);
+    if (k.columns != 0u) { const uvec2 b = min(uvec2(uv * vec2(k.columns, k.rows)), uvec2(k.columns, k.rows) - 1u); m = mv[k.first + b.y * k.columns + b.x]; }
+    const vec2 v = texelFetch(motion, ivec2(uv * vec2(textureSize(motion, 0))), 0).rg;
+    o[i] = dot(c, vec3(0.2126, 0.7152, 0.0722)); o[i + 1u] = texelFetch(depth, ivec2(uv * vec2(textureSize(depth, 0))), 0).r;
+    o[i + 2u] = v.x; o[i + 3u] = v.y; o[i + 4u] = m.x * k.sx; o[i + 5u] = m.y * k.sy; o[i + 6u] = m.w; o[i + 7u] = 0.0;
+#else
+    const uint i = k.first + uint(p.y * k.size.x + p.x) * k.what;
+    if (k.what == 1u) o[i] = texelFetch(depth, p, 0).r;
+    else { const vec2 v = texelFetch(motion, p, 0).rg; o[i] = v.x; o[i + 1u] = v.y; }
+#endif
+}

@@ -1,0 +1,33 @@
+// The game data probe, EVERLIT_GAME_DATA=1: which of the images a game makes are its depth and its motion? Follows the state of those
+// that could be, reads a few of them at present and compares them with the picture. Shows nothing and changes nothing on screen.
+// Without the variable no function here is hooked and nothing runs.
+#pragma once
+#include <memory>
+#include <vector>
+#include <vulkan/vulkan.h>
+#include "amdnr_vk.h"
+
+namespace amdnr {
+class Probe {
+public:
+    static bool on();       // asked for
+    static bool logs();     // EVERLIT_GAME_DATA_LOG alone: only the frame times, to compare with
+    static std::shared_ptr<Probe> make(VkDevice device, VkPhysicalDevice physical, PFN_vkGetDeviceProcAddr gdpa, VkInstance instance, PFN_vkGetInstanceProcAddr gipa);   // null: neither
+    struct Own { Own(); ~Own(); };   // while one lives, images this thread makes are ours, not the game's (the library's calls come through the loader)
+    static PFN_vkVoidFunction hook(const char* name);   // what a device's function is replaced by, null: nothing
+    ~Probe();
+    void stop();   // the GPU is idle: everything of its own goes
+    // All under the device's queue lock, which `lock` and `unlock` take for a game thread that destroys an image we may be reading
+    void queue_lock(void (*lock)(void*), void (*unlock)(void*), void* user);
+    void submitted(VkQueue q, uint32_t family, const VkCommandBuffer* cmds, uint32_t n);
+    bool wants(VkExtent2D screen);   // a frame of ours is needed even where nothing else is to be done
+    void picture(VkCommandBuffer cmd, VkImage image, VkFormat format, VkExtent2D screen, VkQueue q, uint32_t family, VkFence fence);   // in PRESENT_SRC, as the game left it
+    void compare(VkCommandBuffer cmd, const AmdnrMotion* ours);   // after the network's work
+    void sent(bool ok);              // the command buffer went to the queue, or was thrown away
+    void done(VkFence fence);        // signalled, before it is reset
+    void presented();                // one frame: its time
+    struct State; State* s;
+private:
+    Probe();
+};
+}  // namespace amdnr
