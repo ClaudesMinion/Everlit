@@ -21,6 +21,7 @@ struct MenuInfo {              // what the layer tells the menu each frame
     bool expanding = false, hdr_offered = false;   // Auto HDR is at work; the display takes HDR10
     bool by_fg = false;        // set by Auto FG
     float work_ms = 0, gpu_busy = 0, missed = 0;   // the pacer's numbers: a frame's need, and shares 0..1
+    struct Level { uint32_t w = 0, h = 0; bool fovea = true; } levels[5];   // each quality's work size on this screen, and whether Foveated does anything for it
     std::string problem;       // why it is not running
 };
 
@@ -36,6 +37,7 @@ public:
     bool prepare(const Device& d, VkFormat format, int space);
     bool same(VkFormat format, int space) const { return ready_ && format == format_ && space == space_; }
     void shutdown();
+    bool open() const { return open_; }
     void flush(const Settings& s);    // saves what is waiting to be saved
     // One frame of input and layout. True: there is something to draw (draw()).
     bool frame(const InputFrame& in, const MenuInfo& info, Settings& s, float dt);

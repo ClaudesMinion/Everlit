@@ -848,3 +848,8 @@ MB, counted at every allocation, 2560x1600; the test's own copies are left out.
 - **What would save memory**: the passes run one after the other with the same weights, yet each holds its own. One set of weights saves 745 MB with 3 passes, one set of
   working buffers another 252 MB (Native 1840), and the output would stay the same to the bit. The engine can already hand working buffers to another network; weights need a
   small change in how a network is built. With one pass nothing is saved. Not done: to be decided.
+
+## Five quality levels (2026-12-25)
+
+Native, Quality (was High), Balanced, Performance (was Faster, the default), Ultra Performance (was Fastest). Fast is no longer offered; the engine's presets are as they were, and the
+work sizes identical to the build before on four screens, with Foveated on and off. Old files open at the matching level (Fast at Performance) and are rewritten on the next change.

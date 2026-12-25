@@ -73,13 +73,18 @@ inline bool write_file(const fs::path& p, const std::string& text) {
 
 inline const char* const kStyle[3] = {"standard", "natural", "cinematic"};
 inline constexpr float kStyleDetail[3] = {1.0f, 0.6f, 1.0f};   // the detail a style starts with: at 100 % Natural flickers a quarter more than Standard
-inline const char* const kQuality[6] = {"fastest", "faster", "fast", "balanced", "high", "native"};
+inline const char* const kQuality[5] = {"native", "quality", "balanced", "performance", "ultra_performance"};   // as the menu shows them, left to right
+inline int quality_of(const std::string& word, int other) {   // and by the names they had until 2026-12-25
+    static const std::map<std::string, int> old = {{"high", 1}, {"fast", 3}, {"faster", 3}, {"fastest", 4}};
+    for (int q = 0; q < 5; ++q) if (word == kQuality[q]) return q;
+    const auto i = old.find(word); return i == old.end() ? other : i->second;
+}
 
 struct Settings {
     // A new game starts with NR off: the player turns it on, and that is kept for the game
     bool enabled = true, on = false, steady = true, foveated = true, hud = false;
     int spread = 2;   // the frames a run of the network is spread over: 1, 2 or 3
-    int quality = 1;
+    int quality = 3;
     int passes = 1; bool pass2_performance = false; float pass2_strength = 0.8f; bool pass2_colours = true;   // the further passes
     float strength = 1.0f, paper_white = 203.0f;
     int style = 0; float light = 1.0f, detail = 1.0f, skin = 1.0f, colour = 1.0f;   // the Look page; detail: of all but skin
@@ -105,7 +110,7 @@ struct Settings {
         const Toml g = read_toml(game_file()), c = read_toml(config_dir() / "config.toml");
         const auto flag = [&](const char* k, bool d) { const auto i = g.find(k); return i == g.end() ? d : i->second == "true"; };
         enabled = flag("enabled", true); on = flag("nr", on); steady = flag("steady_light", true); spread = flag("two_frames", true) ? 2 : 1; spread = int(number(g, "spread", float(spread), 1, 3)); foveated = flag("foveated", foveated); hud = flag("protect_hud", false);
-        if (const auto i = g.find("quality"); i != g.end()) for (int q = 0; q < 6; ++q) if (i->second == kQuality[q]) quality = q;
+        if (const auto i = g.find("quality"); i != g.end()) quality = quality_of(i->second, quality);
         strength = number(g, "strength", 1.0f, 0.0f, 1.0f);
         if (const auto i = g.find("style"); i != g.end()) for (int q = 0; q < 3; ++q) if (i->second == kStyle[q]) style = q;
         light = number(g, "light", 1.0f, 0.0f, 2.0f); detail = number(g, "detail", kStyleDetail[style], 0.0f, 1.0f);

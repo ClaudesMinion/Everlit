@@ -59,6 +59,7 @@ struct Swapchain {
     bool expand = false, hdr_offered = false; VkFormat game_format = VK_FORMAT_UNDEFINED; Expand::Pictures pictures;   // Auto HDR: what the game draws into
     VkImage kept = VK_NULL_HANDLE; VkDeviceMemory kept_memory = VK_NULL_HANDLE;   // the game's own picture, for Compare
 };
+constexpr AmdnrPreset kPreset[5] = {AMDNR_PRESET_NATIVE, AMDNR_PRESET_HIGH, AMDNR_PRESET_BALANCED, AMDNR_PRESET_FASTER, AMDNR_PRESET_FASTEST};   // kQuality's
 struct Network { AmdnrContext ctx = nullptr; uint32_t w = 0, h = 0; int quality = -1; bool foveated = false; int passes = 1; bool performance = false; VkFormat format = VK_FORMAT_UNDEFINED; };
 
 struct Device {
@@ -587,11 +588,10 @@ void networks(Device& d, const Swapchain& s, VkQueue q, uint32_t family) {
     d.busy = true; d.made = {nullptr, s.extent.width, s.extent.height, t.quality, t.foveated, t.passes, t.pass2_performance, s.format};
     d.worker = std::thread([&d, q, family] {
         const Probe::Own own;
-        static const AmdnrPreset preset[6] = {AMDNR_PRESET_FASTEST, AMDNR_PRESET_FASTER, AMDNR_PRESET_FAST, AMDNR_PRESET_BALANCED, AMDNR_PRESET_HIGH, AMDNR_PRESET_NATIVE};
         const std::string root = (data_dir() / "root").string(), weights = (data_dir() / "weights/310.9.16").string();
         AmdnrDevice v{}; v.instance = d.instance.handle; v.physical_device = d.physical; v.device = d.handle; v.queue = q; v.queue_family = family;
         v.get_instance_proc_addr = kept_proc;
-        AmdnrConfig c{}; c.weights_dir = weights.c_str(); c.shaders_dir = root.c_str(); c.temporal_cadence = 1; c.preset = preset[d.made.quality]; c.foveated = d.made.foveated;
+        AmdnrConfig c{}; c.weights_dir = weights.c_str(); c.shaders_dir = root.c_str(); c.temporal_cadence = 1; c.preset = kPreset[d.made.quality]; c.foveated = d.made.foveated;
         c.passes = uint32_t(d.made.passes); c.pass2_performance = uint32_t(d.made.performance); c.frame_format = d.made.format;
         if (amdnr_create(&v, &c, d.made.w, d.made.h, &d.made.ctx) != AMDNR_OK) { d.made.ctx = nullptr; d.made_problem = amdnr_last_error(nullptr); }
         d.finished = true;
@@ -639,6 +639,14 @@ bool process(Device& d, Swapchain& s, uint32_t index, VkQueue q, uint32_t family
             { const Pacer::Stats p = d.pacer.stats(); i.work_ms = p.work_ms; i.gpu_busy = p.busy; i.missed = p.missed; }
             i.problem = !known ? "This game's colour format isn't supported." : d.problem;
             if (run) { i.gpu_ms = amdnr_get_last_gpu_time_ms(d.now.ctx); amdnr_get_last_gpu_split_ms(d.now.ctx, i.split); amdnr_get_work_extent(d.now.ctx, &i.work_w, &i.work_h); amdnr_get_pass2_extent(d.now.ctx, &i.pass2_w, &i.pass2_h); }
+            if (d.menu.open()) {   // what each quality works at here: once for a screen
+                static VkExtent2D of{}; static bool squeezed = false; static MenuInfo::Level levels[5];
+                if (of.width != s.extent.width || of.height != s.extent.height || squeezed != d.settings.foveated) {
+                    of = s.extent; squeezed = d.settings.foveated;
+                    for (int n = 0; n < 5; ++n) levels[n].fovea = amdnr_get_preset_extent(kPreset[n], squeezed, of.width, of.height, &levels[n].w, &levels[n].h);
+                }
+                std::copy(levels, levels + 5, i.levels);
+            }
             menu = d.menu.frame(in, i, d.settings, dt);
         }
     }

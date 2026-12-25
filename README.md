@@ -19,7 +19,7 @@ one environment variable: `EVERLIT=1`. It has its own in-game menu, supports HDR
 
 ![Gears of War: E-Day with NR off and on](docs/images/gears.jpg)
 
-*Gears of War: E-Day, a frame from an HDR screen recording, shown and processed here in SDR with Fast. Games with modern lighting change much
+*Gears of War: E-Day, a frame from an HDR screen recording, shown and processed here in SDR. Games with modern lighting change much
 less: a little more contrast on metal and in the shadows. Faces, daylight and older games show NR best.*
 
 > **You need your own copy of NVIDIA's `nvngx_dlssnr.dll`, version 310.9.16.** It comes with games that use DLSS
@@ -42,16 +42,15 @@ less: a little more contrast on metal and in the shadows. Faces, daylight and ol
 
 | Setting | What it is for |
 |---|---|
-| **Quality** | The size the network works at: Fastest, Faster, Fast, Balanced, High, Native. Fastest is clearly weaker, for when time matters most |
-| **Strength** | How much of the network's change is shown. Does not change the cost |
+| **Quality** | The size the network works at: Native, Quality, Balanced, Performance, Ultra Performance. Ultra Performance is clearly weaker, for when time matters most |
 | **Per frame** | How much of the network runs each frame: All, 1/2 or 1/3. Its light is carried along with the motion in between. 1/2 nearly halves the cost; 1/3 takes a little more off, and its light follows the game a frame later still |
-| **Foveated** | Works a little coarser towards the edges of the screen, at full detail in the middle. No effect on Fastest and Faster, nor on Balanced and High on screens around 2560 wide |
+| **Foveated** | Works a little coarser towards the edges of the screen, at full detail in the middle. For Native, and for Quality and Balanced on screens that are not around 2560 wide; greyed where it has no effect |
 | **Steady lighting** | Keeps the network's light from flickering, on still and moving surfaces |
 | **Protect HUD** | Off by default. Keeps the game's own map, text and bars: it finds what stands still in the corners and along the top and bottom while you move. About 0.2 ms at 2560×1600. Text over a sky that does not move at all is missed, and the middle of the screen is never protected |
 | **Compare** | A line across the screen: the game's own picture on its left |
 
 **A new game starts with NR off.** Turn it on with Delete or in the menu; the choice is kept for that game. The other settings
-start at Faster, 100 % strength, with Per frame at 1/2, and Foveated and Steady lighting on. While NR is off the network isn't loaded.
+start at Performance, 100 % strength, with Per frame at 1/2, and Foveated and Steady lighting on. While NR is off the network isn't loaded.
 
 ### Look: styles and sliders
 
@@ -59,13 +58,14 @@ start at Faster, 100 % strength, with Per frame at 1/2, and Foveated and Steady 
 
 ![Tomb Raider with NR off and in the three styles](docs/images/styles-tomb-raider.jpg)
 
-*The Witcher 3 and Tomb Raider, 1920×1080 captures at Faster. Natural with both details at 60 %, as it starts.*
+*The Witcher 3 and Tomb Raider, 1920×1080 captures at Performance. Natural with both details at 60 %, as it starts.*
 
 <img src="docs/images/menu-look.png" alt="The Look page" width="430">
 
 | Setting | What it is for |
 |---|---|
 | **Style** | **Standard**: the network's own look, and the default. **Natural**: softer contrast, sunlit places darker. **Cinematic**: muted colours, a little softer |
+| **Strength** | How much of the network's change is shown. Does not change the cost |
 | **Light** | How strongly the network relights the picture, 0 to 200 % |
 | **Scenery detail** | Its fine texture on everything but skin, 0 to 100 %. Lower is steadier in motion: 50 % about halves the flicker, and faces keep theirs |
 | **Skin detail** | The same for faces, arms and hands, which the network finds by itself |
@@ -83,7 +83,7 @@ as steady as Standard. Both at 100 % give NVIDIA's Natural.
 
 Compared with pictures from NVIDIA's DLL on an RTX 5090, one Witcher 3 still at 1920×1080, as the share of its change that is reproduced:
 
-| | Native | Faster |
+| | Native | Performance |
 |---|---|---|
 | Standard | 96 % | 84 % |
 | Natural, details at 100 % | 96 % | 83 % |
@@ -124,36 +124,27 @@ GPU time per frame at 2560×1600, SDR, on the 8060S, with Foveated on (the defau
 
 | Quality | All | 1/2 | 1/3 | All, Foveated off | 1/2, Foveated off | 1/3, Foveated off |
 |---|---|---|---|---|---|---|
-| Fastest (640×384) | 4.0 ms | 2.5 ms | 2.1 ms | same | same | same |
-| Faster (832×528) | 5.6 ms | **3.3 ms** | 2.9 ms | same | same | same |
-| Fast | 8.1 ms | 4.8 ms | 4.3 ms | 10.9 ms | 6.2 ms | 5.4 ms |
-| Balanced (1344×832) | 11.3 ms | 6.5 ms | 5.8 ms | same | same | same |
-| High (1472×1040) | 15.5 ms | 8.8 ms | 8.0 ms | same | same | same |
 | Native | 28.5 ms | 17.7 ms | 16.0 ms | 38.4 ms | 22.2 ms | 20.2 ms |
+| Quality (1472×1040) | 15.5 ms | 8.8 ms | 8.0 ms | same | same | same |
+| Balanced (1344×832) | 11.3 ms | 6.5 ms | 5.8 ms | same | same | same |
+| Performance (832×528) | 5.6 ms | **3.3 ms** | 2.9 ms | same | same | same |
+| Ultra Performance (640×384) | 4.0 ms | 2.5 ms | 2.1 ms | same | same | same |
 
 Bold: the default settings. At 1920×1200 they take 3.0 ms (All 5.3 ms, 1/3 2.6 ms). A still test picture on mains power; a game that
 fills the GPU itself can make them longer.
 
 How much of Native's change each size reproduces in still pictures at 2560×1600, with the whole network run every frame. The first figure is
-for the 16 pictures the sizes were chosen with, the second for 16 others:
+for the 16 pictures the sizes were chosen with, mostly GTA 6, the second for 16 others:
 
-| Quality | Match with Native |
+| Quality (Foveated on) | Match with Native |
 |---|---|
-| Fast, Foveated | 59 / 71 % |
-| Fast | 72 / 81 % |
+| Native | 90 / 87 % |
+| Quality | 84 / 78 % |
+| Balanced | 81 / 72 % |
+| Performance (the default) | 63 / 51 % |
+| Ultra Performance | 47 / 29 % |
 
-Fastest, Faster, Balanced and High came later and were chosen on other pictures, mostly GTA 6, which are harder. All figures here are from those:
-
-| Quality (Foveated on) | Match with Native | Match with Fast |
-|---|---|---|
-| Fastest | 47 / 29 % | 72 / 66 % |
-| Faster (the default) | 63 / 51 % | 84 / 80 % |
-| Fast | 62 / 51 % | 95 / 95 % |
-| Balanced | 81 / 72 % | 86 / 83 % |
-| High | 84 / 78 % | 84 / 81 % |
-| Native | 90 / 87 % | 78 / 74 % |
-
-Native is not 100 % because Foveated is on. Fast is compared with an earlier choice of its size, so it is not 100 % either.
+Native is not 100 % because Foveated is on.
 
 The match counts only the change NR makes. The whole picture is much closer. Four scenes against Native without Foveated, colour difference
 as CIE76 (about 2.3 is just noticeable side by side):
@@ -161,13 +152,12 @@ as CIE76 (about 2.3 is just noticeable side by side):
 | | Mean difference | Pixels over 2.3 | Pixels over 5 |
 |---|---|---|---|
 | NR off | 2.8 | 42 % | 15 % |
-| Fastest | 1.8 | 24 % | 3.8 % |
-| Faster | 1.5 | 17 % | 1.8 % |
-| Fast | 1.4 | 18 % | 1.8 % |
+| Quality | 1.1 | 8 % | 0.4 % |
 | Balanced | 1.1 | 10 % | 0.7 % |
-| High | 1.1 | 8 % | 0.4 % |
+| Performance | 1.5 | 17 % | 1.8 % |
+| Ultra Performance | 1.8 | 24 % | 3.8 % |
 
-What Fast at 1/2 gives up in play, measured with an earlier version in one scene (walking past a wall in Red Dead Redemption) against Native running every
+What 1/2 gives up in play, measured with an earlier version at 1088×672 in one scene (walking past a wall in Red Dead Redemption) against Native running every
 frame without smoothing: fine detail in the whole picture is about 98 %, where the game with NR off has 86 %. Of the lasting
 fine detail the network itself adds, about half is kept, and its overall change of light and colour matches Native 81 %.
 In motion that is hard to see; in still screenshots it can be noticed.

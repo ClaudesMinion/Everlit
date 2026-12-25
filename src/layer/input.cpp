@@ -160,7 +160,7 @@ std::mutex g_lock;
 struct Attached { wl_display* display = nullptr; uint32_t window = 0; std::unique_ptr<Source> source; };
 std::map<VkSurfaceKHR, Attached> g_surfaces;
 
-// EVERLIT_TEST_KEYS="Insert@30,Down@40": presses at those frames, for the tests
+// EVERLIT_TEST_KEYS="Insert@30,Down@40,Move:20:10@50": presses, and the pointer moved, at those frames, for the tests
 void scripted(InputFrame& out) {
     static const char* const script = own_env("TEST_KEYS");
     if (!script) return;
@@ -171,6 +171,7 @@ void scripted(InputFrame& out) {
         const std::string one = s.substr(a, e - a); const size_t at = one.find('@'); a = e + 1;
         if (at == std::string::npos) continue;
         const std::string n = one.substr(0, at); const int when = std::atoi(one.c_str() + at + 1);
+        float x, y; if (std::sscanf(n.c_str(), "Move:%f:%f", &x, &y) == 2) { if (frame == when) { out.dx += x; out.dy += y; } continue; }
         const int code = n == "Up" ? KEY_UP : n == "Down" ? KEY_DOWN : n == "Left" ? KEY_LEFT : n == "Right" ? KEY_RIGHT : n == "Enter" ? KEY_ENTER : key_code(n);
         if (frame == when) out.keys.push_back({code, true});
         if (frame == when + 2) out.keys.push_back({code, false});

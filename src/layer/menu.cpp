@@ -22,7 +22,7 @@ constexpr ImU32 kSolid = IM_COL32(32, 32, 34, 255), kBack = IM_COL32(32, 32, 34,
                 kPill = IM_COL32(70, 70, 75, 255), kHover = IM_COL32(46, 46, 49, 255), kKey = IM_COL32(48, 48, 52, 255), kWarn = IM_COL32(255, 180, 80, 255),
                 kBars = IM_COL32(150, 150, 156, 255);
 constexpr float kMargin = 10.0f;   // from the screen's top and right edges, in its own pixels
-const char* const kNames[6] = {"Fastest", "Faster", "Fast", "Balanced", "High", "Native"};
+const char* const kNames[5] = {"Native", "Quality", "Balanced", "Performance", "Ultra Performance"};
 const char* const kPages[8] = {"Picture", "Look", "Multi-Pass", "LSFG", "HDR", "Limiter", "Performance", "Hotkeys"};
 
 ImGuiKey nav_key(int c) {
@@ -40,7 +40,7 @@ void muted(const char* t, float px) {
 }
 // What the item just made is for, shown beside it on hover or keyboard focus: the page itself stays free of sentences.
 void tip(const char* t, float k) {
-    if (!t || !ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) return;
+    if (!t || !ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled)) return;
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12 * k, 9 * k)); ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 7 * k);
     ImGui::PushFont(nullptr, 15 * k);
     if (ImGui::BeginTooltip()) { ImGui::PushTextWrapPos(300 * k); text(kSoft, t); ImGui::PopTextWrapPos(); ImGui::EndTooltip(); }
@@ -49,9 +49,9 @@ void tip(const char* t, float k) {
 }  // namespace
 
 // A pill: never narrower than its text plus padding, the text's own box centred in it.
-static bool pill(const char* label, bool on, ImVec2 size, float k, ImU32 fill = 0) {
+static bool pill(const char* label, bool on, ImVec2 size, float k, ImU32 fill = 0, float pad = 0) {   // pad: at each side, 0: the usual
     const ImVec2 t = ImGui::CalcTextSize(label);
-    size.x = std::max(size.x, t.x + 28 * k); size.y = std::max(size.y, t.y + 14 * k);
+    size.x = std::max(size.x, t.x + (pad > 0 ? pad * 2 - 1 : 28 * k)); size.y = std::max(size.y, t.y + 14 * k);
     size.x = std::ceil(size.x); size.y = std::ceil(size.y);
     const ImVec2 p = ImGui::GetCursorScreenPos();
     const bool hit = ImGui::InvisibleButton(label, size, ImGuiButtonFlags_EnableNav);
@@ -80,6 +80,26 @@ static int pills(const char* const* names, int n, int on, float k) {
     }
     return hit;
 }
+// The qualities: equal pills on one line, the text small enough for the longest. On the smallest menus that would be unreadable, so
+// the last one is "Ultra" there and its tooltip has the whole name.
+static int quality_pills(const MenuInfo::Level* levels, int on, float k) {
+    const bool brief = k < 0.7f; const float gap = 6 * k, w = (ImGui::GetContentRegionAvail().x - 4 * gap) / 5, left = ImGui::GetCursorPosX();
+    float px = 15 * k, widest = 0; int hit = -1;
+    ImGui::PushFont(nullptr, px);
+    for (int i = 0; i < 5; ++i) widest = std::max(widest, ImGui::CalcTextSize(brief && i == 4 ? "Ultra" : kNames[i]).x);
+    ImGui::PopFont();
+    const float pad = 5 * k; if (widest > w - 2 * pad) px = std::floor(px * (w - 2 * pad) / widest * 4) / 4;
+    for (int i = 0; i < 5; ++i) {
+        if (i) ImGui::SameLine(0, 0);
+        const float x0 = std::round(float(i) * (w + gap)); ImGui::SetCursorPosX(left + x0);
+        ImGui::PushFont(nullptr, px);
+        if (pill(brief && i == 4 ? "Ultra" : kNames[i], i == on, ImVec2(std::round(float(i) * (w + gap) + w) - x0, 38 * k), k, 0, pad)) hit = i;
+        ImGui::PopFont();
+        char t[64]; std::snprintf(t, sizeof t, "%s%s%u×%u", brief && i == 4 ? kNames[4] : "", brief && i == 4 ? "\n" : "", levels[i].w, levels[i].h);
+        if (levels[i].w) tip(t, k);
+    }
+    return hit;
+}
 // The pages: plain words on one line, the open one white with the accent under it.
 static int tabs(const char* const* names, int n, int on, float k) {
     const float room = ImGui::GetContentRegionAvail().x, h = 40 * k, left = ImGui::GetCursorPosX();
@@ -104,10 +124,11 @@ static bool toggle(const char* id, bool* v, float k) {
     const ImVec2 p = ImGui::GetCursorScreenPos(), size(44 * k, 24 * k);
     const bool hit = ImGui::InvisibleButton(id, size, ImGuiButtonFlags_EnableNav);
     if (hit) *v = !*v;
+    const bool off = ImGui::GetItemFlags() & ImGuiItemFlags_Disabled;   // greyed, as its name is
     ImDrawList* d = ImGui::GetWindowDrawList();
-    d->AddRectFilled(p, ImVec2(p.x + size.x, p.y + size.y), *v ? kAccent : kLine, size.y / 2);
+    d->AddRectFilled(p, ImVec2(p.x + size.x, p.y + size.y), off ? (*v ? kPill : kKey) : *v ? kAccent : kLine, size.y / 2);
     if (ImGui::IsItemFocused() || ImGui::IsItemHovered()) d->AddRect(p, ImVec2(p.x + size.x, p.y + size.y), kText, size.y / 2, std::max(1.0f, k));
-    d->AddCircleFilled(ImVec2(*v ? p.x + size.x - 12 * k : p.x + 12 * k, p.y + 12 * k), 8.5f * k, *v ? IM_COL32_WHITE : kSoft, 24);
+    d->AddCircleFilled(ImVec2(*v ? p.x + size.x - 12 * k : p.x + 12 * k, p.y + 12 * k), 8.5f * k, off ? kMuted : *v ? IM_COL32_WHITE : kSoft, 24);
     return hit;
 }
 // A named switch on one line, as tall as a slider's line so every row of a page has the same rhythm.
@@ -319,7 +340,7 @@ void Menu::window(const MenuInfo& i, Settings& s) {
     if (page_ == 0) {
         text(kText, "Quality");
         ImGui::PushID("quality");
-        if (const int hit = pills(kNames, 6, s.quality, k); hit >= 0 && hit != s.quality) { s.quality = hit; changed(); }
+        if (const int hit = quality_pills(i.levels, s.quality, k); hit >= 0 && hit != s.quality) { s.quality = hit; changed(); }
         ImGui::PopID();
         if (!i.problem.empty()) { ImGui::PushFont(nullptr, small); ImGui::PushTextWrapPos(0); text(kWarn, i.problem.c_str()); ImGui::PopTextWrapPos(); ImGui::PopFont(); }
         else {
@@ -329,8 +350,6 @@ void Menu::window(const MenuInfo& i, Settings& s) {
             muted(line, small);
         }
         space(8);
-        float p = s.strength * 100;
-        if (slider("Strength", &p, 0, 100, "%.0f%%", k, "How much of the network's change is shown. Costs nothing.")) { s.strength = std::round(p) / 100; changed(); }
         {
             static const char* const kShares[3] = {"All", "1/2", "1/3"};
             const float y0 = ImGui::GetCursorPosY();
@@ -339,10 +358,12 @@ void Menu::window(const MenuInfo& i, Settings& s) {
             if (const int hit = pills(kShares, 3, s.spread - 1, k); hit >= 0 && hit != s.spread - 1) { s.spread = hit + 1; changed(); }
             tip("How much of the network runs each frame. Less costs less, and its light follows the game a frame or two later.", k);
         }
-        if (switch_row("Foveated", "foveated", &s.foveated, full, k, "Full detail in the middle, a little coarser towards the edges. For Fast and Native; Balanced and High only on small screens.")) changed();
+        ImGui::BeginDisabled(!i.levels[s.quality].fovea);
+        if (switch_row("Foveated", "foveated", &s.foveated, full, k, "Full detail in the middle, a little coarser towards the edges.")) changed();
+        ImGui::EndDisabled();
         if (switch_row("Steady lighting", "steady", &s.steady, full, k, "Keeps the network's light from flickering.")) changed();
         if (switch_row("Protect HUD", "hud", &s.hud, full, k, "Keeps the game's own maps, text and bars. It finds them in the corners and along the edges while you move.")) changed();
-        p = compare * 100;
+        float p = compare * 100;
         if (slider("Compare", &p, 0, 100, p < 0.5f ? "Off" : "%.0f%%", k, "A line across the screen: the game's own picture on its left.")) compare = std::round(p) / 100;
     } else if (page_ == 1) {
         static const char* const kStyles[3] = {"Standard", "Natural", "Cinematic"};
@@ -360,6 +381,7 @@ void Menu::window(const MenuInfo& i, Settings& s) {
             float p = *v * 100;
             if (slider(name, &p, 0, top, "%.0f%%", k, what, 5)) { *v = std::round(p / 5) / 20; changed(); }
         };
+        if (float p = s.strength * 100; slider("Strength", &p, 0, 100, "%.0f%%", k, "How much of the network's change is shown. Costs nothing.")) { s.strength = std::round(p) / 100; changed(); }
         percent("Light", &s.light, 200, "How strongly the network relights the picture.");
         percent("Scenery detail", &s.detail, 100, "The network's fine texture on everything but skin. Lower is steadier in motion.");   // above 100 % it takes the lighting away again
         percent("Skin detail", &s.skin, 100, "Its fine texture on faces, arms and hands, which it finds itself.");
@@ -496,8 +518,8 @@ void Menu::window(const MenuInfo& i, Settings& s) {
         };
         row("Open menu", 1, s.key_menu); row("On or off", 2, s.key_toggle);
     }
-    // One height for all pages, so nothing jumps: Picture, the tallest, sets it
-    const float body = 320 * k, used = ImGui::GetCursorPosY() - top;
+    // One height for all pages, so nothing jumps: Look, the tallest, sets it (without the sharpening trial 312)
+    const float body = 388 * k, used = ImGui::GetCursorPosY() - top;
     if (used < body) ImGui::Dummy(ImVec2(0, body - used - ImGui::GetStyle().ItemSpacing.y));
 
     space(12); rule(); space(12);
@@ -513,7 +535,7 @@ void Menu::window(const MenuInfo& i, Settings& s) {
         const float bw = std::ceil(ImGui::CalcTextSize(reset).x + 28 * k);
         ImGui::SetCursorPos(ImVec2(full - 20 * k - bw - 14 * k - ImGui::CalcTextSize(hint).x, y + (bh - th) / 2)); text(kMuted, hint);
         ImGui::SetCursorPos(ImVec2(full - 20 * k - bw, y));
-        if (pill(reset, false, ImVec2(bw, bh), k)) { const Settings def; if (page_ == 1) { s.style = def.style; s.light = def.light; s.detail = def.detail; s.skin = def.skin; s.colour = def.colour; s.sharpen = def.sharpen; s.sharpen_detail = def.sharpen_detail; } else if (page_ == 2) { s.passes = def.passes; s.pass2_performance = def.pass2_performance; s.pass2_strength = def.pass2_strength; s.pass2_colours = def.pass2_colours; } else if (page_ == 3) { s.fg_multiplier = def.fg_multiplier; s.fg_flow = def.fg_flow; s.fg_performance = def.fg_performance; s.fg_auto = def.fg_auto; s.fg_target = def.fg_target; s.fg_target_own = false; s.fg_own = save_fg_ = true; } else if (page_ == 4) { s.auto_hdr = def.auto_hdr; s.desktop_light = def.desktop_light; s.peak = def.peak; s.paper_white = def.paper_white; } else if (page_ == 5) { s.limit = def.limit; s.smooth = def.smooth; custom_ = false; } else { s.quality = def.quality; s.strength = def.strength; s.steady = def.steady; s.spread = def.spread; s.foveated = def.foveated; s.hud = def.hud; s.paper_white = def.paper_white; compare = 0; } changed(); }
+        if (pill(reset, false, ImVec2(bw, bh), k)) { const Settings def; if (page_ == 1) { s.style = def.style; s.strength = def.strength; s.light = def.light; s.detail = def.detail; s.skin = def.skin; s.colour = def.colour; s.sharpen = def.sharpen; s.sharpen_detail = def.sharpen_detail; } else if (page_ == 2) { s.passes = def.passes; s.pass2_performance = def.pass2_performance; s.pass2_strength = def.pass2_strength; s.pass2_colours = def.pass2_colours; } else if (page_ == 3) { s.fg_multiplier = def.fg_multiplier; s.fg_flow = def.fg_flow; s.fg_performance = def.fg_performance; s.fg_auto = def.fg_auto; s.fg_target = def.fg_target; s.fg_target_own = false; s.fg_own = save_fg_ = true; } else if (page_ == 4) { s.auto_hdr = def.auto_hdr; s.desktop_light = def.desktop_light; s.peak = def.peak; s.paper_white = def.paper_white; } else if (page_ == 5) { s.limit = def.limit; s.smooth = def.smooth; custom_ = false; } else { s.quality = def.quality; s.steady = def.steady; s.spread = def.spread; s.foveated = def.foveated; s.hud = def.hud; s.paper_white = def.paper_white; compare = 0; } changed(); }
         ImGui::PopFont();
     }
     space(12);

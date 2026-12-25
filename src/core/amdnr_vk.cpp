@@ -201,6 +201,13 @@ bool fixed_extent(AmdnrPreset p, uint32_t W, uint32_t H, uint32_t* ow, uint32_t*
     return true;
 }
 
+// What the network runs at when the borders of w x h are squeezed, on a screen W wide; the middle has to stay pixel to pixel
+bool fovea_fits(uint32_t w, uint32_t h, uint32_t nw, uint32_t nh) { return !((w - nw) % 2 || (h - nh) % 2 || nw > w || nh > h); }
+void squeezed_extent(uint32_t w, uint32_t h, float share, uint32_t W, uint32_t* nw, uint32_t* nh) {
+    snap_extent(w, h, share, nw, nh, W);
+    if (!fovea_fits(w, h, *nw, *nh)) { *nw = w; *nh = h; }
+}
+
 float preset_scale(AmdnrPreset p, float custom) {
     switch (p) {
     case AMDNR_PRESET_NATIVE: return 1.0f;
@@ -1086,9 +1093,9 @@ struct AmdnrContext_T {
         if (config.foveated && !least) {
             const char* e = amdnr::own_env("FOVEA");   // the squeezed picture's share of the width and height, for measuring
             const float share = e && *e ? float(std::atof(e)) : 0.85f;
-            snap_extent(w, h, std::clamp(share, 0.7f, 1.0f), &nw, &nh, W);
+            squeezed_extent(w, h, std::clamp(share, 0.7f, 1.0f), W, &nw, &nh);
             if (const char* x = amdnr::own_env("FOVEA_SIZE"); x && *x) std::sscanf(x, "%ux%u", &nw, &nh);   // exactly this size, for measuring
-            if ((w - nw) % 2 || (h - nh) % 2 || nw > w || nh > h) { nw = w; nh = h; }   // the middle has to stay pixel to pixel
+            if (!fovea_fits(w, h, nw, nh)) { nw = w; nh = h; }
         }
 
         static const int network[] = {2, 2, 2, 4, 1}, layers[] = {3, 2, 0, -1, -1};
@@ -1771,6 +1778,18 @@ AMDNR_API float amdnr_get_last_gpu_time_ms(AmdnrContext ctx) {
 
 AMDNR_API void amdnr_get_last_gpu_split_ms(AmdnrContext ctx, float out[5]) {
     for (int i = 0; i < 5; ++i) out[i] = ctx ? ctx->split[i] : 0.0f;
+}
+
+AMDNR_API uint32_t amdnr_get_preset_extent(AmdnrPreset preset, uint32_t foveated, uint32_t W, uint32_t H, uint32_t* width, uint32_t* height) {
+    uint32_t w = W, h = H, nw = 0, nh = 0;
+    try {
+        const bool least = fixed_extent(preset, W, H, &w, &h);
+        if (!least) snap_extent(W, H, preset_scale(preset, 1.0f), &w, &h);
+        nw = w; nh = h;
+        if (foveated && !least) squeezed_extent(w, h, 0.85f, W, &nw, &nh);
+        if (width) *width = nw; if (height) *height = nh;
+        return !least;
+    } catch (...) { if (width) *width = 0; if (height) *height = 0; return 0; }
 }
 
 AMDNR_API void amdnr_get_work_extent(AmdnrContext ctx, uint32_t* width, uint32_t* height) {

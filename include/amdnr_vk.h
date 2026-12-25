@@ -189,6 +189,9 @@ void amdnr_get_last_gpu_split_ms(AmdnrContext ctx, float out[5]);
 
 /* The work extent the network runs at (the frame's own extent at 100 %). */
 void amdnr_get_work_extent(AmdnrContext ctx, uint32_t* width, uint32_t* height);
+/* The size a preset would work at on a W x H frame, as amdnr_get_work_extent would give it; needs no context. Returns 1 when
+ * `foveated` makes a difference for this preset and frame, 0 when it has no effect. */
+uint32_t amdnr_get_preset_extent(AmdnrPreset preset, uint32_t foveated, uint32_t frame_width, uint32_t frame_height, uint32_t* width, uint32_t* height);
 
 /* The second pass's work extent; 0 x 0 with one pass. */
 void amdnr_get_pass2_extent(AmdnrContext ctx, uint32_t* width, uint32_t* height);
