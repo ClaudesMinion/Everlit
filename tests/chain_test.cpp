@@ -152,6 +152,7 @@ int main(int argc, char** argv) try {
     frame.layout_before = image.layout; frame.layout_after = image.layout;
     if (flash) frame.colour_space = AMDNR_COLOUR_HDR10;
     std::vector<float> times;
+    if (const int keep = atoi(arg(argc, argv, "--hud", "0").c_str())) amdnr_set_hud(nr, keep);   // 1 HUD, 2 lettering, 3 both
     const int pan = atoi(arg(argc, argv, "--pan", "0").c_str());   // the picture slides this many pixels a frame
     std::vector<float> before[2]; std::vector<uint32_t> hist(2048); double shimmer = 0; int64_t seen = 0;
     std::vector<uint8_t> moved(upload.size()), got(upload.size());

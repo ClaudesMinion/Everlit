@@ -205,7 +205,7 @@ public:
         row("Per frame", share_ = pills({"All", "1/2", "1/3", "1/4"}, [this] { return s_.spread - 1; }, [this](int v) { s_.spread = v + 1; }), "How much of the network runs each frame. Less costs less, and its light follows the game a few frames later.");
         fovea_ = row("Foveated", toggle(&s_.foveated), "Full detail in the middle, a little coarser towards the edges.");
         row("Steady lighting", toggle(&s_.steady), "Keeps the network's light from flickering.");
-        row("Protect HUD", toggle(&s_.hud), "Keeps the game's own maps, text and bars. It finds them in the corners and along the edges while you move.");
+        row("Protect HUD", toggle(&s_.hud), "Keeps the game's own text, menus, maps and bars. Text and menus from the first frame, maps and bars once you move.");
 
         section("Look");
         static const char* const kAbout[3] = {"The network's own look.", "Softer contrast. Detail starts at 60% to stay steady.", "The network's film-like grade."};

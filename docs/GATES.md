@@ -1332,3 +1332,35 @@ Today's sliders avoid both side effects, Strength 160 % has about half of them.
 64 % of what the second pass adds, about its share of the area. Renewed at half the rate, two passes should cost about 4.1 ms at Performance and 7.7 at Balanced (one pass plus half of
 the second, worked out, not measured): 1.0 and 1.8 ms less than now, but only 0.6 and 0.3 less than Multi-Pass Performance gives already. The risk is ghosting in the carried layer, on
 top of shimmer that is 1.7 to 1.8 times one pass's. Nothing built.
+
+## Text and menus: the game's own pixels on its lettering (2026-12-26)
+
+RDR's pause menu came out with changed text, tinted boxes and lifted black. "Protect HUD" cannot learn a menu: nothing moves in it. `amdnr_text.comp` finds lettering in the frame itself,
+so from the first one on, with nothing remembered. `amdnr_set_hud`: 1 what stands still while the picture moves (as before), 2 lettering, 3 both. The **Protect HUD** switch is now both;
+still off by default, and off it adds no pass.
+
+- **A letter** is a thin stroke of one exact colour with the same kind of edge on both sides (within 1/200 of the height). Gaps in leaves look the same but have the colour of the open sky
+  within 5 tiles: left out. **A menu** is a place of exact flat colours with sharp steps between them, or plain black. Where a menu covers most of the screen (from 45 %, wholly at 60 %)
+  the whole picture stays the game's. The network runs on all the same, so the load does not step.
+
+HDR10, Performance 896x560, 1/2, Standard, 2560x1600. Change by NR in codes of 1023, mean:
+
+| | Off | On |
+|---|---|---|
+| RDR pause menu, text and boxes / the black around | 27.9 / 36.3 | 0.0 / 0.0 |
+| Six lines of lettering drawn over 23 stills (RDR, Gears, Black Flag) | 3.1 to 7.3 | 0.3 to 1.4 |
+
+- **What it takes from the scene**: 0.00 to 0.33 % of the pixels in 21 of the 23 stills, 0.7 % in the Gears cavern, 1.4 % in RDR's tree against the light (sky between leaves). What RDR loses of
+  NR's change (2 to 18 %) is its minimap, 99 to 100 % of it in eight of its ten stills; the tree 85 %, the platform has no map.
+- **Shimmer** (`--pan 3`): RDR face 0.175 with and without, with lettering 0.244 -> 0.201; Gears cavern with lettering 0.088 -> 0.058; the tree **0.267 -> 0.310**, the one scene that gets worse.
+- **Time**: +0.13 ms in play (Protect HUD's learning alone +0.13, both +0.30). In the menu, where every pixel is flat, +0.50.
+- 1080p letters are thinner: with the rule of 1600p only 41 % of the change was taken back, with 4 like neighbours in place of 6 below 1300 lines 89 %.
+
+| Tried | Result | |
+|---|---|---|
+| Every pixel asked | +0.38 ms | dropped: every second pixel each way finds the same letters for 0.14 |
+| Menu parts only, not the whole screen | the red artwork in the corner came out patchy | dropped for the whole-screen rule |
+| Strokes of a tile must be of one colour | lettering 52 to 63 % at 1080p, more shimmer on text and tree alike | dropped |
+
+`tests/text_check.py` (SDR, HDR10, scRGB; the first frame): subtitles 89 to 90 % taken back, menu 100 %, bare picture 0.00 to 0.05 % touched. Synchronization validation 0 messages in modes 2
+and 3, SDR and HDR10; ctest 46 of 46. Only one real menu was at hand; menus over a moving or blurred game picture are untested, there only the letters and flat boxes are kept.

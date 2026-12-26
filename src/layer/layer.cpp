@@ -696,7 +696,7 @@ bool process(Device& d, Swapchain& s, uint32_t index, VkQueue q, uint32_t family
         if (const int n = shares(d); d.spread != n) { d.spread = n; LOG("per frame: %s", d.spread == 1 ? "all" : d.spread == 2 ? "1/2" : d.spread == 3 ? "1/3" : "1/4"); }
         const AmdnrControls k{d.settings.strength, light.white, d.settings.steady ? 1.0f : 0.0f, uint32_t(d.spread), d.settings.pass2_strength, d.settings.pass2_colours ? 1.0f : 0.0f}; amdnr_set_controls(d.now.ctx, &k);
         const AmdnrLook look{AmdnrStyle(d.settings.style), d.settings.light, d.settings.detail, d.settings.skin, d.settings.colour}; amdnr_set_look(d.now.ctx, &look);
-        amdnr_set_hud(d.now.ctx, d.settings.hud); amdnr_set_sharpen(d.now.ctx, d.settings.sharpen);
+        amdnr_set_hud(d.now.ctx, d.settings.hud ? 3 : 0); amdnr_set_sharpen(d.now.ctx, d.settings.sharpen);
         const bool guided = d.probe && Probe::on() && s.handle == d.menu_on;
         if (guided) {   // the game's own depth and motion, for this frame only
             AmdnrGameData u = d.probe->take(x.cmd, q, family, x.fence); u.edge_guard *= d.settings.edge_guard; u.game_motion *= d.settings.game_motion ? 1.0f : 0.0f; amdnr_set_game_data(d.now.ctx, &u);

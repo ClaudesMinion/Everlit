@@ -368,7 +368,7 @@ void Menu::window(const MenuInfo& i, Settings& s) {
         if (switch_row("Foveated", "foveated", &s.foveated, full, k, "Full detail in the middle, a little coarser towards the edges.")) changed();
         ImGui::EndDisabled();
         if (switch_row("Steady lighting", "steady", &s.steady, full, k, "Keeps the network's light from flickering.")) changed();
-        if (switch_row("Protect HUD", "hud", &s.hud, full, k, "Keeps the game's own maps, text and bars. It finds them in the corners and along the edges while you move.")) changed();
+        if (switch_row("Protect HUD", "hud", &s.hud, full, k, "Keeps the game's own text, menus, maps and bars. Text and menus from the first frame, maps and bars once you move.")) changed();
         float p = compare * 100;
         if (slider("Compare", &p, 0, 100, p < 0.5f ? "Off" : "%.0f%%", k, "A line across the screen: the game's own picture on its left.")) compare = std::round(p) / 100;
     } else if (page_ == 1) {

@@ -28,6 +28,10 @@
 #include "amdnr_sharpen_spv.h"
 #include "amdnr_hud1_spv.h"
 #include "amdnr_hud2_spv.h"
+#include "amdnr_text0_spv.h"
+#include "amdnr_text1_spv.h"
+#include "amdnr_text2_spv.h"
+#include "amdnr_text3_spv.h"
 
 #include "nr_log.hpp"
 #include "nr_native_plan.hpp"
@@ -162,10 +166,11 @@ struct AmdnrContext_T {
     VkImageView hdr_views[13] = {};
     bool moved = false; uint32_t moved_which = 0; float moved_step = 0.0f;   // amdnr_get_motion: the last recorded frame's
     // amdnr_hud.comp
+    int hud_by = 0;   // 1 what stands still while the picture moves, 2 lettering (amdnr_text.comp), 3 both
     bool hud = false, hu_fresh = true; uint32_t hu_odd = 0;
     VkDescriptorSetLayout hu_layout = VK_NULL_HANDLE;
     VkPipelineLayout hu_pipe_layout = VK_NULL_HANDLE;
-    VkPipeline hu_pipe[3] = {};
+    VkPipeline hu_pipe[7] = {};   // amdnr_hud.comp, then amdnr_text.comp
     VkDescriptorPool hu_pool = VK_NULL_HANDLE;
     VkDescriptorSet hu_set = VK_NULL_HANDLE;
     // amdnr_sharpen.comp
@@ -440,7 +445,7 @@ struct AmdnrContext_T {
     void need_hud(bool images) {
         const VkDevice v = dev.device;
         constexpr VkDescriptorType kType[5] = {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE};
-        if (!hu_pipe[2]) {
+        if (!hu_pipe[6]) {
             VkDescriptorSetLayoutBinding b[5]{};
             for (uint32_t i = 0; i < 5; ++i) b[i] = {i, kType[i], 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
             VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO}; li.bindingCount = 5; li.pBindings = b;
@@ -454,8 +459,9 @@ struct AmdnrContext_T {
             if (!hu_pool) vk_check(vkCreateDescriptorPool(v, &di, nullptr, &hu_pool), "vkCreateDescriptorPool");
             VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO}; ai.descriptorPool = hu_pool; ai.descriptorSetCount = 1; ai.pSetLayouts = &hu_layout;
             if (!hu_set) vk_check(vkAllocateDescriptorSets(v, &ai, &hu_set), "vkAllocateDescriptorSets");
-            const struct { const uint32_t* code; size_t size; } code[3] = {{amdnr_hud0_spv, sizeof amdnr_hud0_spv}, {amdnr_hud1_spv, sizeof amdnr_hud1_spv}, {amdnr_hud2_spv, sizeof amdnr_hud2_spv}};
-            for (uint32_t i = 0; i < 3; ++i) {
+            const struct { const uint32_t* code; size_t size; } code[7] = {{amdnr_hud0_spv, sizeof amdnr_hud0_spv}, {amdnr_hud1_spv, sizeof amdnr_hud1_spv}, {amdnr_hud2_spv, sizeof amdnr_hud2_spv},
+                {amdnr_text0_spv, sizeof amdnr_text0_spv}, {amdnr_text1_spv, sizeof amdnr_text1_spv}, {amdnr_text2_spv, sizeof amdnr_text2_spv}, {amdnr_text3_spv, sizeof amdnr_text3_spv}};
+            for (uint32_t i = 0; i < 7; ++i) {
                 if (hu_pipe[i]) continue;
                 VkShaderModuleCreateInfo mi{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
                 mi.codeSize = code[i].size; mi.pCode = code[i].code;
@@ -472,7 +478,7 @@ struct AmdnrContext_T {
         if (!hu_kept.image) hu_kept = make_image(W, H, kF16, VK_IMAGE_USAGE_STORAGE_BIT);
         if (!hu_tiles) {
             VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-            bi.size = VkDeviceSize((W + 15) / 16) * ((H + 15) / 16) * 24; bi.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+            bi.size = VkDeviceSize((W + 15) / 16) * ((H + 15) / 16) * (24 + 32) + 8; bi.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
             vk_check(vkCreateBuffer(v, &bi, nullptr, &hu_tiles), "vkCreateBuffer");
         }
         if (!hu_memory) {
@@ -515,13 +521,18 @@ struct AmdnrContext_T {
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, hu_pipe_layout, 0, 1, &with, 0, nullptr);
         vkCmdPushConstants(cmd, hu_pipe_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof k, k);
         const uint32_t tw = (W + 15) / 16, th = (H + 15) / 16;
+        const auto go = [&](uint32_t pipe, bool per_tile) {
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, hu_pipe[pipe]);
+            vkCmdDispatch(cmd, per_tile ? (tw + 7) / 8 : tw, per_tile ? (th + 7) / 8 : th, 1);
+        };
+        const bool still = (hud_by & 1) != 0, text = (hud_by & 2) != 0;
         if (!pass) {
-            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, hu_pipe[2]);
-            vkCmdDispatch(cmd, (tw + 7) / 8, (th + 7) / 8, 1);
-            settle(cmd);
+            if (still) { go(2, true); settle(cmd); go(0, false); }
+            if (text) { if (still) settle(cmd); go(3, false); settle(cmd); go(4, true); settle(cmd); go(5, false); }
+        } else {
+            if (still) go(1, false);
+            if (text) { if (still) settle(cmd); go(6, false); }
         }
-        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, hu_pipe[pass]);
-        vkCmdDispatch(cmd, tw, th, 1);
         hu_fresh = false;
     }
     // The pipeline with the context; the images with the first frame sharpened (after need_hdr and need_spread)
@@ -1288,8 +1299,8 @@ AMDNR_API AmdnrResult amdnr_set_look(AmdnrContext ctx, const AmdnrLook* k) {
 
 AMDNR_API AmdnrResult amdnr_set_hud(AmdnrContext ctx, int keep) {
     if (!ctx) return AMDNR_ERROR_INVALID_ARGUMENT;
-    if (!keep || !ctx->hud) ctx->hu_fresh = true;   // what it knew is of another time
-    ctx->hud = keep != 0;
+    if (!(keep & 1) || !(ctx->hud_by & 1)) ctx->hu_fresh = true;   // what it knew is of another time
+    ctx->hud_by = keep & 3; ctx->hud = ctx->hud_by != 0;
     return AMDNR_OK;
 }
 

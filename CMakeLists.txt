@@ -158,6 +158,13 @@ foreach(pass 0 1 2)
     DEPENDS src/shaders/amdnr_hud.comp)
   list(APPEND AMDNR_HUD_SPV ${out})
 endforeach()
+foreach(pass 0 1 2 3)
+  set(out ${CMAKE_BINARY_DIR}/gen/amdnr_text${pass}_spv.h)
+  add_custom_command(OUTPUT ${out}
+    COMMAND ${GLSLANG} -V --target-env vulkan1.3 -DPASS=${pass} --vn amdnr_text${pass}_spv -o ${out} ${CMAKE_SOURCE_DIR}/src/shaders/amdnr_text.comp
+    DEPENDS src/shaders/amdnr_text.comp)
+  list(APPEND AMDNR_HUD_SPV ${out})
+endforeach()
 set(AMDNR_SHARPEN_SPV ${CMAKE_BINARY_DIR}/gen/amdnr_sharpen_spv.h)
 add_custom_command(OUTPUT ${AMDNR_SHARPEN_SPV}
   COMMAND ${GLSLANG} -V --target-env vulkan1.3 --vn amdnr_sharpen_spv -o ${AMDNR_SHARPEN_SPV} ${CMAKE_SOURCE_DIR}/src/shaders/amdnr_sharpen.comp
@@ -363,6 +370,10 @@ endforeach()
 foreach(kind rgba8 pq)   # a drawn HUD over a sliding picture: kept, and nothing else with it
   add_test(NAME hud_${kind} COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/hud_check.py ${CMAKE_BINARY_DIR} ${AMDNR_ROOT} 6 ${kind} ${CMAKE_BINARY_DIR}/test_1920x1080.rgba8 --gate)
   set_tests_properties(hud_${kind} PROPERTIES FIXTURES_REQUIRED input TIMEOUT 600 RUN_SERIAL ON)
+endforeach()
+foreach(kind rgba8 pq scrgb)   # lettering and a menu, from the first frame on: kept, and a scene without them left alone
+  add_test(NAME text_${kind} COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/text_check.py ${CMAKE_BINARY_DIR} ${AMDNR_ROOT} 6 ${kind} ${CMAKE_BINARY_DIR}/test_1920x1080.rgba8)
+  set_tests_properties(text_${kind} PROPERTIES FIXTURES_REQUIRED input TIMEOUT 120 RUN_SERIAL ON)
 endforeach()
 foreach(spread 2 3 4)   # a run over two, three and four frames: at rest, every setting changed in the middle of a run, and in HDR
   add_test(NAME spread_${spread} COMMAND chain_test ${AMDNR_TEST_IN} 1920 1200 --preset fast --format rgba8 --spread ${spread} --toggle 1 --frames 60 --root ${AMDNR_ROOT})
