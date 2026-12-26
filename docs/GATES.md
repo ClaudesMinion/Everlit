@@ -1450,3 +1450,19 @@ Flicker: how much the change jumps along the picture's own motion, 1/2 per frame
 
 It flickers more because it changes more, not because it is less steady for its strength. Synchronization validation: 0 messages at both sizes, 1/2 and All (8 frames each).
 For the big network's 7 ms the shipped one runs Balanced (1344x832, 6.54 ms), which reaches 81 / 71 / 76 % of its Native.
+
+## Game data file, step 5.1: the way across (2026-12-26, a spike; no game run)
+
+**Found: vkd3d-proton's interop interface.** `ID3D12Resource::GetDevice`, `QueryInterface` for `ID3D12DXVKInteropDevice`, `GetVulkanResourceInfo`: the VkImage it gives is the one a layer
+sees in `vkCreateImage`, to the bit. Shown with a small Direct3D 12 program of our own (a D32 depth, an RG16F motion image, two more sharing one place in memory) under proton-cachyos 11.0 and
+GE-Proton11-17, each in a fresh prefix. Wine hands VkImage through as it is; devices, queues and command buffers it wraps, so those must never be compared.
+
+- **Names set on a resource** reach the layer only with `VKD3D_CONFIG=debug_utils`: not usable by default. **Matching by format and frame** was not needed.
+- **The facts of each frame** (scale, jitter, near and far, the cut flag, which images): a block in memory the file allocates, its address handed over once inside a tiny shader module the
+  layer recognises. 60 of 60 frames arrived in both Protons. An environment variable set by a Windows DLL does not reach the layer.
+- **Open for 5.2 and 5.3:** the test waited for the GPU each frame. A real game records ahead, so each record has to be tied to the frame that uses it; images can be destroyed; their layout
+  still has to be followed as the probe does.
+- **Direct3D 11 through DXVK:** the same idea through `IDXGIVkInteropSurface`, read in its source only. DXVK may move an image, so it has to be asked every frame.
+
+**The gate is not met.** It names Red Dead Redemption, and that game has no FSR or XeSS DLL to stand in for: only NVIDIA's, with FSR 3 apparently built into the exe. Another game has to be the test.
+The spike's sources and logs: `~/.local/share/everlit/bench/scripts/spike51`.
