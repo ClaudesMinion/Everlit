@@ -133,13 +133,11 @@ set(AMDNR_GUIDE_SPV ${CMAKE_BINARY_DIR}/gen/amdnr_reuse_guide_spv.h)
 add_custom_command(OUTPUT ${AMDNR_GUIDE_SPV}
   COMMAND ${GLSLANG} -V --target-env vulkan1.3 -DGUIDE=1 --vn amdnr_reuse_guide_spv -o ${AMDNR_GUIDE_SPV} ${CMAKE_SOURCE_DIR}/src/shaders/amdnr_reuse.comp
   DEPENDS src/shaders/amdnr_reuse.comp)
-foreach(pass 0 1)
-  set(out ${CMAKE_BINARY_DIR}/gen/amdnr_guide${pass}_spv.h)
-  add_custom_command(OUTPUT ${out}
-    COMMAND ${GLSLANG} -V --target-env vulkan1.3 -DPASS=${pass} --vn amdnr_guide${pass}_spv -o ${out} ${CMAKE_SOURCE_DIR}/src/shaders/amdnr_guide.comp
-    DEPENDS src/shaders/amdnr_guide.comp)
-  list(APPEND AMDNR_GUIDE_SPV ${out})
-endforeach()
+set(out ${CMAKE_BINARY_DIR}/gen/amdnr_guide_spv.h)
+add_custom_command(OUTPUT ${out}
+  COMMAND ${GLSLANG} -V --target-env vulkan1.3 --vn amdnr_guide_spv -o ${out} ${CMAKE_SOURCE_DIR}/src/shaders/amdnr_guide.comp
+  DEPENDS src/shaders/amdnr_guide.comp)
+list(APPEND AMDNR_GUIDE_SPV ${out})
 set(AMDNR_FOVEA_SPV)
 foreach(pass 0 1 2)
   set(out ${CMAKE_BINARY_DIR}/gen/amdnr_fovea${pass}_spv.h)

@@ -1,28 +1,28 @@
 #version 460
-// The game's own depth and motion made ready for the carry step and the enlargement (libamdnr_vk.so, amdnr_set_game_data).
-//   PASS 0: depth -> `full`, the frame's size: the nearest and the farthest distance (log2) within a pixel of here. The game's depth is
-//           shifted by its jitter, so what is within a pixel of an edge counts as both sides
-//   PASS 1: `full` and the motion -> a layer of `guide`, the network's size: xy the same distances, zw where it was less where it is, in its pixels
+// The game's own depth and motion made ready for the carry step (libamdnr_vk.so, amdnr_set_game_data): a layer of `guide`, the network's
+// size: xy the nearest and the farthest distance (log2) within a pixel of here, zw where it was less where it is, in its pixels. The
+// game's depth is shifted by its jitter, so what is within a pixel of an edge counts as both sides. The enlargement (amdnr_hdr.comp
+// PASS 3) reads the game's depth the same way itself: a picture of the frame's size in between cost more than all of this
 layout(local_size_x = 8, local_size_y = 8) in;
-layout(set = 0, binding = 0) uniform sampler2D game;   // depth, or motion
-layout(set = 0, binding = 1, rg16f) uniform image2D full;
+layout(set = 0, binding = 0) uniform sampler2D depth;
+layout(set = 0, binding = 1) uniform sampler2D motion;
 layout(set = 0, binding = 2, rgba16f) uniform writeonly image2DArray guide;
-layout(push_constant) uniform K { ivec2 size; int layer; uint form; vec2 scale; float zero; uint have; } k;   // form 0: near is the high end, 1: the low end, 2: plain distance; have 1 depth, 2 motion
+layout(push_constant) uniform K { ivec2 size; int layer; uint form; vec2 scale; float zero; uint have; vec2 shown; } k;   // form 0: near is the high end, 1: the low end, 2: plain distance; have 1 depth, 2 motion; shown: the frame's size
 void main() {
     const ivec2 p = ivec2(gl_GlobalInvocationID.xy);
     if (any(greaterThanEqual(p, k.size))) return;
-    const vec2 uv = (vec2(p) + 0.5) / vec2(k.size), s = vec2(textureSize(game, 0));
-#if PASS == 0
-    const vec2 c = floor(uv * s) + 0.5;
-    vec4 lo = vec4(1e30), hi = vec4(-1e30);
-    for (int i = 0; i < 4; ++i) { const vec4 v = textureGather(game, (c + vec2(i & 1, i >> 1) - 0.5) / s, 0); lo = min(lo, v); hi = max(hi, v); }
-    vec2 v = vec2(min(min(lo.x, lo.y), min(lo.z, lo.w)), max(max(hi.x, hi.y), max(hi.z, hi.w)));
-    v = k.form == 0u ? -log2(clamp(v.yx, 1e-7, 1e7)) : k.form == 1u ? -log2(clamp(1.0 - v, 1e-7, 1e7)) : log2(clamp(v, 1e-7, 1e7));
-    imageStore(full, p, vec4(v, 0.0, 0.0));
-#else
+    const vec2 uv = (vec2(p) + 0.5) / vec2(k.size);
     vec4 o = vec4(0.0);
-    if ((k.have & 1u) != 0u) o.xy = imageLoad(full, ivec2(uv * vec2(imageSize(full)))).xy;
-    if ((k.have & 2u) != 0u) { o.zw = (texelFetch(game, ivec2(uv * s), 0).rg - k.zero) * k.scale; if (any(isnan(o.zw)) || any(isinf(o.zw)) || any(greaterThan(abs(o.zw), vec2(k.size)))) o.zw = vec2(0.0); }
+    if ((k.have & 1u) != 0u) {   // at the frame's pixel under this one
+        const vec2 s = vec2(textureSize(depth, 0)), c = floor((vec2(ivec2(uv * k.shown)) + 0.5) / k.shown * s) + 0.5;
+        vec4 lo = vec4(1e30), hi = vec4(-1e30);
+        for (int i = 0; i < 4; ++i) { const vec4 v = textureGather(depth, (c + vec2(i & 1, i >> 1) - 0.5) / s, 0); lo = min(lo, v); hi = max(hi, v); }
+        const vec2 v = vec2(min(min(lo.x, lo.y), min(lo.z, lo.w)), max(max(hi.x, hi.y), max(hi.z, hi.w)));
+        o.xy = k.form == 0u ? -log2(clamp(v.yx, 1e-7, 1e7)) : k.form == 1u ? -log2(clamp(1.0 - v, 1e-7, 1e7)) : log2(clamp(v, 1e-7, 1e7));
+    }
+    if ((k.have & 2u) != 0u) {
+        o.zw = (texelFetch(motion, ivec2(uv * vec2(textureSize(motion, 0))), 0).rg - k.zero) * k.scale;
+        if (any(isnan(o.zw)) || any(isinf(o.zw)) || any(greaterThan(abs(o.zw), vec2(k.size)))) o.zw = vec2(0.0);
+    }
     imageStore(guide, ivec3(p, k.layer), o);
-#endif
 }

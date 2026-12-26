@@ -19,8 +19,7 @@
 #include "amdnr_hdr1_spv.h"
 #include "amdnr_hdr2_spv.h"
 #include "amdnr_hdr3_spv.h"
-#include "amdnr_guide0_spv.h"
-#include "amdnr_guide1_spv.h"
+#include "amdnr_guide_spv.h"
 #include "amdnr_reuse_guide_spv.h"
 #include "amdnr_reuse_spv.h"
 #include "amdnr_steady_spv.h"
@@ -274,12 +273,12 @@ struct AmdnrContext_T {
                                                 VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
 
     // The game's depth and motion (amdnr_set_game_data): only in a context made for them
-    static constexpr uint32_t kLayers = 8, kGuideSets = 32;   // frames kept (amdnr_reuse.comp); sets of `game` images, two a frame, no two frames in flight share
+    static constexpr uint32_t kLayers = 8, kGuideSets = 32;   // frames kept (amdnr_reuse.comp); sets of `game` images, one a frame, no two frames in flight share
     AmdnrGameData game{}; bool guiding = false; float guard = 0.0f, follow = 0.0f;
-    Image full, guide; VkImageView gu_views[3] = {};   // of `full`, `guide` read and written
+    Image guide; VkImageView gu_views[2] = {};   // read and written
     uint64_t depth_at[kLayers] = {}, motion_at[kLayers] = {}; bool gu_fresh = true;   // the tick each layer holds
-    VkPipeline gu_pipe[2] = {}, sp_guided = VK_NULL_HANDLE; VkPipelineLayout gu_pipe_layout = VK_NULL_HANDLE; VkDescriptorSetLayout gu_layout = VK_NULL_HANDLE;
-    VkDescriptorPool gu_pool = VK_NULL_HANDLE; VkDescriptorSet gu_set[kGuideSets] = {}; uint32_t gu_next = 0;
+    VkPipeline gu_pipe = VK_NULL_HANDLE, sp_guided = VK_NULL_HANDLE; VkPipelineLayout gu_pipe_layout = VK_NULL_HANDLE; VkDescriptorSetLayout gu_layout = VK_NULL_HANDLE;
+    VkDescriptorPool gu_pool = VK_NULL_HANDLE; VkDescriptorSet gu_set[kGuideSets] = {}, gu_hdr[kGuideSets] = {};   // gu_hdr: the enlargement's, with the game's depth
     VkPipeline compute_pipe(const uint32_t* code, size_t size, VkPipelineLayout layout) {
         VkShaderModuleCreateInfo mi{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO}; mi.codeSize = size; mi.pCode = code;
         VkShaderModule module; vk_check(vkCreateShaderModule(dev.device, &mi, nullptr, &module), "vkCreateShaderModule");
@@ -291,68 +290,61 @@ struct AmdnrContext_T {
     }
     // With the context, and again after a resize, before its sets are first used
     void need_guide() {
-        if (gu_views[2]) return;
+        if (gu_views[1]) return;
         need_spread();
         const VkDevice v = dev.device;
-        if (!gu_pipe[1]) {
-            VkDescriptorSetLayoutBinding b[3]{}; for (uint32_t i = 0; i < 3; ++i) b[i] = {i, i ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE : VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
+        if (!gu_pipe) {
+            VkDescriptorSetLayoutBinding b[3]{}; for (uint32_t i = 0; i < 3; ++i) b[i] = {i, i == 2 ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE : VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
             VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO}; li.bindingCount = 3; li.pBindings = b;
             if (!gu_layout) vk_check(vkCreateDescriptorSetLayout(v, &li, nullptr, &gu_layout), "vkCreateDescriptorSetLayout");
-            const VkPushConstantRange pr{VK_SHADER_STAGE_COMPUTE_BIT, 0, 32}; VkPipelineLayoutCreateInfo pi{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+            const VkPushConstantRange pr{VK_SHADER_STAGE_COMPUTE_BIT, 0, 40}; VkPipelineLayoutCreateInfo pi{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
             pi.setLayoutCount = 1; pi.pSetLayouts = &gu_layout; pi.pushConstantRangeCount = 1; pi.pPushConstantRanges = &pr;
             if (!gu_pipe_layout) vk_check(vkCreatePipelineLayout(v, &pi, nullptr, &gu_pipe_layout), "vkCreatePipelineLayout");
-            const VkDescriptorPoolSize ps[2]{{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kGuideSets}, {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 2 * kGuideSets}};
-            VkDescriptorPoolCreateInfo di{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO}; di.maxSets = kGuideSets; di.poolSizeCount = 2; di.pPoolSizes = ps;
+            const VkDescriptorPoolSize ps[2]{{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 12 * kGuideSets}, {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 11 * kGuideSets}};
+            VkDescriptorPoolCreateInfo di{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO}; di.maxSets = 2 * kGuideSets; di.poolSizeCount = 2; di.pPoolSizes = ps;
             if (!gu_pool) vk_check(vkCreateDescriptorPool(v, &di, nullptr, &gu_pool), "vkCreateDescriptorPool");
             VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO}; ai.descriptorPool = gu_pool; ai.descriptorSetCount = 1; ai.pSetLayouts = &gu_layout;
             for (VkDescriptorSet& set : gu_set) if (!set) vk_check(vkAllocateDescriptorSets(v, &ai, &set), "vkAllocateDescriptorSets");
+            ai.pSetLayouts = &hdr_layout; for (VkDescriptorSet& set : gu_hdr) if (!set) vk_check(vkAllocateDescriptorSets(v, &ai, &set), "vkAllocateDescriptorSets");
             if (!sp_guided) sp_guided = compute_pipe(amdnr_reuse_guide_spv, sizeof amdnr_reuse_guide_spv, sp_pipe_layout);
             if (!hdr_pipe[3]) hdr_pipe[3] = compute_pipe(amdnr_hdr3_spv, sizeof amdnr_hdr3_spv, hdr_pipe_layout);
-            if (!gu_pipe[0]) gu_pipe[0] = compute_pipe(amdnr_guide0_spv, sizeof amdnr_guide0_spv, gu_pipe_layout);
-            gu_pipe[1] = compute_pipe(amdnr_guide1_spv, sizeof amdnr_guide1_spv, gu_pipe_layout);
+            gu_pipe = compute_pipe(amdnr_guide_spv, sizeof amdnr_guide_spv, gu_pipe_layout);
         }
-        if (!full.image) full = make_image(W, H, VK_FORMAT_R16G16_SFLOAT, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT);
         if (!guide.image) guide = make_image(w, h, kF16, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT, kLayers);
         gu_fresh = true; for (uint32_t i = 0; i < kLayers; ++i) depth_at[i] = motion_at[i] = 0;
-        VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO}; vi.image = full.image; vi.viewType = VK_IMAGE_VIEW_TYPE_2D; vi.format = full.format; vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-        if (!gu_views[0]) vk_check(vkCreateImageView(v, &vi, nullptr, &gu_views[0]), "vkCreateImageView");
-        vi.image = guide.image; vi.viewType = VK_IMAGE_VIEW_TYPE_2D_ARRAY; vi.format = kF16; vi.subresourceRange.layerCount = kLayers;
-        for (int i = 1; i < 3; ++i) if (!gu_views[i]) vk_check(vkCreateImageView(v, &vi, nullptr, &gu_views[i]), "vkCreateImageView");
+        VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO}; vi.image = guide.image; vi.viewType = VK_IMAGE_VIEW_TYPE_2D_ARRAY; vi.format = kF16; vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, kLayers};
+        for (int i = 0; i < 2; ++i) if (!gu_views[i]) vk_check(vkCreateImageView(v, &vi, nullptr, &gu_views[i]), "vkCreateImageView");
         const auto put = [&](VkDescriptorSet set, uint32_t binding, VkDescriptorType t, VkImageView view, VkSampler s) {
             const VkDescriptorImageInfo info{s, view, VK_IMAGE_LAYOUT_GENERAL}; const VkWriteDescriptorSet wr{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, set, binding, 0, 1, t, &info, nullptr, nullptr};
             vkUpdateDescriptorSets(v, 1, &wr, 0, nullptr);
         };
-        for (const VkDescriptorSet set : gu_set) { put(set, 1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, gu_views[0], VK_NULL_HANDLE); put(set, 2, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, gu_views[2], VK_NULL_HANDLE); }
-        for (const VkDescriptorSet set : sp_set) put(set, 11, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, gu_views[1], sp_sampler);
-        for (const int i : {0, 3, 4}) { put(hdr_set[i], 3, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, gu_views[0], hdr_sampler); put(hdr_set[i], 9, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, gu_views[1], hdr_sampler); }
+        for (const VkDescriptorSet set : gu_set) put(set, 2, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, gu_views[1], VK_NULL_HANDLE);
+        for (const VkDescriptorSet set : sp_set) put(set, 11, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, gu_views[0], sp_sampler);
+        for (const int i : {0, 3, 4}) put(hdr_set[i], 9, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, gu_views[0], hdr_sampler);
     }
     // This frame's `game` into its layer. After ++tick, before the carry step
     void guide_pass(VkCommandBuffer cmd) {
-        const auto pass = [&](int i, VkImageView view, VkImageLayout layout, const void* k) {
-            const VkDescriptorSet set = gu_set[gu_next++ % kGuideSets]; const VkDescriptorImageInfo info{hdr_sampler, view, layout};
-            const VkWriteDescriptorSet wr{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, set, 0, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &info, nullptr, nullptr}; vkUpdateDescriptorSets(dev.device, 1, &wr, 0, nullptr);
-            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, gu_pipe[i]); vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, gu_pipe_layout, 0, 1, &set, 0, nullptr);
-            vkCmdPushConstants(cmd, gu_pipe_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, 32, k); vkCmdDispatch(cmd, ((i ? w : W) + 7) / 8, ((i ? h : H) + 7) / 8, 1); settle(cmd);
-        };
         if (gu_fresh) {
-            for (const auto& [im, n] : {std::pair{full.image, 1u}, {guide.image, kLayers}}) {
-                VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER}; b.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT; b.newLayout = VK_IMAGE_LAYOUT_GENERAL;
-                b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED; b.image = im; b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, n};
-                vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
-            }
+            VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER}; b.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT; b.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+            b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED; b.image = guide.image; b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, kLayers};
+            vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
             gu_fresh = false;
         } else settle(cmd);   // the last frame may still be reading them
         const uint32_t layer = uint32_t(tick % kLayers); const bool deep = guard > 0.0f, moves = follow > 0.0f;
-        struct { int32_t w, h, layer; uint32_t form; float x, y, zero; uint32_t have; } k{int32_t(W), int32_t(H), int32_t(layer), game.near_end, game.motion_x * float(w), game.motion_y * float(h), game.motion_zero, (deep ? 1u : 0u) | (moves ? 2u : 0u)};
-        if (deep) pass(0, game.depth, game.depth_layout, &k);
-        k.w = int32_t(w); k.h = int32_t(h);
-        pass(1, moves ? game.motion : game.depth, moves ? game.motion_layout : game.depth_layout, &k);
+        const struct { int32_t w, h, layer; uint32_t form; float x, y, zero; uint32_t have; float shown_w, shown_h; } k{int32_t(w), int32_t(h), int32_t(layer), game.near_end, game.motion_x * float(w),
+            game.motion_y * float(h), game.motion_zero, (deep ? 1u : 0u) | (moves ? 2u : 0u), float(W), float(H)};
+        const VkDescriptorImageInfo depth{hdr_sampler, game.depth, game.depth_layout}, motion{hdr_sampler, game.motion, game.motion_layout};
+        const VkDescriptorSet set = gu_set[tick % kGuideSets]; VkWriteDescriptorSet wr[2];   // what is not there is not read
+        for (uint32_t i = 0; i < 2; ++i) wr[i] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, set, i, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, (i ? moves : !deep) ? &motion : &depth, nullptr, nullptr};
+        vkUpdateDescriptorSets(dev.device, 2, wr, 0, nullptr);
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, gu_pipe); vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, gu_pipe_layout, 0, 1, &set, 0, nullptr);
+        vkCmdPushConstants(cmd, gu_pipe_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof k, &k); vkCmdDispatch(cmd, (w + 7) / 8, (h + 7) / 8, 1); settle(cmd);
         depth_at[layer] = deep ? tick : 0; motion_at[layer] = moves ? tick : 0;
     }
 
     void free_images() {
         for (VkImageView& v : gu_views) { if (v) vkDestroyImageView(dev.device, v, nullptr); v = VK_NULL_HANDLE; }
-        free_image(full); free_image(guide);
+        free_image(guide);
         for (VkImageView& v : hu_views) { if (v) vkDestroyImageView(dev.device, v, nullptr); v = VK_NULL_HANDLE; }
         if (hu_tiles) vkDestroyBuffer(dev.device, hu_tiles, nullptr);
         if (hu_memory) vkFreeMemory(dev.device, hu_memory, nullptr);
@@ -985,8 +977,18 @@ struct AmdnrContext_T {
     }
     void hdr_pass(VkCommandBuffer cmd, uint32_t pass, const w2::Constants& k, uint32_t set = 0) {
         VkDescriptorSet with = hdr_set[set];
-        if (straight && pass == 3) with = with_view(with, straight->hdr[1], {0, 1, 3, 6, 7, 8, 9}, hdr_sampler, 2, 4);
-        else if (straight && pass != 1) with = with_view(with, straight->hdr[pass ? 1 : 0], {0, 1, 6, 7, 8}, hdr_sampler, 2, 4);
+        if (pass == 3) {   // the game's depth is another image in every frame
+            const VkDescriptorSet to = gu_hdr[tick % kGuideSets];
+            if (straight) with_view(with, to, {0, 1, 6, 7, 8, 9}, hdr_sampler, 2, 4);
+            else {
+                VkCopyDescriptorSet cp[8]; uint32_t n = 0;
+                for (const uint32_t b : {0u, 1u, 2u, 4u, 6u, 7u, 8u, 9u}) cp[n++] = {VK_STRUCTURE_TYPE_COPY_DESCRIPTOR_SET, nullptr, with, b, 0, to, b, 0, 1};
+                vkUpdateDescriptorSets(dev.device, 0, nullptr, n, cp);
+            }
+            const VkDescriptorImageInfo info{hdr_sampler, game.depth, game.depth_layout};
+            const VkWriteDescriptorSet wr{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, to, 3, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &info, nullptr, nullptr}; vkUpdateDescriptorSets(dev.device, 1, &wr, 0, nullptr);
+            with = to;
+        } else if (straight && pass != 1) with = with_view(with, straight->hdr[pass ? 1 : 0], {0, 1, 6, 7, 8}, hdr_sampler, 2, 4);
         const uint32_t x = pass == 1 ? w : W, y = pass == 1 ? h : H;
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, hdr_pipe[pass]);
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, hdr_pipe_layout, 0, 1, &with, 0, nullptr);
@@ -1026,7 +1028,7 @@ struct AmdnrContext_T {
         if (fo_layout) vkDestroyDescriptorSetLayout(dev.device, fo_layout, nullptr);
         if (sp_pipe) vkDestroyPipeline(dev.device, sp_pipe, nullptr);
         if (sp_guided) vkDestroyPipeline(dev.device, sp_guided, nullptr);
-        for (VkPipeline v : gu_pipe) if (v) vkDestroyPipeline(dev.device, v, nullptr);
+        if (gu_pipe) vkDestroyPipeline(dev.device, gu_pipe, nullptr);
         if (gu_pool) vkDestroyDescriptorPool(dev.device, gu_pool, nullptr);
         if (gu_pipe_layout) vkDestroyPipelineLayout(dev.device, gu_pipe_layout, nullptr);
         if (gu_layout) vkDestroyDescriptorSetLayout(dev.device, gu_layout, nullptr);
@@ -1675,7 +1677,7 @@ AMDNR_API AmdnrResult amdnr_record_dispatch(AmdnrContext ctx, VkCommandBuffer cm
                 else barrier(cmd, frame.image, in(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL), VK_IMAGE_LAYOUT_GENERAL, kXfer, VK_ACCESS_TRANSFER_READ_BIT, cs, srw);
                 if (sharp) c.sharpen_pass(cmd, c.flip ? 1 : 0);
                 const bool guarded = c.guiding && c.guard > 0.0f;
-                if (guarded) { constants.guide_width = uint32_t(c.tick % AmdnrContext_T::kLayers); constants.mv_scale_x = c.guard; }
+                if (guarded) { constants.guide_width = uint32_t(c.tick % AmdnrContext_T::kLayers); constants.mv_scale_x = c.guard; constants.guide_height = c.game.near_end; }
                 c.hdr_pass(cmd, guarded ? 3 : 2, constants, sharp ? 4 : c.flip ? 3 : 0);
             } else {
             c.answers = 0; c.sp_fresh = true;   // `edit` is this path's own: what the last tracked frame showed is gone
