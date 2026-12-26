@@ -42,5 +42,8 @@ one back 'locks=2 lost=1.* LOCKED.*locks=2 lost=1.* LOCKED' 'SHUT' --drop 160 --
 KNOWN=
 one mask 'depth n=3 locks=0.*RG16F [^]]* LOCKED' 'depth[^|]*LOCKED' --mask --depth d32s8 --via pass & pids+=($!)
 for p in "${pids[@]}"; do wait "$p" || bad=1; done; pids=()
-one churn "$real" '' --churn --depth d32s8 --via pass || bad=1
+one churn "$real" '' --churn --depth d32s8 --via pass & pids+=($!)
+# a camera ten times as fast, where our own estimate is the one that is wrong
+one fast "$real" 'lost=[1-9]' --speed 10 & pids+=($!)
+for p in "${pids[@]}"; do wait "$p" || bad=1; done
 exit $bad

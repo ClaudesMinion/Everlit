@@ -31,7 +31,8 @@ struct Trust {
     }
 };
 
-struct Cell { float luma, depth, vx, vy, mx, my, sure, unused; };   // amdnr_probe.comp's
+struct Cell { float luma, depth, vx, vy, mx, my, sure, still, ours, by[12], unused[3]; };   // amdnr_probe.comp's. From `still` on: how far this place is from the last picture where it is,
+// moved by our motion, and by the candidate's in each way it may be written (unit * 4 + flip); 9: cannot tell
 
 struct DepthScore {
     bool alive = false, scored = false, broken = false;   // not one flat value; the picture and it had edges to compare; not numbers
@@ -117,6 +118,77 @@ inline MotionScore score_motion(const std::vector<Cell>& c, int w, int h, int cw
         const float ux = (unit == 0 ? 1.f : unit == 1 ? .5f : 1.f / float(cw)) * (flip & 1 ? -1.f : 1.f), uy = (unit == 0 ? 1.f : unit == 1 ? .5f : 1.f / float(ch)) * (flip & 2 ? -1.f : 1.f); size_t ok = 0;
         for (const size_t i : use) { const float mx = c[i].mx * net_w, my = c[i].my * net_h; ok += std::hypot((c[i].vx - zero) * ux * net_w - mx, (c[i].vy - zero) * uy * net_h - my) < 0.8f + 0.25f * std::hypot(mx, my); }
         if (const float q = float(ok) / float(use.size()); q > out.score) { out.score = q; out.unit = unit; out.flip = flip; }
+    }
+    return out;
+}
+
+// Does it explain the picture? The last picture moved by the candidate's vectors against this one, beside our own estimate's try at the same (docs/GATES.md, step 1.2)
+constexpr float kExplainLine = 0.60f, kExplainWrong = 0.30f, kParallaxLine = 0.35f;
+struct Explained {
+    bool scored = false, broken = false; int unit = 0, flip = 0; size_t cells = 0;
+    float score = 0;     // the share of the places that can be explained where the candidate does, and as well as we do
+    float ours = 0;      // the share of them our own estimate explains
+    Verdict verdict() const { return broken ? Verdict::kWrong : !scored ? Verdict::kUnsure : score >= kExplainLine ? Verdict::kPass : score < kExplainWrong ? Verdict::kWrong : Verdict::kMarginal; }
+};
+inline Explained score_explained(const std::vector<Cell>& c, int w, int h) {
+    Explained out; const size_t n = size_t(w) * h; if (c.size() < n) return out;
+    const auto good = [](float e, float still) { return e < 0.6f * still; };
+    size_t all[12] = {}, ok[12] = {}, us[12] = {};
+    for (int y = 1; y < h - 1; ++y) for (int x = 1; x < w - 1; ++x) {
+        const Cell& a = c[size_t(y) * w + x];
+        if (!std::isfinite(a.vx) || !std::isfinite(a.vy)) { out.broken = true; return out; }
+        if (a.still > 8 || a.still < 0.012f) continue;   // nothing moved here that could be seen
+        const bool we = good(a.ours, a.still);
+        for (int k = 0; k < 12; ++k) { const bool it = good(a.by[k], a.still); if (!it && !we) continue;   // just uncovered, or changed by itself: nobody can explain it
+            ++all[k]; us[k] += we; ok[k] += it && a.by[k] <= 1.25f * a.ours + 0.004f; }
+    }
+    for (int k = 0; k < 12; ++k) if (all[k] >= std::max<size_t>(n / 100, 60)) if (const float q = float(ok[k]) / float(all[k]); !out.scored || q > out.score) { out.scored = true; out.score = q; out.ours = float(us[k]) / float(all[k]); out.unit = k / 4; out.flip = k % 4; out.cells = all[k]; }
+    return out;
+}
+
+// Of motion and depth together: what turning the camera leaves of the motion goes with 1 / distance, by one shift of the camera for the whole picture, against the same
+// with the depth put elsewhere: 0 as chance has it, 1 always. A picture's brightness comes near it, so the planes test stays beside it
+struct DepthMotion { bool moved = false; float parallax = 0; float t[3] = {}; bool distance = false; };
+struct Way { float x, y; bool sure; };   // last less now, parts of the screen
+inline float parallax_fit(const std::vector<Way>& m, const std::vector<float>& z, int w, int h, float aspect, float* t, double* turned) {
+    // u = a0 + a1 x + a2 y + x (a6 x + a7 y) + z (t0 - x t2), v = a3 + a4 x + a5 y + y (a6 x + a7 y) + z (t1 - y t2); z: 1 / distance to a scale, the turning takes its zero
+    struct Row { double a[11], b; }; std::vector<Row> r; std::vector<double> weight;
+    double mean = 0, dev = 0; size_t k = 0; for (size_t i = 0; i < z.size(); ++i) if (m[i].sure) { mean += z[i]; ++k; } if (k < 200) return -1; mean /= double(k); for (size_t i = 0; i < z.size(); ++i) if (m[i].sure) dev += (z[i] - mean) * (z[i] - mean); dev = std::sqrt(dev / double(k)); if (dev < 1e-9) return -1;
+    for (int y = 1; y < h - 1; y += 3) for (int x = 1 + y / 3 % 2 * 2; x < w - 1; x += 4) { const size_t i = size_t(y) * w + x; if (!m[i].sure) continue;
+        const double X = 2.0 * x / w - 1, Y = (2.0 * y / h - 1) / aspect, Z = (z[i] - mean) / dev, u = m[i].x, v = m[i].y / aspect;
+        r.push_back({{1, X, Y, 0, 0, 0, X * X, X * Y, Z, 0, -X * Z}, u}); r.push_back({{0, 0, 0, 1, X, Y, X * Y, Y * Y, 0, Z, -Y * Z}, v}); }
+    if (r.size() < 400) return -1;
+    weight.assign(r.size() / 2, 1.0);
+    const auto solve = [&](int n, double* s) {
+        double A[11][12] = {}; for (size_t i = 0; i < r.size(); ++i) { const double q = weight[i / 2]; if (q > 0) for (int a = 0; a < n; ++a) { for (int b = a; b < n; ++b) A[a][b] += q * r[i].a[a] * r[i].a[b]; A[a][11] += q * r[i].a[a] * r[i].b; } }
+        for (int a = 0; a < n; ++a) { A[a][a] *= 1 + 1e-7; A[a][a] += 1e-12; for (int b = 0; b < a; ++b) A[a][b] = A[b][a]; }
+        for (int a = 0; a < n; ++a) { int p = a; for (int b = a + 1; b < n; ++b) if (std::fabs(A[b][a]) > std::fabs(A[p][a])) p = b; std::swap(A[a], A[p]); if (std::fabs(A[a][a]) < 1e-14) return false;
+            for (int b = 0; b < n; ++b) if (b != a) { const double f = A[b][a] / A[a][a]; for (int q = a; q < n; ++q) A[b][q] -= f * A[a][q]; A[b][11] -= f * A[a][11]; } }
+        for (int a = 0; a < 11; ++a) s[a] = a < n ? A[a][11] / A[a][a] : 0; return true; };
+    std::vector<double> e(weight.size()), o; double s[11];
+    const auto left = [&](const double* q) { for (size_t i = 0; i < e.size(); ++i) { e[i] = 0; for (int j = 0; j < 2; ++j) { double d = r[2 * i + j].b; for (int a = 0; a < 11; ++a) d -= q[a] * r[2 * i + j].a[a]; e[i] += d * d; } } };
+    for (int round = 0; round < 3; ++round) {   // what moves by itself, and vectors that are wrong here and there, are left out
+        if (!solve(11, s)) return -1;
+        left(s); o = e; const size_t at = o.size() * 8 / 10; std::nth_element(o.begin(), o.begin() + long(at), o.end()); for (size_t i = 0; i < e.size(); ++i) weight[i] = e[i] <= o[at] ? 1 : 0;
+    }
+    if (!solve(11, s)) return -1;
+    left(s); double full = 0, turn = 0; for (size_t i = 0; i < e.size(); ++i) full += weight[i] * e[i];
+    for (int i = 0; i < 3; ++i) t[i] = float(s[8 + i] / dev);
+    if (!solve(8, s)) return -1;
+    left(s); double n = 0; for (size_t i = 0; i < e.size(); ++i) { turn += weight[i] * e[i]; n += weight[i]; }
+    *turned = std::sqrt(turn / n) / 2;   // what turning alone leaves, parts of the screen's width
+    return float(1 - full / std::max(turn, 1e-18));
+}
+inline DepthMotion score_depth_motion(const std::vector<Cell>& c, const std::vector<Way>& m, int w, int h, float aspect, bool typed) {
+    DepthMotion out; const size_t n = size_t(w) * h; std::vector<float> z(n), y(n);
+    for (int form = 0; form < (typed ? 1 : 2); ++form) {
+        for (size_t i = 0; i < n; ++i) z[i] = form ? 1 / std::max(std::fabs(c[i].depth), 1e-6f) : c[i].depth;
+        float t[3], u[3]; double turned = 0, q; const float fit = parallax_fit(m, z, w, h, aspect, t, &turned); if (fit < 0 || turned < 0.00025) continue;   // under two thirds of a pixel at 2560: a turn, or no motion
+        float chance = 0; int k = 0; for (const auto& [dx, dy] : {std::pair{w / 3, 0}, {w / 2, h / 3}, {0, h / 2}}) {   // the same depth, mirrored and moved
+            for (int Y = 0; Y < h; ++Y) for (int X = 0; X < w; ++X) y[size_t(Y) * w + X] = z[size_t((h - 1 - Y + dy) % h) * w + size_t((w - 1 - X + dx) % w)];
+            if (const float g = parallax_fit(m, y, w, h, aspect, u, &q); g >= 0) { chance += g; ++k; } }
+        if (!k) continue; chance /= float(k); out.moved = true;
+        if (const float s = std::max(0.f, (fit - chance) / std::max(1 - chance, 0.05f)); s >= out.parallax) { out.parallax = s; out.distance = form; std::copy(t, t + 3, out.t); }
     }
     return out;
 }

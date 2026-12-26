@@ -6,6 +6,7 @@
 // --drop: from that frame on the real ones hold noise. --churn: an image made and destroyed every frame. --half: depth and motion at half size.
 // --back FRAME: with --drop, real again from there. --doubt A B: between these half of the motion's blocks are wrong. --pause A B: the camera stands.
 // --load A B: a black picture, the depth cleared, no motion. --mask: the "depth" is one flat value for each thing, its edges the picture's.
+// --speed X: the camera's, 1 the usual; it turns back before it is past the boxes.
 // --shot: the picture as it was last presented, with everything on it, RGBA8.
 #define GLFW_INCLUDE_VULKAN
 #include <GLFW/glfw3.h>
@@ -31,14 +32,15 @@ static float noise(float x, float y, uint32_t s) {   // smooth
 }
 struct Box { V lo, hi; uint32_t id; };
 struct Camera { V at; float yaw; };
-static Camera camera(int f, bool still) { const float t = still ? 0.f : float(f); return {{1.5f * std::sin(t * 0.021f), 1.7f, t * 0.03f}, 0.12f * std::sin(t * 0.017f)}; }
+static float g_speed = 1;   // of the camera
+static Camera camera(int f, bool still) { const float t = still ? 0.f : float(f) * g_speed; return {{1.5f * std::sin(t * 0.021f), 1.7f, 18 - std::fabs(18 - std::fmod(t * 0.03f, 36.f))}, 0.12f * std::sin(t * 0.017f)}; }
 static uint16_t half(float f) { uint32_t x; std::memcpy(&x, &f, 4); const int e = int(x >> 23 & 255) - 112; if (e <= 0) return uint16_t(x >> 16 & 0x8000); return uint16_t((x >> 16 & 0x8000) | uint32_t(e) << 10 | (x >> 13 & 1023)); }
 
 int main(int argc, char** argv) {
     uint32_t W = 1280, H = 800; int frames = 200, shot = 0, flip = 0, drop = 1 << 30, back = 1 << 30, doubt[2] = {}, pause[2] = {}, load[2] = {}; bool clear = false, still = false, real = true, linear = false, churn = false, small = false, mask = false; std::vector<double> caps; auto next = std::chrono::steady_clock::now(); std::string shot_to, depth = "d32", via = "barrier", motion = "uv";
     for (int i = 1; i < argc; ++i) { const std::string a = argv[i];
         if (a == "--size") { W = uint32_t(atoi(argv[++i])); H = uint32_t(atoi(argv[++i])); } else if (a == "--frames") frames = atoi(argv[++i]); else if (a == "--depth") depth = argv[++i]; else if (a == "--via") via = argv[++i]; else if (a == "--motion") motion = argv[++i];
-        else if (a == "--shot") { shot = atoi(argv[++i]); shot_to = argv[++i]; } else if (a == "--flip") flip = atoi(argv[++i]); else if (a == "--drop") drop = atoi(argv[++i]); else if (a == "--back") back = atoi(argv[++i]); else if (a == "--mask") mask = true; else if (a == "--doubt" || a == "--pause" || a == "--load") { int* const to = a == "--doubt" ? doubt : a == "--pause" ? pause : load; to[0] = atoi(argv[++i]); to[1] = atoi(argv[++i]); } else if (a == "--clear") clear = true; else if (a == "--still") still = true; else if (a == "--no-real") real = false; else if (a == "--linear") linear = true; else if (a == "--churn") churn = true; else if (a == "--caps") { std::stringstream l(argv[++i]); for (std::string t; std::getline(l, t, ',');) caps.push_back(atof(t.c_str())); } else if (a == "--half") small = true; else return 2; }
+        else if (a == "--shot") { shot = atoi(argv[++i]); shot_to = argv[++i]; } else if (a == "--flip") flip = atoi(argv[++i]); else if (a == "--drop") drop = atoi(argv[++i]); else if (a == "--back") back = atoi(argv[++i]); else if (a == "--mask") mask = true; else if (a == "--speed") g_speed = float(atof(argv[++i])); else if (a == "--doubt" || a == "--pause" || a == "--load") { int* const to = a == "--doubt" ? doubt : a == "--pause" ? pause : load; to[0] = atoi(argv[++i]); to[1] = atoi(argv[++i]); } else if (a == "--clear") clear = true; else if (a == "--still") still = true; else if (a == "--no-real") real = false; else if (a == "--linear") linear = true; else if (a == "--churn") churn = true; else if (a == "--caps") { std::stringstream l(argv[++i]); for (std::string t; std::getline(l, t, ',');) caps.push_back(atof(t.c_str())); } else if (a == "--half") small = true; else return 2; }
     const uint32_t dw = small ? W / 2 : W, dh = small ? H / 2 : H;
     if (!glfwInit()) return 77;
     glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API); glfwWindowHint(GLFW_DECORATED, 0); glfwWindowHint(GLFW_SCALE_FRAMEBUFFER, 0);

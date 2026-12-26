@@ -1475,3 +1475,28 @@ numbers instead. Nothing is saved. The Performance page has the line `Game data:
 
 Seen in the test window: the real pair is the scene, near end right, with D32, D16 at half size and vectors in pixels; the picture's brightness and random vectors are plainly not. Gone after the
 button is let go. Synchronization validation 0 messages, ctest 46 of 46. Not seen yet: a game, and HDR (the conversion is written, the test window is SDR).
+
+## Game data that holds, step 1.2: does it explain the picture? (2026-12-26, test window only)
+
+**Motion, kept.** The last picture, at half size, is moved by the candidate's vectors and compared with this one, beside the same by our own estimate and by none. The score is the share of places
+that somebody can explain where the candidate does, and as well as ours. The unit and signs come out of it. It decides now; the old test (agreement with our estimate) stays beside it in the log
+as `agrees` until the games have been played, then goes.
+
+| camera | right vectors, old | right vectors, new | wrong ones, new (two images) |
+| --- | --- | --- | --- |
+| x4 | 0.92 | 0.89 | not noted |
+| x10 | 0.72 | 0.86 | not noted |
+| x25 | **0.31** (line 0.55) | **0.82** (line 0.60) | not noted |
+
+In the runs before, whose camera flew out of the scene at speed: right 0.90 to 0.95, wrong 0.02 to 0.28 as wired in, up to 0.41 in the first version.
+
+**Depth and motion together, kept in another form than the brief's.** What turning the camera leaves of the motion must go with 1 / distance, by one shift of the camera for the whole picture
+(`parallax`): right 0.61 to 0.94, the picture's brightness 0.14 to 0.22, noise 0.00. It passes a depth whose edges cannot be told in a fast scene; the planes test stays required beside it.
+
+**Dropped: the last depth moved by the vectors against this one.** The picture's brightness passed it (0.85 to 0.93) as real depth did, and better than real depth in fast scenes (0.34).
+**Not built: which side covers the other.** So which end is near still comes from the bottom of the screen against the top, as before.
+
+Known weak place: an open field with only ground and sky. Its depth has no edges to go by; such a check now counts as doubtful, not as wrong. The camera of `probe_test --speed` had to be kept
+among its boxes for this reason.
+
+`probe.sh` 17 of 17 with a new case `fast` (camera x10), `trust_test` with nine new checks, synchronization validation 0 messages. Not measured yet: a real game, and the cost at a game's frame rate (1.5).

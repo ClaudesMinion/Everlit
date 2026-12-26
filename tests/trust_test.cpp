@@ -1,5 +1,6 @@
 // trust_test: when the image in use is let go (src/layer/probe_score.hpp), without a GPU
 #include "../src/layer/probe_score.hpp"
+#include <cmath>
 #include <cstdio>
 #include <functional>
 using namespace amdnr;
@@ -23,5 +24,20 @@ int main() {
     }
     DepthScore d; is("a flat depth is no failure", d.verdict(true) == U, 0); d.broken = true; is("a depth that is not numbers is", d.verdict(true) == W, 0);
     MotionScore m; is("no vectors, nothing moving: no failure", m.verdict() == U, 0); m.moving = true; is("no vectors while the picture moves is", m.verdict() == W, 0);
+    // does it explain the picture (step 1.2)
+    const int w = 96, h = 54; const auto grid = [&](float theirs, float ours, float still) { std::vector<Cell> c(size_t(w) * h); for (Cell& x : c) { x = {}; x.vx = 0.01f; x.still = still; x.ours = ours; for (float& b : x.by) b = 9; x.by[6] = theirs; } return c; };
+    Explained e = score_explained(grid(.01f, .01f, .1f), w, h); is("explains it as well as we do: right, in its own way", e.verdict() == P && e.unit == 1 && e.flip == 2, e.score);
+    e = score_explained(grid(.01f, .2f, .1f), w, h); is("explains it where our own estimate fails: right", e.verdict() == P, e.score);
+    e = score_explained(grid(.09f, .01f, .1f), w, h); is("we explain it and it does not: wrong", e.verdict() == W, e.score);
+    e = score_explained(grid(.2f, .2f, .1f), w, h); is("nobody can explain it: nothing to tell by", e.verdict() == U, e.score);
+    e = score_explained(grid(.0f, .0f, .001f), w, h); is("a still picture: nothing to tell by", e.verdict() == U, e.score);
+    auto n = grid(.01f, .01f, .1f); n[size_t(w) * 20 + 20].vx = NAN; is("vectors that are not numbers: wrong", score_explained(n, w, h).verdict() == W, 0);
+    // motion that goes with the depth: a camera sliding past planes at several distances
+    std::vector<Way> way(size_t(w) * h); auto c = grid(0, 0, 0); std::vector<Cell> o = c;
+    for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) { const size_t i = size_t(y) * w + x; const float z = .05f + .1f * float((x / 12 * 7 + y / 9 * 3) % 8); c[i].depth = z; way[i] = {.01f * z + .002f, .001f, true}; o[i].depth = .05f + .1f * float((x / 7 * 5 + y / 11 * 3) % 8); }
+    const float a_ = float(w) / float(h); DepthMotion q = score_depth_motion(c, way, w, h, a_, true); is("the depth the picture moves by", q.moved && q.parallax > .9f, q.parallax);
+    q = score_depth_motion(o, way, w, h, a_, true); is("another depth", q.parallax < kParallaxLine, q.parallax);
+    for (Way& x : way) x = {.004f, 0, true};
+    is("a turn of the camera says nothing", !score_depth_motion(c, way, w, h, a_, true).moved, 0);
     return bad != 0;
 }
