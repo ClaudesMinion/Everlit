@@ -10,6 +10,9 @@ upstream's sources plus patches/rdna3-8060s.patch. Every change keeps the output
   NR_FIXP_LEAN     fixed attention: no K products, norm, scaling, rounding or store (nothing reads them)
   NR_STREAM_MLP=0, NR_QK_TOGETHER, NR_WAVE_UNIFORM, NR_PIPE, NR_ATTN_BPF, NR_ACT_PAT
                    order of the same operations, chosen by timing on this GPU
+  NR_MLP_STREAM, NR_PV_STREAM, NR_EXPAND_GROUP
+                   the MLP's second product follows each piece of its first, and P.V each query tile: same operations, same
+                   order into every sum, far fewer registers
   NR_QUANT_FMA, NR_QUANT_MIXLO, NR_QUANT_UNIT, NR_FIXP_ROT
                    the e4m3 rounding and the fixed table's pair swap in fewer instructions
 """
@@ -22,14 +25,15 @@ UP = ROOT / "upstream"
 SRC = UP / "linux/shaders/rdna3"
 Q = ["NR_QUANT_FMA=3", "NR_QUANT_MIXLO=1", "NR_QUANT_UNIT=1"]
 W = ["NR_WAVE_UNIFORM=1"]
+P = ["NR_MLP_STREAM=1", "NR_PV_STREAM=1", "NR_EXPAND_GROUP=2"]
 C32 = Q + W + ["NR_ACT_PAT=0", "-NR_STREAM_MLP"]
 TUNED = {
     **{k: C32 + ["NR_FIXP_LEAN=1", "NR_FIXP_ROT=1"] for k in
        ("fswinimagepreds32nh", "fswinimagepost32", "fswinfusedup32", "fswin32nhd")},
     **{k: C32 for k in ("fswin32nh", "fswindsp32nh")},
-    # NR_MLP_STREAM=1 lowers these six's median further but not the mean, and makes 1 frame in 5 over 2 ms late: keep it off
-    **{k: Q + ["NR_QK_TOGETHER=0"] for k in ("fswinpds64", "fswinpup64")},
-    **{k: Q for k in ("fswinpds128", "fswinpup128", "fswinpds256", "fswinpup256")},
+    # P: less alive at once in the persistent kernels, so no register is spilled to memory (104 to 112 were)
+    **{k: Q + P + ["NR_QK_TOGETHER=0", "-NR_EXPAND_KLOOP"] for k in ("fswinpds64", "fswinpup64")},
+    **{k: Q + P for k in ("fswinpds128", "fswinpup128", "fswinpds256", "fswinpup256")},
     **{k: Q + W for k in ("gemmproj4s", "gemmvact4c", "gemmprojc", "gemmvact4", "gemmprojt")},
     "gemmvqkvnorms4": Q + W + ["NR_PIPE=1"],
     "gemmprojs": Q + W + ["NR_PIPE=2"],

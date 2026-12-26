@@ -1,4 +1,4 @@
-diff --color -ru linux/shaders/rdna3/attn.comp ../shaders/rdna3/attn.comp
+diff --color -ru a/attn.comp b/attn.comp
 --- a/attn.comp
 +++ b/attn.comp
 @@ -1541,7 +1541,7 @@
@@ -10,7 +10,7 @@ diff --color -ru linux/shaders/rdna3/attn.comp ../shaders/rdna3/attn.comp
                                                                 NR_F16(lg[n][c + 1] * inv)));
                      const f16vec2 other = unpackFloat2x16(subgroupShuffleXor(packFloat2x16(mine), 16u));
                      const f16vec2 even = upper ? other : mine;   // rows 2c, 2c+2
-diff --color -ru linux/shaders/rdna3/fswin_t.comp ../shaders/rdna3/fswin_t.comp
+diff --color -ru a/fswin_t.comp b/fswin_t.comp
 --- a/fswin_t.comp
 +++ b/fswin_t.comp
 @@ -1130,28 +1130,28 @@
@@ -48,7 +48,7 @@ diff --color -ru linux/shaders/rdna3/fswin_t.comp ../shaders/rdna3/fswin_t.comp
  #endif
  }
  #endif
-diff --color -ru linux/shaders/rdna3/include/coopmm.glsl ../shaders/rdna3/include/coopmm.glsl
+diff --color -ru a/include/coopmm.glsl b/include/coopmm.glsl
 --- a/include/coopmm.glsl
 +++ b/include/coopmm.glsl
 @@ -252,8 +252,30 @@
@@ -82,7 +82,7 @@ diff --color -ru linux/shaders/rdna3/include/coopmm.glsl ../shaders/rdna3/includ
  #define NR_HAVE_QUANT_PAIR32 1
  #define NR_QUANT_PAIRED (NR_ACC_F16 == 0)
  
-diff --color -ru linux/shaders/rdna3/include/e4m3_emul.glsl ../shaders/rdna3/include/e4m3_emul.glsl
+diff --color -ru a/include/e4m3_emul.glsl b/include/e4m3_emul.glsl
 --- a/include/e4m3_emul.glsl
 +++ b/include/e4m3_emul.glsl
 @@ -42,10 +42,27 @@
@@ -161,20 +161,27 @@ diff --color -ru linux/shaders/rdna3/include/e4m3_emul.glsl ../shaders/rdna3/inc
 +    return nr_e4m3_round_pair(c);
 +#endif
 +}
-diff --color -ru linux/shaders/rdna3/include/fswin_body.glsl ../shaders/rdna3/include/fswin_body.glsl
+diff --color -ru a/include/fswin_body.glsl b/include/fswin_body.glsl
 --- a/include/fswin_body.glsl
 +++ b/include/fswin_body.glsl
-@@ -1,3 +1,9 @@
+@@ -1,3 +1,16 @@
 +#ifndef NR_FIXP_ROT
 +#define NR_FIXP_ROT 0
 +#endif
 +#ifndef NR_FIXP_LEAN
 +#define NR_FIXP_LEAN 0
 +#endif
++// 1: each query tile's P.V products follow its probabilities at once (persistent head-split kernels with V in registers).
++#ifndef NR_PV_STREAM
++#define NR_PV_STREAM 0
++#endif
++#if NR_PV_STREAM && !(NR_PERSIST && NR_HWAVES && NR_V_SWAP && !NR_EXP_NOHI_HEAD && !NR_VOMERGE && NR_ACC_F16 == 0)
++#error "NR_PV_STREAM: persistent head-split bodies with V in registers and f32 accumulators"
++#endif
  // Fitted networks use a fixed probability table and a merged V/output projection.
  #ifndef NR_VOMERGE
  #define NR_VOMERGE 0
-@@ -892,7 +898,7 @@
+@@ -892,7 +905,7 @@
                  }
  #elif NR_ACT_F32
                  for (int c = 0; c < 8; c += 2) {
@@ -183,7 +190,7 @@ diff --color -ru linux/shaders/rdna3/include/fswin_body.glsl ../shaders/rdna3/in
                          NR_ACTP(a[p][m][c], c), NR_ACTP_B(a[p][m][c + 1], c + 1)));
                      NR_OPPUT(eqg[m][NR_EQ_IDX(h,p)], c, qp)
                  }
-@@ -959,7 +965,7 @@
+@@ -959,7 +972,7 @@
                  // Same trade as the heads==1 expand: f32 throughout, one
                  // conversion, a different rounding. See nr_quant_pair32.
                  for (int c = 0; c < 8; c += 2) {
@@ -192,7 +199,7 @@ diff --color -ru linux/shaders/rdna3/include/fswin_body.glsl ../shaders/rdna3/in
                          NR_ACTP(a[m][c], c), NR_ACTP_B(a[m][c + 1], c + 1)));
                      NR_OPPUT(eqg[m][h], c, qp)
                  }
-@@ -1154,7 +1160,7 @@
+@@ -1154,7 +1167,7 @@
              // FMA chain and rounds like one, so this changes the image. See
              // nr_quant_pair32 for why the hop costs what it does.
              for (int c = 0; c < 8; c += 2) {
@@ -201,7 +208,7 @@ diff --color -ru linux/shaders/rdna3/include/fswin_body.glsl ../shaders/rdna3/in
                      NR_ACTP(a[m][c], c), NR_ACTP_B(a[m][c + 1], c + 1)));
                  NR_OPPUT(NR_EQ(m,h), c, qp)
              }
-@@ -1355,7 +1361,7 @@
+@@ -1355,7 +1368,7 @@
  #else
              const float x=float(NR_OPK(NR_XB(m,n),c));
  #endif
@@ -210,7 +217,7 @@ diff --color -ru linux/shaders/rdna3/include/fswin_body.glsl ../shaders/rdna3/in
          }
  #endif
  #endif
-@@ -2133,7 +2139,9 @@
+@@ -2133,7 +2146,9 @@
                  // K wants [token][dim]: store ColumnMajor, the accumulator
                  // being [dim][token]. V wants [dim][token], which is the
                  // accumulator's own orientation - a plain RowMajor store.
@@ -221,16 +228,63 @@ diff --color -ru linux/shaders/rdna3/include/fswin_body.glsl ../shaders/rdna3/in
  #if NR_KV_LDS_SWAP
                  // The same store component by component, with the dims of the odd tokens (the
                  // rows the upper lane half reads as the logits' A operand) pair-swapped, so K
-@@ -2314,7 +2322,7 @@
+@@ -2235,7 +2250,12 @@
+ #undef NR_EXPB
+         }
+ #else
++#if NR_PV_STREAM
++#define NR_PB(m, j) pb1[j]
++#else
++#define NR_PB(m, j) pb[m][j]
+         NR_OPB pb[NR_MF][NR_JF];
++#endif
+ #ifdef NR_DIAG_BIAS_ONCE
+         // diagnostic (wrong picture): one bias fragment loaded per window
+         // and used for all sixteen blocks - bounds what the bias loads cost.
+@@ -2245,6 +2265,9 @@
+ #endif
+         for (int m = 0; m < NR_MF; ++m) NR_MGA(m) {
+             f16vec2 pq2[NR_JF][4];
++#if NR_PV_STREAM
++            NR_OPB pb1[NR_JF];
++#endif
+             NR_ACCF lg[NR_JF];
+ #if NR_BIAS_SEED
+             for (int j = 0; j < NR_JF; ++j) lg[j] = nr_swin_bias_seed(uint(hh),uint(m),uint(j),tok0);
+@@ -2314,9 +2337,30 @@
                      // split).
                      // On an FP8 part NR_PROB_BOUNDED took the bare convert, which for these bounded
                      // probabilities is the same rounding; here it is the quantiser either way.
 -                    fe4m3vec2 q = nr_quant_pair(NR_N2_P(x, y));
+-                    NR_OPPUT(pb[m][j], 2 * c, q)
 +                    fe4m3vec2 q = nr_quant_pair_unit(NR_N2_P(x, y));
-                     NR_OPPUT(pb[m][j], 2 * c, q)
++                    NR_OPPUT(NR_PB(m, j), 2 * c, q)
++                }
++#if NR_PV_STREAM
++            // This query tile's P.V at once: the same products in the same j order into each accumulator, and
++            // only one tile's probabilities (32 registers of 128) are ever live beside Q, K and V.
++            {
++                NR_ACCF ctx[NR_DF];
++                for (int e = 0; e < NR_DF; ++e) ctx[e] = NR_ACCZERO;
++                for (int j = 0; j < NR_JF; ++j) for (int e = 0; e < NR_DF; ++e) {
++                    NR_PV_OPA vf = vreg[e][j];
++                    NR_MMA(ctx[e], vf, NR_PB(m, j));
                  }
++                for (int e = 0; e < NR_DF; ++e) {
++                    NR_STAGE_FRAG out_context;
++                    for (int c = 0; c < 8; c += 2) {
++                        NR_QPAIR_T qp = NR_QP_CTX(NR_N2_CTX(ctx[e][c], ctx[e][c + 1]));
++                        out_context[c] = qp.x; out_context[c + 1] = qp.y;
++                    }
++                    NR_STORE_ACC_COL(out_context, lds_y, NR_LXB_
++                                     uint(m * NR_CF + hh * NR_DF + e) * 256u, 16u);
++                }
++            }
++#endif
          }
-@@ -2461,7 +2469,7 @@
+ #endif
+ #else
+@@ -2461,7 +2505,7 @@
  #else
                  float x=float(pq2[m][j][c].x)*inv;
                  float y=float(pq2[m][j][c].y)*inv;
@@ -239,7 +293,7 @@ diff --color -ru linux/shaders/rdna3/include/fswin_body.glsl ../shaders/rdna3/in
  #endif
                  NR_OPPUT(pb[m][j], 2 * c, q)
  #else
-@@ -2515,10 +2523,19 @@
+@@ -2515,13 +2559,23 @@
  #if NR_KV_LDS_SWAP
              // V's odd rows use swapped key pairs; the upper lane's P operand
              // must use the same key order, as the softmax-built operand does.
@@ -258,8 +312,13 @@ diff --color -ru linux/shaders/rdna3/include/fswin_body.glsl ../shaders/rdna3/in
 +#endif
          }
  #endif
- #if !(NR_HWAVES && NR_EXP_NOHI_HEAD)
-@@ -2783,7 +2800,7 @@
+-#if !(NR_HWAVES && NR_EXP_NOHI_HEAD)
++#undef NR_PB
++#if !(NR_HWAVES && NR_EXP_NOHI_HEAD) && !NR_PV_STREAM
+         // ctx^T = V^T . P^T; this head's output occupies channel fragments
+         // [hh*NR_DF, (hh+1)*NR_DF) of the concatenated C rows.
+         for (int e = 0; e < NR_DF; ++e) {
+@@ -2783,7 +2837,7 @@
          }
  #else
          for(int m=0;m<NR_MF;++m) for(int c=0;c<8;++c)
@@ -268,7 +327,7 @@ diff --color -ru linux/shaders/rdna3/include/fswin_body.glsl ../shaders/rdna3/in
  #endif
  #endif
  #if NR_VOMERGE
-diff --color -ru linux/shaders/rdna3/include/fswin_hw_attn.glsl ../shaders/rdna3/include/fswin_hw_attn.glsl
+diff --color -ru a/include/fswin_hw_attn.glsl b/include/fswin_hw_attn.glsl
 --- a/include/fswin_hw_attn.glsl
 +++ b/include/fswin_hw_attn.glsl
 @@ -78,7 +78,7 @@

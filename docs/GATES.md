@@ -1059,3 +1059,44 @@ The estimate of 22 December that the full-resolution blocks sit four times above
 
 Kept: nothing. No source has been rewritten yet; settings have nothing left to give, as on 22 December. Next by the map: `fswinpds64` (least of its time is matrix work, 104
 spilled registers) and the ViT, before the full-resolution blocks the brief puts first.
+
+## Kernel project, session 2: the persistent Swin kernels (2026-12-25)
+
+Started on `fswinpds64`; its source is shared, so the other five got the same change. Mains, performance profile, GPU idle.
+
+**Where the time went.** Clock marks at each stage (upstream's `NR_PROF` hook) and the instruction count: matrix and helper instructions together explain about 0.46 of
+its 0.86 ms, the rest is stalls. Waiting at barriers is about 1 % each, and the number of workgroups (160 to 1024) changes nothing. What did it was registers: 104 to 112
+spilled to memory in each of the six.
+
+| 1344x832, median of 3 interleaved rounds, a barrier after each dispatch | before | after | |
+|---|---|---|---|
+| fswinpds64 | 0.864 ms | 0.680 | **-21.3 %** |
+| fswinpup64 | 0.649 | 0.552 | -14.9 % |
+| fswinpds128 | 0.613 | 0.532 | -13.2 % |
+| fswinpup128 | 0.515 | 0.473 | -8.2 % |
+| fswinpds256 | 0.477 | 0.431 | -9.6 % |
+| fswinpup256 | 0.548 | 0.473 | -13.7 % |
+| Whole network | 9.76 | 9.26 | **-5.1 %** |
+
+Frame by frame through the runtime, as in a game (kernels overlap; two runs of 350 frames each, median):
+
+| | before | after | | slowest 5 % start at, before / after |
+|---|---|---|---|---|
+| 1344x832 | 10.20 ms | 9.83 | -3.7 % | 10.50 / 10.10 ms |
+| 832x528 | 5.27 | 5.02 | -4.8 % | 5.37 / 5.30 |
+| 1440x810 | 11.16 | 10.71 | -4.0 % | 11.44 / 11.02 |
+
+Kept, each with the same bytes in all 106 values and the picture (1344x832, 1088x672, 832x528); steps on `fswinpds64`:
+
+| | so far | |
+|---|---|---|
+| NR_MLP_STREAM=1 | -16 % | upstream's. Rejected on 22 December for frames over 2 ms late, 1 in 5; not seen again at any of the three sizes |
+| NR_PV_STREAM=1 (new, `patches/rdna3-8060s.patch`) | -19 % | P.V follows each query tile's probabilities at once: same products, same order into each sum, 32 live registers for 128 |
+| NR_EXPAND_GROUP=2 for 4 | -20 % | no spill left |
+| without NR_EXPAND_KLOOP, the two C=64 kernels | -21 % | the loop can be unrolled now that there is room |
+
+Dropped: both rows of each projection in one pass (+0.1 %, noise), other loops kept rolled (-1.8 to +2.3 % alone, nothing on top), NR_EXP_NOHI_HEAD (+2 % slower),
+NR_ACT_PAT=0 and NR_QK_TOGETHER=1 on top (within noise). Left alone: the position bias, at most 2.3 % of `fswinpds64` and it needs another layout from the host.
+
+The finished 1920x1080 picture through the library (`tests/tuned_check.py`): identical at all six presets. Median, before and after: Native 18.63 / 17.68 ms,
+High 13.02 / 12.34, Balanced 10.85 / 10.37, Fast 7.38 / 7.03, Faster 5.85 / 5.54, Fastest 3.71 / 3.53. Not installed and not yet played. Next by the map: the ViT.
