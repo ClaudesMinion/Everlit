@@ -17,6 +17,10 @@ its desktop app turns it on in every Steam and Proton game. It has its own in-ga
 
 *The Witcher 3, a 1920×1080 capture enlarged to 2560×1600. Right: this project at its default settings.*
 
+![Red Dead Redemption with NR off and on](docs/images/rdr.jpg)
+
+*Red Dead Redemption, Cinematic style.*
+
 ![Assassin's Creed Black Flag Resynced with NR off and on](docs/images/black-flag.jpg)
 
 *Assassin's Creed Black Flag Resynced, Standard style.*
@@ -25,7 +29,7 @@ its desktop app turns it on in every Steam and Proton game. It has its own in-ga
 
 *Gears of War: E-Day, Standard style. Dark games with modern lighting change much less: a little more contrast on skin and metal.*
 
-*These two are the owner's own screenshots at 2560×1600, NR off, run through this project at Performance the way it works in HDR10, then shown here in SDR.
+*These three are the owner's own screenshots at 2560×1600, NR off, run through this project at Performance the way it works in HDR10, then shown here in SDR.
 Cut out at full size.*
 
 ## New: custom 8060S RDNA 3.5 NR kernels
@@ -186,15 +190,15 @@ Native with Foveated off takes 21.1 ms in HDR10 at 1/2.
 Bold: the default settings. At 1920×1200, where Performance is 832×528, they took 3.0 ms in SDR with the version before this one (All 5.3 ms, 1/3 2.6 ms). A still test picture on mains power; a game that
 fills the GPU itself can make them longer.
 
-How much of Native's change each size reproduces in 13 still pictures from two games at 2560×1600, SDR, Standard style, with the whole network run every frame:
+How much of Native's change each size reproduces in 23 still pictures from three games at 2560×1600, SDR, Standard style, with the whole network run every frame:
 
-| Quality | Gears of War: E-Day (5) | Black Flag Resynced (8) |
-|---|---|---|
-| Native, Foveated | 84 % | 87 % |
-| Quality | 80 % | 84 % |
-| Balanced | 76 % | 79 % |
-| Performance (the default) | 59 % | 68 % |
-| Ultra Performance | 32 % | 57 % |
+| Quality | Red Dead Redemption (10) | Gears of War: E-Day (5) | Black Flag Resynced (8) |
+|---|---|---|---|
+| Native, Foveated | 89 % | 84 % | 87 % |
+| Quality | 85 % | 80 % | 84 % |
+| Balanced | 78 % | 76 % | 79 % |
+| Performance (the default) | 64 % | 59 % | 68 % |
+| Ultra Performance | 51 % | 32 % | 57 % |
 
 Native is not 100 % because Foveated is on.
 
@@ -209,7 +213,7 @@ as CIE76 (about 2.3 is just noticeable side by side):
 | Performance (then 832×528) | 1.5 | 17 % | 1.8 % |
 | Ultra Performance | 1.8 | 24 % | 3.8 % |
 
-What 1/2 gives up in play, measured with an earlier version at 1088×672 in one scene (walking past a wall) against Native running every
+What 1/2 gives up in play, measured with an earlier version at 1088×672 in one scene (walking past a wall in Red Dead Redemption) against Native running every
 frame without smoothing: fine detail in the whole picture is about 98 %, where the game with NR off has 86 %. Of the lasting
 fine detail the network itself adds, about half is kept, and its overall change of light and colour matches Native 81 %.
 In motion that is hard to see; in still screenshots it can be noticed.
@@ -346,7 +350,7 @@ Tests: `cmake --build build && ctest --test-dir build` (needs the GPU and the we
 The network's engine and shaders are [DLSSNR-RDNA3](https://github.com/saaaaaaaaaaaaaaaaaas/DLSSNR-RDNA3) by mochizuki0323 (MIT), fetched at
 `v0.1.1-z1e.5` and patched at build time. The menu is [Dear ImGui](https://github.com/ocornut/imgui) (MIT) with the Roboto font.
 See [`THIRD_PARTY.md`](THIRD_PARTY.md). DLSS and the network's weights are NVIDIA's; the game pictures belong to their owners,
-CD PROJEKT RED, Crystal Dynamics, Microsoft and Ubisoft.
+CD PROJEKT RED, Crystal Dynamics, Microsoft, Rockstar Games and Ubisoft.
 
 Written with [Claude Code](https://claude.com/claude-code).
 
