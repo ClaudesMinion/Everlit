@@ -1568,3 +1568,44 @@ A clip of the test window at 1920x1200: 274 MB, 90 of 90 frames with both, 0 val
 `clip_test <folder>` replays one through the library: how much of what moved the vectors explain (89 to 90 % in the test window), then 1/2, 1/3 and 1/4 without game data, with Edge guard, Game motion and both,
 against the network run on every frame, everywhere and at steps in depth, and flicker along the game's motion. About 10 s for a whole clip. Not in it yet: the probe's own checks, Protect HUD, Sky and Distance.
 New in ctest: `game_data_clip` (recorded, then replayed). ctest 47 of 47.
+
+## 1/3 and 1/4 without game data, Part 2b (2026-12-26, measured only; nothing built)
+
+**The five recorded clips** (30 to 40 fps, 2560x1600 as HDR10, 22 frames each, Steady on, one busy stretch a clip). Codes of 1023; error against the network on every frame at the same size:
+
+| | everywhere | still | moving edges | uncovered | flicker | match with Native |
+| --- | --- | --- | --- | --- | --- | --- |
+| Performance, every frame | 0 | 0 | 0 | 0 | 0.59 | |
+| Performance 1/2 | 1.41 | 1.38 | 1.06 | 3.51 | 0.64 | 41.7 % |
+| Performance 1/3 | 1.86 | 1.72 | 1.43 | 4.13 | 0.70 | 39.6 % |
+| Performance 1/4 | 2.16 | 2.03 | 1.71 | 4.49 | 0.77 | 38.6 % |
+| Balanced 1/2 | | | | | 0.57 | 58.2 % |
+| Balanced 1/3 | | | | | 0.67 | 55.8 % |
+| Balanced 1/4 | | | | | 0.78 | 53.0 % |
+
+**`guide_test`'s scene, the same path at every rate** (1280x800). Error at moving edges, and flicker, against the mark, 1/2 at 60 fps:
+
+| | 60 fps | 90 | 120 | 165 |
+| --- | --- | --- | --- | --- |
+| normal camera, 1/2 | mark | -5 %, -9 % | -5 %, -15 % | -7 %, -21 % |
+| 1/3 | +6 %, 0 % | **0 %, -11 %** | -2 %, -17 % | -6 %, -24 % |
+| 1/4 | +15 %, +8 % | +4 %, -9 % | **0 %, -16 %** | -3 %, -23 % |
+| camera twice as fast, 1/2 | mark | -5 %, -18 % | -8 %, -26 % | -10 %, -32 % |
+| 1/3 | +12 %, +37 % | +3 %, -8 % | **-3 %, -23 %** | -6 %, -33 % |
+| 1/4 | +19 %, +61 % | +12 %, +12 % | +5 %, -14 % | **-1 %, -29 %** |
+
+So 1/3 is no worse than 1/2 at 60 fps from 90 fps, 120 with a fast camera; 1/4 from 120, 165 with a fast camera. At 30 fps (1920x1200, another path) both are clearly worse than 1/2.
+
+**The same GPU time at 120 fps** (2560x1600, SDR, mains, performance profile), against Native on every frame:
+
+| | GPU | error | edges | flicker |
+| --- | --- | --- | --- | --- |
+| Performance 1/2 | 3.08 ms | 1.805 | 3.809 | 0.142 |
+| Performance 1/4 | 2.00 ms | 1.836 | 3.866 | 0.142 |
+| **Balanced 1/4** | 3.38 ms | 1.458 | 3.245 | 0.116 |
+| Balanced 1/3 | 4.12 ms | 1.441 | 3.191 | 0.111 |
+| Quality 1/4 | 4.48 ms | 1.452 | 3.336 | 0.136 |
+
+Balanced 1/4 is 0.30 ms over Performance 1/2, so it misses the 0.2 ms allowed by 0.1; no preset at 1/3 or 1/4 lies inside it. For that it has 19 % less error, 15 % less at edges and 18 % less flicker.
+At the clips' 30 to 40 fps it matches Native 11 points better, with 22 % more flicker. Recommendation: keep 1/4, for 120 fps and up. The owner decides.
+`guide_test` now prints flicker along the true motion and the mean GPU time.
