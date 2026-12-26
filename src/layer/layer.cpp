@@ -641,6 +641,10 @@ bool process(Device& d, Swapchain& s, uint32_t index, VkQueue q, uint32_t family
             const auto t = std::chrono::steady_clock::now();
             const float dt = d.last.time_since_epoch().count() ? std::chrono::duration<float>(t - d.last).count() : 0.016f; d.last = t;
             InputFrame in; input().poll(s.surface, in);
+            if (d.probe && Probe::on()) {   // a clip for the bench (probe.hpp)
+                static const int key = [] { const char* e = own_env("GAME_DATA_CLIP_KEY"); const int k = e ? key_code(e) : 0; return k ? k : key_code("F9"); }();
+                for (const auto& [code, down] : in.keys) if (down && code == key) d.probe->clip();
+            }
             MenuInfo i; i.extent = s.extent; i.space = space; i.signal = s.space; i.hdr = pq || scrgb; i.running = run; i.building = d.busy; i.limit_fps = float(d.limit_now()); i.by_fg = d.fg_auto(); i.refresh = d.refresh; i.expanding = s.expand; if (told) { i.desk_peak = desk.peak; i.desk_white = desk.white; i.peak = lights().peak; i.paper_white = lights().white; } i.hdr_offered = s.hdr_offered && !d.expand_failed;
             { const Pacer::Stats p = d.pacer.stats(); i.work_ms = p.work_ms; i.gpu_busy = p.busy; i.missed = p.missed; }
             if (d.probe && Probe::on()) { const Probe::Status t = d.probe->status(); i.game_data = true; i.depth = t.depth; i.motion = t.motion; i.data_word = t.word; i.data_decided = t.decided; i.carried = d.settings.spread > 1 || d.settings.steady || d.settings.sharpen > 0; }
@@ -668,6 +672,7 @@ bool process(Device& d, Swapchain& s, uint32_t index, VkQueue q, uint32_t family
     VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO}; bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     d.BeginCommandBuffer(x.cmd, &bi);
     if (probing) d.probe->picture(x.cmd, s.expand ? s.pictures.all[index].image : x.image, s.expand ? s.game_format : s.format, s.extent, q, family, x.fence);
+    if (probing) d.probe->record(x.cmd, s.expand ? s.pictures.all[index].image : x.image, s.expand ? s.game_format : s.format, s.expand ? 0 : pq ? 2 : scrgb ? 3 : 0, q, family, x.fence);
     VkImageLayout at = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
     const auto to = [&](VkImageLayout l) { barrier(d, x.cmd, x.image, at, l); at = l; };
     if (s.expand) {

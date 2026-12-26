@@ -1557,3 +1557,14 @@ tell nothing. And with two motion images in turn the picture before was never ke
 The new tests cost more than the old ones and ran on every frame; twenty a second still make over 3000 in the three minutes a verdict takes at least. A known image is not put through the old
 test, and the test of depth and motion together is left out while its edges speak for it. The window's own frame time is the same in all three (10.0 ms, held by its limit; p99 11.4 to 13.8 ms
 without a trend). **Still to be measured:** a game's frame time with the probe off, learning and knowing (GTA 6, which its processor holds back).
+
+## Clips of real game data, Part 4 (2026-12-26, the tool; no game recorded yet)
+
+`EVERLIT_GAME_DATA_CLIP=<folder>`: on F9 (`EVERLIT_GAME_DATA_CLIP_KEY`) the next 90 frames in a row of the picture as the game left it, the depth and motion in use and the frame times, at no more than half
+the screen's size, never a mixture of two values. A thread of its own writes them and packs them after the last one. zstd is asked for only then, so the layer needs no library a game's container may lack; without
+it the clip stays unpacked. It takes about 0.5 GB of memory while it runs. The Performance page says `recording a clip`. It needs a known image: a game that is still learning gives none.
+A clip of the test window at 1920x1200: 274 MB, 90 of 90 frames with both, 0 validation messages.
+
+`clip_test <folder>` replays one through the library: how much of what moved the vectors explain (89 to 90 % in the test window), then 1/2, 1/3 and 1/4 without game data, with Edge guard, Game motion and both,
+against the network run on every frame, everywhere and at steps in depth, and flicker along the game's motion. About 10 s for a whole clip. Not in it yet: the probe's own checks, Protect HUD, Sky and Distance.
+New in ctest: `game_data_clip` (recorded, then replayed). ctest 47 of 47.

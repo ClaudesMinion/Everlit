@@ -31,6 +31,9 @@ public:
     void give_back(VkCommandBuffer cmd);
     // Both as pictures over the lower half of `to` (in TRANSFER_DST): depth left, near bright; motion right, its way the colour, its speed the
     // brightness. space: ui.frag's SPACE. The locked ones, or those EVERLIT_SHOW_GAME_DATA=#12,#31 names by the log's number
+    // EVERLIT_GAME_DATA_CLIP=<folder>: clip() asks for the next 90 frames of picture, depth and motion, record() takes each, after picture()
+    bool clip();
+    void record(VkCommandBuffer cmd, VkImage image, VkFormat format, int space, VkQueue q, uint32_t family, VkFence fence);
     static bool shows();             // EVERLIT_SHOW_GAME_DATA
     void show(VkCommandBuffer cmd, VkImage to, VkExtent2D size, int space, VkQueue q, uint32_t family, VkFence fence);
     struct Status { bool depth = false, motion = false; float motion_used = 0; const char* word = "none"; bool decided = false; };   // decided: there is a verdict, if only that there is none

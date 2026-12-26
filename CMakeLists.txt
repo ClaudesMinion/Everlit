@@ -237,7 +237,7 @@ add_library(amdnr_layer SHARED $<TARGET_OBJECTS:amdnr_vk_code> src/layer/layer.c
 target_include_directories(amdnr_layer PRIVATE ${UPSTREAM}/toolchain/Vulkan-Headers/include ${GEN} ${IMGUI} ${IMGUI}/backends)
 target_compile_definitions(amdnr_layer PRIVATE VK_USE_PLATFORM_WAYLAND_KHR VK_USE_PLATFORM_XCB_KHR IMGUI_IMPL_VULKAN_NO_PROTOTYPES IMGUI_DISABLE_OBSOLETE_FUNCTIONS IMGUI_DISABLE_DEMO_WINDOWS)
 target_include_directories(amdnr_layer PRIVATE ${CMAKE_SOURCE_DIR}/include)
-target_link_libraries(amdnr_layer PRIVATE nr_upstream_core_int4 PkgConfig::XCB PkgConfig::WAYLAND Threads::Threads)
+target_link_libraries(amdnr_layer PRIVATE nr_upstream_core_int4 PkgConfig::XCB PkgConfig::WAYLAND Threads::Threads ${CMAKE_DL_LIBS})
 set_target_properties(amdnr_layer PROPERTIES OUTPUT_NAME VkLayer_everlit CXX_VISIBILITY_PRESET hidden C_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON
                       BUILD_RPATH_USE_ORIGIN ON INSTALL_RPATH "$ORIGIN")
 # -Bsymbolic: a game with its own ImGui keeps to its own, and so do we
@@ -307,6 +307,13 @@ add_executable(guide_test tests/guide_test.cpp)
 target_include_directories(guide_test PRIVATE ${UPSTREAM}/toolchain/Vulkan-Headers/include ${UPSTREAM}/linux/src/core)
 target_compile_options(guide_test PRIVATE ${NR_RDNA3_DEFINES} -DNR_INT4=1)
 target_link_libraries(guide_test PRIVATE amdnr_vk Vulkan::Vulkan Threads::Threads)
+pkg_check_modules(ZSTD IMPORTED_TARGET libzstd)   # only for this test: the layer asks for it when a clip is made
+if(ZSTD_FOUND)
+  add_executable(clip_test tests/clip_test.cpp)
+  target_include_directories(clip_test PRIVATE ${UPSTREAM}/toolchain/Vulkan-Headers/include ${UPSTREAM}/linux/src/core)
+  target_compile_options(clip_test PRIVATE ${NR_RDNA3_DEFINES} -DNR_INT4=1)
+  target_link_libraries(clip_test PRIVATE amdnr_vk Vulkan::Vulkan PkgConfig::ZSTD)
+endif()
 
 add_executable(hdr_test tests/hdr_test.cpp)
 target_include_directories(hdr_test PRIVATE ${UPSTREAM}/toolchain/Vulkan-Headers/include ${UPSTREAM}/linux/src/core)
@@ -339,6 +346,10 @@ add_test(NAME auto_hdr COMMAND bash ${CMAKE_SOURCE_DIR}/tests/auto_hdr.sh ${CMAK
 set_tests_properties(auto_hdr PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120 RUN_SERIAL ON)
 add_executable(trust_test tests/trust_test.cpp)
 add_test(NAME game_data_trust COMMAND trust_test)
+if(ZSTD_FOUND)
+  add_test(NAME game_data_clip COMMAND bash ${CMAKE_SOURCE_DIR}/tests/clip.sh ${CMAKE_BINARY_DIR})
+  set_tests_properties(game_data_clip PROPERTIES SKIP_RETURN_CODE 77)
+endif()
 add_test(NAME game_data COMMAND bash ${CMAKE_SOURCE_DIR}/tests/probe.sh ${CMAKE_BINARY_DIR})
 set_tests_properties(game_data PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300 RUN_SERIAL ON)
 set(AMDNR_ROOT $ENV{HOME}/.local/share/everlit/root CACHE PATH "shader tree from tools/assemble_root.sh")

@@ -72,7 +72,8 @@ void main() {
     imageStore(shown, p, vec4(out_of(c), 1.0));
 #else
     const uint i = k.first + uint(p.y * k.size.x + p.x) * k.what;
-    if (k.what == 1u) o[i] = texelFetch(depth, p, 0).r;
-    else { const vec2 v = texelFetch(motion, p, 0).rg; o[i] = v.x; o[i + 1u] = v.y; }
+    const vec2 at = (vec2(p) + 0.5) / vec2(k.size);   // the size asked for may be smaller: the nearest, never a mixture
+    if (k.what == 1u) o[i] = texelFetch(depth, ivec2(at * vec2(textureSize(depth, 0))), 0).r;
+    else { const vec2 v = texelFetch(motion, ivec2(at * vec2(textureSize(motion, 0))), 0).rg; o[i] = v.x; o[i + 1u] = v.y; }
 #endif
 }
