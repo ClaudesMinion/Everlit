@@ -38,7 +38,8 @@ public:
     Status status();                 // what is locked
     // What was locked in this game before, "" for nothing: tried first, and sooner sure. remembered() gives what to keep for the next start
     // Where nothing is remembered it learns first: watches, uses nothing, and decides after enough play
-    void remember(const std::string& depth, const std::string& motion, const std::string& about);
+    void remember(const std::string& depth, const std::string& motion, const std::string& about, const std::string& note);
+    std::string note();              // "often lost": too many hard failures in this session
     std::string about();             // the scores, the day and the tests of what is remembered
     void forget();                   // Search again
     std::string remembered(int kind);   // 0 depth, 1 motion

@@ -336,7 +336,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice phys, const VkDevic
     if (d->ready && (d->probe = Probe::make(*out, phys, d->gdpa, next.handle, next.gipa)))
         d->probe->queue_lock([](void* u) { static_cast<Device*>(u)->queue_mutex.lock(); }, [](void* u) { static_cast<Device*>(u)->queue_mutex.unlock(); }, d.get());
     lsfg().load(d->settings);
-    if (d->probe) d->probe->remember(d->settings.depth_image, d->settings.motion_image, d->settings.game_data);
+    if (d->probe) d->probe->remember(d->settings.depth_image, d->settings.motion_image, d->settings.game_data, d->settings.game_data_note);
     if (d->ready) LOG("on in %s: quality %s, %s", game_name().c_str(), kQuality[d->settings.quality], d->settings.on ? "on" : "off");
     else LOG("not running in %s: %s", game_name().c_str(), problem.c_str());
     std::lock_guard g(g_lock); g_devices[key(*out)] = d;
@@ -344,7 +344,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice phys, const VkDevic
 }
 
 // The schedule that runs: the one chosen, at any frame rate. 1/3 and 1/4 need the game's motion data; without it, or once it is lost, 1/2
-static bool sparse(Device& d) { return d.probe && Probe::on() && d.probe->status().motion; }
+static bool sparse(Device& d) { return d.probe && Probe::on() && d.probe->status().motion_used > 0.3f; }   // 1/3 and 1/4 are the game's motion or nothing
 static int shares(Device& d) { return sparse(d) ? d.settings.spread : std::min(d.settings.spread, 2); }
 void free_swapchain(Device& d, Swapchain& s) {
     for (Slot& x : s.slots) {
@@ -700,8 +700,8 @@ bool process(Device& d, Swapchain& s, uint32_t index, VkQueue q, uint32_t family
         const bool guided = d.probe && Probe::on() && s.handle == d.menu_on;
         if (guided) {   // the game's own depth and motion, for this frame only
             AmdnrGameData u = d.probe->take(x.cmd, q, family, x.fence); u.edge_guard *= d.settings.edge_guard; u.game_motion *= d.settings.game_motion ? 1.0f : 0.0f; amdnr_set_game_data(d.now.ctx, &u);
-            std::string now[2] = {d.probe->remembered(0), d.probe->remembered(1)};
-            if (now[0] != d.settings.depth_image || now[1] != d.settings.motion_image) { d.settings.depth_image = now[0]; d.settings.motion_image = now[1]; d.settings.game_data = d.probe->about(); d.settings.save_game(); }
+            std::string now[2] = {d.probe->remembered(0), d.probe->remembered(1)}; const std::string note = d.probe->note();
+            if (note != d.settings.game_data_note || now[0] != d.settings.depth_image || now[1] != d.settings.motion_image) { d.settings.depth_image = now[0]; d.settings.motion_image = now[1]; d.settings.game_data = d.probe->about(); d.settings.game_data_note = note; d.settings.save_game(); }
         }
         AmdnrFrame f{}; f.image = x.image; f.view = x.whole; f.format = s.format; f.width = s.extent.width; f.height = s.extent.height;
         f.layout_before = at; f.layout_after = VK_IMAGE_LAYOUT_GENERAL;

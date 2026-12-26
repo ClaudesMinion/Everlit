@@ -381,7 +381,7 @@ void Menu::window(const MenuInfo& i, Settings& s) {
         text(kText, advanced_ ? " " : "Style");
         if (i.game_data) {   // the corner of that line
             const float below = ImGui::GetCursorPosY(); ImGui::PushFont(nullptr, small);
-            const char* const what = found ? "Advanced" : learning ? "Learning" : "No game data"; const float tw = ImGui::CalcTextSize(what).x, th = ImGui::GetTextLineHeight();
+            const char* const what = found && (i.depth || i.motion || advanced_) ? "Advanced" : learning ? "Learning" : "No game data"; const float tw = ImGui::CalcTextSize(what).x, th = ImGui::GetTextLineHeight();
             if (found) {
                 const float bw = std::ceil(tw + 28 * k), bh = std::ceil(th + 14 * k);
                 ImGui::SetCursorPos(ImVec2(full - 20 * k - bw, head - std::round((bh - ImGui::GetFontSize()) / 2)));

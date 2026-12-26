@@ -5,23 +5,30 @@
 #include <functional>
 using namespace amdnr;
 static int bad = 0;
-// one check every `step` seconds for `length`; when it was let go, or -1
-static double run(double step, double length, const std::function<Verdict(double)>& f, Verdict* why = nullptr) {
-    Trust t; for (double now = 0; now < length; now += step) if (t.lost(f(now), now)) { if (why) *why = t.why; return now; }
-    return -1;
+struct Ran { double failed = -1; float least = 1, end = 0; Health h; };   // when it failed first, the least weight before that, the weight at the end
+static Ran run(double step, double length, const std::function<Verdict(double)>& f, const std::function<bool(double)>& cut = {}) {
+    Ran r; r.h.begin(true); double next = 0;
+    for (double now = 0; now < length; now += 1 / 60.) {
+        if (now >= next) { next = now + step; if (r.h.check(f(now), now) && r.failed < 0) r.failed = now; }
+        r.h.step(1 / 60.f, cut && cut(now)); if (r.failed < 0) r.least = std::min(r.least, r.h.weight);
+    }
+    r.end = r.h.weight; return r;
 }
 static void is(const char* what, bool ok, double at) { std::printf("%-58s %s (%.2f s)\n", what, ok ? "ok" : "WRONG", at); bad += !ok; }
 int main() {
-    const auto P = Verdict::kPass, U = Verdict::kUnsure, M = Verdict::kMarginal, W = Verdict::kWrong; Verdict why{};
-    for (const double step : {0.10, 0.133, 0.20}) {   // 100, 75 and about 30 fps
-        double t = run(step, 20, [&](double n) { return n < 5 ? P : W; }, &why) - 5; is("plainly wrong: gone within about half a second", t >= 0 && t < 0.62 && why == W, t);
-        t = run(step, 20, [&](double n) { return n < 5 ? P : M; }, &why) - 5; is("under the line: gone after two seconds, not before", t > 1.0 && t < 2.4 && why == M, t);
-        t = run(step, 60, [&](double n) { return n > 5 && n < 6 ? M : P; }); is("a second under the line: kept", t < 0, t);
-        t = run(step, 60, [&](double n) { return n < 5 ? P : U; }); is("nothing to judge by for a minute: kept", t < 0, t);
-        t = run(step, 60, [&](double n) { return std::fmod(n, 10) < 0.45 && n > 1 ? M : std::fmod(n, 10) < 5 ? U : P; }); is("misses either side of menus do not add up: kept", t < 0, t);
-        int i = 0; t = run(step, 60, [&](double) { return ++i % 2 ? M : P; }); is("every other one under the line: kept", t < 0, t);
-        i = 0; t = run(step, 20, [&](double n) { return n < 5 ? P : ++i % 2 ? W : M; }, &why) - 5; is("wrong and nearly wrong in turn: gone within a second or so", t >= 0 && t < 1.3 && why == W, t);
+    const auto P = Verdict::kPass, U = Verdict::kUnsure, M = Verdict::kMarginal, W = Verdict::kWrong;
+    for (const double step : {0.33, 0.5}) {
+        Ran t = run(step, 20, [&](double n) { return n < 5 ? P : W; }); is("plainly wrong: stopped after a second, not before", t.failed - 5 > 0.9 && t.failed - 5 < 1.8 && t.end == 0 && t.h.failures == 1, t.failed - 5);
+        t = run(step, 60, [&](double n) { return n > 5 && n < 35 ? M : P; }); is("half a minute under the line: lower, no failure", t.failed < 0 && t.least > 0.45f && t.least < 0.55f && t.end == 1, t.least);
+        t = run(step, 60, [&](double n) { return n > 5 && n < 5.7 ? W : P; }); is("half a second of wrong: hardly seen", t.failed < 0 && t.least > 0.4f && t.end == 1, t.least);
+        t = run(step, 60, [&](double n) { return n < 5 ? P : U; }); is("nothing to judge by for a minute: as it was", t.failed < 0 && t.end == 1, t.least);
+        t = run(step, 60, [&](double n) { return std::fmod(n, 10) < 0.45 && n > 1 ? W : std::fmod(n, 10) < 5 ? U : P; }); is("misses either side of menus do not add up", t.failed < 0, t.least);
+        int i = 0; t = run(step, 60, [&](double) { return ++i % 2 ? W : P; }); is("every other one wrong: no failure", t.failed < 0, t.least);
+        t = run(step, 9.4, [&](double n) { return n < 5 || n > 6.6 ? P : W; }); is("not back within three good seconds", t.failed > 0 && t.end == 0, t.end);
+        t = run(step, 18, [&](double n) { return n < 5 || n > 6.6 ? P : W; }); is("back slowly after them", t.failed > 0 && t.end == 1, t.end);
+        t = run(step, 11, [&](double n) { return n < 5 || n > 6.6 ? P : W; }, [](double n) { return n > 10.8; }); is("or at once at a cut", t.end == 1, t.end);
     }
+    { Health h; h.begin(false); for (int i = 0; i < 600; ++i) h.step(1 / 60.f, false); is("just learned: nothing until a cut", h.weight == 0, h.weight); h.step(1 / 60.f, true); is("and all of it at the cut", h.weight == 1, h.weight); }
     DepthScore d; is("a flat depth is no failure", d.verdict(true) == U, 0); d.broken = true; is("a depth that is not numbers is", d.verdict(true) == W, 0);
     MotionScore m; is("no vectors, nothing moving: no failure", m.verdict() == U, 0); m.moving = true; is("no vectors while the picture moves is", m.verdict() == W, 0);
     // does it explain the picture (step 1.2)

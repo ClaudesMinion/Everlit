@@ -1522,3 +1522,25 @@ Open: a game whose depth and vectors stay empty throughout tells nothing, so it 
 ctest on this step: 45 of 46, then `guide_fourth` 3 of 3 by itself on the same build. It failed once with six tests sharing the GPU. That gate has no room: at 1/4 per frame Edge guard may be 1 % further from
 every frame's own work over the whole picture, and is (0.924 against 0.915, limit 0.924) while the edges get better. In the failing run all figures were about 0.005 lower; why load should move them is not known.
 Nothing it tests was changed here, and the gate is left as it is.
+
+## Game data that holds, step 1.4: health and weight (2026-12-26, test window only)
+
+The known image is checked twice a second, and only on a frame in which the game drew it: in a menu that stops the 3D picture there is nothing to check and nothing changes. The checks lead a **weight**
+that scales Edge guard and Game motion and takes 2 s from end to end. Under the line leads it to one half, which is above the 0.3 that 1/3 and 1/4 per frame need.
+
+- **Hard failure:** three checks over a full second no better than chance, or the image destroyed and not made anew within 5 s. Off on that frame, counted, `resting`. Back after 3 s of good
+  checks, at a cut or over 5 s. Never shut out for the run.
+- **An image made anew at once** (a change of resolution) is no failure; it proves itself the same way.
+- **More than 2 failures an hour** (depth or motion, whichever has more; a session under an hour counts as one) are noted in the game's file as `game_data_note = "often lost"`; in the next session
+  too, and both verdicts become `unreliable` until Search again. A session without trouble clears the note.
+
+| in the test window | weight |
+| --- | --- |
+| half of the vectors wrong for 5 s | motion 1 to 0.5, no failure |
+| noise for 100 frames | 0 within about a second, 1 again about 10 s later |
+| a menu over the game for 180 frames | 1 throughout |
+| two motion images in turn | 1 throughout |
+| both images made anew | 0, then 1 again after about 9 s |
+
+Two faults found on the way. Before the network's own estimate is there (the first frames), every image of vectors explained the picture perfectly for want of anything to compare with: such checks now
+tell nothing. And with two motion images in turn the picture before was never kept at the right moment, so motion would not have been checked at all.

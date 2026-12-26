@@ -11,25 +11,34 @@
 namespace amdnr {
 constexpr float kDepthLine = 0.20f, kPlaneLine = 0.40f, kPlaneTyped = 0.20f, kMotionLine = 0.55f;   // the lines a candidate has to be above; kPlaneTyped: made in a depth format
 constexpr float kDepthWrong = 0.07f, kMotionWrong = 0.25f;   // no better than chance (wrong images in RDR 0.00 to 0.03 and 0.07 to 0.14, vectors at random 0.17)
-constexpr int kLockAfter = 60, kDropAfter = 3;
 
 // One check of the image in use. kUnsure: the picture gives nothing to judge by (still, dark, a menu, loading), which is no failure
 enum class Verdict { kPass, kUnsure, kMarginal, kWrong };
-// When the image in use is let go: at once (three checks, half a second) if it is plainly wrong, after two seconds of mostly missing if it is only under the line
-struct Trust {
-    static constexpr double kSpan = 2.0; static constexpr size_t kLeast = 6;
-    int wrong = 0, passes = 0; std::vector<std::pair<double, bool>> seen;   // when, missed
-    Verdict why = Verdict::kPass;
-    bool lost(Verdict v, double now) {
+// The image in use (docs/GATES.md, step 1.4). Its checks lead a weight, slowly, so that nothing is seen to switch: a hard scene lowers it, and it comes back.
+// Only a full second of plainly wrong ones, or no image, stops it at once; it returns by itself after three good seconds
+struct Health {
+    static constexpr double kHard = 1.0, kHealed = 3.0, kGap = 2.0; static constexpr float kSlow = 2.0f, kFade = 5.0f, kDoubt = 0.5f;   // kDoubt: where a scene that is only under the line leads, above the 0.3 that 1/3 and 1/4 need
+    float weight = 0, target = 1; bool resting = false, waiting = false, fading = false;   // resting: after a hard failure. waiting: just learned, for the next cut. fading: coming back
+    uint32_t checks = 0, passes = 0, wrong = 0, good = 0, failures = 0; double wrong_since = 0, good_since = 0, last = -10;
+    void begin(bool at_once) { *this = {.failures = failures}; weight = at_once ? 1.f : 0.f; waiting = !at_once; }
+    void fail() { if (!resting) ++failures; weight = 0; resting = true; fading = waiting = false; wrong = good = 0; }
+    bool check(Verdict v, double now) {   // true: a hard failure, now
         if (v == Verdict::kUnsure) return false;
-        if (!seen.empty() && now - seen.back().first > kSpan) { seen.clear(); wrong = 0; }   // from before a menu
-        if (v == Verdict::kPass) { wrong = 0; ++passes; } else if (v == Verdict::kWrong) ++wrong;
-        seen.push_back({now, v != Verdict::kPass});
-        while (seen.size() > kLeast && now - seen[1].first >= kSpan) seen.erase(seen.begin());
-        if (wrong >= kDropAfter) { why = Verdict::kWrong; return true; }
-        const auto missed = size_t(std::count_if(seen.begin(), seen.end(), [](const auto& x) { return x.second; }));
-        if (seen.size() >= kLeast && now - seen[0].first >= kSpan && missed * 4 >= seen.size() * 3) { why = Verdict::kMarginal; return true; }
-        return false;
+        if (now - last > kGap) wrong = good = 0;   // from before a menu
+        last = now; ++checks; passes += v == Verdict::kPass;
+        if (v != Verdict::kWrong) wrong = 0; else if (!wrong++) wrong_since = now;
+        if (v != Verdict::kPass) good = 0; else if (!good++) good_since = now;
+        target = v == Verdict::kPass ? 1.f : v == Verdict::kMarginal ? kDoubt : 0.f;
+        if (resting) { if (good >= 5 && now - good_since >= kHealed) { resting = false; fading = true; target = 1; } return false; }
+        if (wrong < 3 || now - wrong_since < kHard - 0.05) return false;
+        fail(); return true;
+    }
+    void step(float dt, bool cut) {   // once a frame
+        if (resting) { weight = 0; return; }
+        if (cut && (waiting || fading)) { waiting = fading = false; weight = target; }
+        if (waiting) return;
+        const float by = dt / (fading ? kFade : kSlow); weight = weight < target ? std::min(target, weight + by) : std::max(target, weight - by);
+        if (weight >= target) fading = false;
     }
 };
 
