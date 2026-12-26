@@ -23,6 +23,7 @@ struct MenuInfo {              // what the layer tells the menu each frame
     float work_ms = 0, gpu_busy = 0, missed = 0;   // the pacer's numbers: a frame's need, and shares 0..1
     struct Level { uint32_t w = 0, h = 0; bool fovea = true; } levels[5];   // each quality's work size on this screen, and whether Foveated does anything for it
     bool game_data = false, depth = false, motion = false, carried = false;   // asked for (EVERLIT_GAME_DATA=1); found and trusted; the network's light is carried between frames, which both work on
+    const char* data_word = "none";   // how it stands with them (Probe::Status)
     int spread = 2; bool sparse = false;   // the schedule that runs; 1/3 and 1/4 can be chosen: the game has motion data
     std::string problem;       // why it is not running
 };
@@ -45,6 +46,7 @@ public:
     bool frame(const InputFrame& in, const MenuInfo& info, Settings& s, float dt);
     void draw(VkCommandBuffer cmd);   // inside a rendering scope on the image
     bool take_repace() { const bool r = repace_; repace_ = false; return r; }   // frame generation or Auto HDR went on or off: the game should make a new swapchain
+    bool show = false;                // the game's depth and motion as pictures, while the button is held
     float compare = 0.0f;             // the split's place, 0 (off) .. 1
 private:
     void style(float scale);

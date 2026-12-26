@@ -1,13 +1,26 @@
 #version 460
 // The game data probe (probe.cpp): the picture, one depth and one motion candidate and our own motion on one small grid, for the CPU
-// to compare. PASS 1: a candidate at its full size, for a dump.
+// to compare. PASS 1: a candidate at its full size, for a dump. PASS 2: both as pictures side by side, for the eye (EVERLIT_SHOW_GAME_DATA).
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(set = 0, binding = 0) uniform sampler2D picture;   // twice the grid's size
 layout(set = 0, binding = 1) uniform sampler2D depth;
 layout(set = 0, binding = 2) uniform sampler2D motion;
 layout(set = 0, binding = 3, std430) writeonly buffer Out { float o[]; };
 layout(set = 0, binding = 4, std430) readonly buffer Ours { vec4 mv[]; };
+#if PASS == 2
+layout(set = 0, binding = 5, rgba16f) uniform writeonly image2D shown;
+// form as in amdnr_guide.comp; lo, hi: the range of log2 distance; scale: vectors to pixels of the frame; space 0 SDR, 1 written linear, 2 HDR10, 3 scRGB
+layout(push_constant) uniform K { ivec2 size; uint have, form; float lo, hi; vec2 scale; float zero; uint space; } k;
+vec3 out_of(vec3 c) {   // 0 .. 1 as an SDR screen shows it
+    if (k.space == 0u) return c;
+    vec3 l = pow(c, vec3(2.2)); if (k.space == 1u) return l;
+    if (k.space == 3u) return l * (203.0 / 80.0);
+    l = mat3(0.6274, 0.0691, 0.0164, 0.3293, 0.9195, 0.0880, 0.0433, 0.0114, 0.8956) * l;
+    const vec3 y = pow(l * 0.0203, vec3(0.1593017578125)); return pow((0.8359375 + 18.8515625 * y) / (1.0 + 18.6875 * y), vec3(78.84375));
+}
+#else
 layout(push_constant) uniform K { ivec2 size; uint first, columns, rows; float sx, sy; uint what; } k;
+#endif
 void main() {
     const ivec2 p = ivec2(gl_GlobalInvocationID.xy);
     if (any(greaterThanEqual(p, k.size))) return;
@@ -21,6 +34,19 @@ void main() {
     const vec2 v = texelFetch(motion, ivec2(uv * vec2(textureSize(motion, 0))), 0).rg;
     o[i] = dot(c, vec3(0.2126, 0.7152, 0.0722)); o[i + 1u] = texelFetch(depth, ivec2(uv * vec2(textureSize(depth, 0))), 0).r;
     o[i + 2u] = v.x; o[i + 3u] = v.y; o[i + 4u] = m.x * k.sx; o[i + 5u] = m.y * k.sy; o[i + 6u] = m.w; o[i + 7u] = 0.0;
+#elif PASS == 2
+    const int half_ = k.size.x / 2; const bool right = p.x >= half_; const vec2 uv = (vec2(right ? p.x - half_ : p.x, p.y) + 0.5) / vec2(half_, k.size.y);
+    vec3 c = vec3(0.08);
+    if (!right && (k.have & 1u) != 0u) {   // near is bright
+        const float d = texelFetch(depth, ivec2(uv * vec2(textureSize(depth, 0))), 0).r, z = k.form == 0u ? -log2(clamp(d, 1e-7, 1e7)) : k.form == 1u ? -log2(clamp(1.0 - d, 1e-7, 1e7)) : log2(clamp(d, 1e-7, 1e7));
+        c = vec3(1.0 - 0.95 * clamp((z - k.lo) / max(k.hi - k.lo, 1e-3), 0.0, 1.0));
+    } else if (right && (k.have & 2u) != 0u) {   // the way it goes is the colour, how fast the brightness: half of it at 8 pixels
+        const vec2 v = -(texelFetch(motion, ivec2(uv * vec2(textureSize(motion, 0))), 0).rg - k.zero) * k.scale;
+        const float h = atan(v.y, v.x) / 6.2831853 + 0.5, l = length(v);
+        c = any(isnan(v)) || any(isinf(v)) ? vec3(1.0) : clamp(abs(fract(h + vec3(0.0, 2.0, 1.0) / 3.0) * 6.0 - 3.0) - 1.0, 0.0, 1.0) * (l / (l + 8.0));
+    }
+    if (p.y < 2 || abs(p.x - half_) < 1) c = vec3(0.5);
+    imageStore(shown, p, vec4(out_of(c), 1.0));
 #else
     const uint i = k.first + uint(p.y * k.size.x + p.x) * k.what;
     if (k.what == 1u) o[i] = texelFetch(depth, p, 0).r;

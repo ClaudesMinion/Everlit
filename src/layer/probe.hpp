@@ -29,7 +29,11 @@ public:
     // switches while the player looks. A null view: not this frame. give_back() after that work, before compare().
     AmdnrGameData take(VkCommandBuffer cmd, VkQueue q, uint32_t family, VkFence fence);
     void give_back(VkCommandBuffer cmd);
-    struct Status { bool depth = false, motion = false; float motion_used = 0; };   // motion_used: 0..1, while it fades in
+    // Both as pictures over the lower half of `to` (in TRANSFER_DST): depth left, near bright; motion right, its way the colour, its speed the
+    // brightness. space: ui.frag's SPACE. The locked ones, or those EVERLIT_SHOW_GAME_DATA=#12,#31 names by the log's number
+    static bool shows();             // EVERLIT_SHOW_GAME_DATA
+    void show(VkCommandBuffer cmd, VkImage to, VkExtent2D size, int space, VkQueue q, uint32_t family, VkFence fence);
+    struct Status { bool depth = false, motion = false; float motion_used = 0; const char* word = "none"; };   // motion_used: 0..1, while it fades in
     Status status();                 // what is locked
     // What was locked in this game before, "" for nothing: tried first, and sooner sure. remembered() gives what to keep for the next start
     void remember(const std::string& depth, const std::string& motion);

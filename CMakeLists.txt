@@ -223,7 +223,7 @@ foreach(stage vert frag)   # Auto HDR
     DEPENDS src/shaders/amdnr_expand.${stage})
   list(APPEND EXPAND_SPV ${GEN}/amdnr_expand_${stage}_spv.h)
 endforeach()
-foreach(pass 0 1)   # the game data probe
+foreach(pass 0 1 2)   # the game data probe
   add_custom_command(OUTPUT ${GEN}/amdnr_probe${pass}_spv.h
     COMMAND ${GLSLANG} -V --target-env vulkan1.3 -DPASS=${pass} --vn amdnr_probe${pass}_spv -o ${GEN}/amdnr_probe${pass}_spv.h ${CMAKE_SOURCE_DIR}/src/shaders/amdnr_probe.comp
     DEPENDS src/shaders/amdnr_probe.comp)

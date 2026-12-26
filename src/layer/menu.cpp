@@ -290,6 +290,7 @@ bool Menu::frame(const InputFrame& in, const MenuInfo& info, Settings& s, float 
 
     ImGui_ImplVulkan_NewFrame();
     ImGui::NewFrame();
+    show = false;
     if (open_) window(info, s); else toast(s);
     ImGui::Render();
     return true;
@@ -398,6 +399,11 @@ void Menu::window(const MenuInfo& i, Settings& s) {
             if (i.motion && switch_row("Game motion", "gamemotion", &s.game_motion, full, k, "Follows the game's own motion in place of the overlay's estimate.")) changed();
             ImGui::EndDisabled();
             if (!i.carried) muted("Needs Steady lighting, or less than All per frame.", small);
+            {
+                const float y = ImGui::GetCursorPosY(); ImGui::SetCursorPosY(y + (38 * k - ImGui::GetTextLineHeight()) / 2); text(kText, "Game data");
+                ImGui::SetCursorPos(ImVec2(full - 20 * k - 100 * k, y)); pill("Show", false, ImVec2(100 * k, 36 * k), k, kKey); show = ImGui::IsItemActive();
+                tip("Hold to see what was found: depth on the left, near is bright; motion on the right, its direction as colour.", k);
+            }
         } else {
         if (i.game_data) space(9);   // room under the corner's button; the page stays as high as the others
         ImGui::PushID("style");
@@ -542,6 +548,7 @@ void Menu::window(const MenuInfo& i, Settings& s) {
         ImGui::Dummy(ImVec2(gw, gh));
         std::snprintf(line, sizeof line, "Network %.1f  ·  Enlarge %.1f  ·  Prepare %.1f  ·  Copies %.1f", i.split[2], i.split[3], i.split[1], i.split[0] + i.split[4]);
         if (i.running && s.on) muted(line, small);
+        if (i.game_data) { std::snprintf(line, sizeof line, "Game data: %s%s%s%s", i.depth ? "depth" : "", i.depth && i.motion ? ", " : "", i.motion ? "motion" : "", i.depth || i.motion ? "  ·  " : ""); muted((std::string(line) + i.data_word).c_str(), small); }
         if (i.limit_fps > 0) { std::snprintf(line, sizeof line, "Frame %.1f ms  ·  GPU %.0f%%  ·  missed %.1f%%", i.work_ms, 100 * i.gpu_busy, 100 * i.missed); muted(line, small); }
     } else {
         const auto row = [&](const char* name, int which, int key) {

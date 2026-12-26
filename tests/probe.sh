@@ -5,17 +5,20 @@ B=$1; T=$(mktemp -d); trap 'rm -rf "$T"' EXIT; export B T
 one() {   # name, what the last line has to hold, what it must not, probe_test's arguments
   local D=$T/$1 name=$1 yes=$2 no=$3; shift 3; mkdir -p "$D/man" "$D/everlit/games"; cp "$B/layer/everlit_layer.json" "$D/man/"
   printf 'enabled = true\nnr = true\nquality = "faster"\n%b' "$KNOWN" > "$D/everlit/games/probe_test.toml"
-  env EVERLIT=1 EVERLIT_GAME_DATA=1 EVERLIT_GAME_DATA_LOG="$D/log" XDG_CONFIG_HOME="$D" VK_IMPLICIT_LAYER_PATH="$D/man" \
+  env EVERLIT=1 EVERLIT_GAME_DATA=1 $SHOWN EVERLIT_GAME_DATA_LOG="$D/log" XDG_CONFIG_HOME="$D" VK_IMPLICIT_LAYER_PATH="$D/man" \
     VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation VK_LAYER_VALIDATE_SYNC=true VK_VALIDATION_VALIDATE_SYNC=true "$B/probe_test" --size 960 600 --frames 420 "$@" > "$D/out" 2>&1
   local r=$? last; [ $r = 77 ] && return 77
   last=$(grep '^sec' "$D/log" | tail -1)
   if [ $r != 0 ] || grep -qE 'VUID|SYNC-HAZARD|Validation (Error|Warning)' "$D/out" || ! grep -qE "$yes" <<< "$last" || { [ -n "$no" ] && grep -qE "$no" <<< "$last"; }; then echo "$name: WRONG, exit $r"; echo "$last"; grep -E 'VUID|SYNC-HAZARD' "$D/out" | head -5; return 1; fi
   echo "$name: ok"
 }
-real='D32[^]]* LOCKED.*RG16F [^]]* LOCKED'; pids=(); bad=0
+REALH='D32F[^]]* LOCKED.*RG16F [^]]* LOCKED[^]]*unit=2'; real='D32[^]]* LOCKED.*RG16F [^]]* LOCKED'; pids=(); bad=0
 one plain "$real.*unit=0 flip=0" 'depth[^|]*lost=[1-9]' & pids+=($!)
 one other "D16 [^]]* LOCKED.*RG16F [^]]* LOCKED[^]]*unit=2 flip=2" '' --via pass --depth d16 --motion pixels --flip 2 & pids+=($!)
 for p in "${pids[@]}"; do wait "$p"; r=$?; [ $r = 77 ] && exit 77; [ $r = 0 ] || bad=1; done; pids=()
+# both as pictures over the game (Show), at half size and in pixels: only that it runs clean
+SHOWN="EVERLIT_SHOW_GAME_DATA=1"
+one shown "$REALH" '' --half --motion pixels & pids+=($!); SHOWN=
 one linear "R32F [^]]* LOCKED.*unit=1 flip=1" '' --depth r32 --linear --via barrier2 --half --motion half --flip 1 & pids+=($!)
 one cleared 'cleared.*RG16F [^]]* LOCKED' 'depth[^|]*LOCKED' --clear --via dynamic & pids+=($!)
 for p in "${pids[@]}"; do wait "$p" || bad=1; done; pids=()

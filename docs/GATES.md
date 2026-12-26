@@ -1466,3 +1466,12 @@ GE-Proton11-17, each in a fresh prefix. Wine hands VkImage through as it is; dev
 
 **The gate is not met.** It names Red Dead Redemption, and that game has no FSR or XeSS DLL to stand in for: only NVIDIA's, with FSR 3 apparently built into the exe. Another game has to be the test.
 The spike's sources and logs: `~/.local/share/everlit/bench/scripts/spike51`.
+
+## Game data that holds, step 1.1: Show (2026-12-26)
+
+`EVERLIT_SHOW_GAME_DATA=1`, and a **Show** button in the Look page's Advanced view that works while held: the locked depth in grey (near is bright, seven doublings of distance) and the
+locked motion in colour (its way as the hue, its speed as the brightness, half of it at 8 pixels) over the lower half of the screen. `EVERLIT_SHOW_GAME_DATA=#12,#31` shows those of the log's
+numbers instead. Nothing is saved. The Performance page has the line `Game data: depth, motion` and how it stands (`none`, `learning`, `known`, `in use`; `resting` comes with 1.4).
+
+Seen in the test window: the real pair is the scene, near end right, with D32, D16 at half size and vectors in pixels; the picture's brightness and random vectors are plainly not. Gone after the
+button is let go. Synchronization validation 0 messages, ctest 46 of 46. Not seen yet: a game, and HDR (the conversion is written, the test window is SDR).

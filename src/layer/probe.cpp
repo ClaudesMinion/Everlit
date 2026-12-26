@@ -18,6 +18,7 @@
 #include "profile.hpp"
 #include "amdnr_probe0_spv.h"
 #include "amdnr_probe1_spv.h"
+#include "amdnr_probe2_spv.h"
 
 namespace amdnr {
 namespace {
@@ -70,14 +71,15 @@ struct Candidate {
     VkImage image; uint32_t id; Kind kind; VkFormat format; uint32_t w, h; VkDeviceMemory memory = VK_NULL_HANDLE; VkImageView view = VK_NULL_HANDLE;
     VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED, stencil = VK_IMAGE_LAYOUT_UNDEFINED;   // UNDEFINED: not known
     VkQueue queue = VK_NULL_HANDLE; uint32_t owner = VK_QUEUE_FAMILY_IGNORED; bool cleared = false;   // the last pass to use it began with a clear
-    uint64_t touched = 0, read = 0; uint32_t scored = 0, above = 0, failed = 0, flat = 0, reads = 0; bool locked = false; float mean = 0, covered = 0, plane = 0, lean = 0, mid = 0, distance = 0; int unit = 0, flip = 0;
+    uint64_t touched = 0, read = 0; uint32_t scored = 0, above = 0, failed = 0, flat = 0, reads = 0; bool locked = false; float mean = 0, covered = 0, plane = 0, lean = 0, mid = 0, distance = 0, low = 0, high = 1; int unit = 0, flip = 0;
     Trust trust; Clock::time_point passed{}, read_at{}; float last = 0;   // since it was locked; the last good check, the last check, its score
 };
 struct Use { VkImage image; VkImageLayout layout, stencil; uint32_t owner; bool cleared; };   // UNDEFINED: says nothing about it
 struct Pass { struct A { VkImageLayout layout, stencil; bool clear; }; std::vector<A> all; };
 constexpr uint32_t kLockKnown = 10;   // frames for one that was locked in this game before
 constexpr int kProven = 100, kShutAfter = 4;   // good checks after which a loss is the scene's doing, not the image's; losses short of that until it is shut out
-struct Taken { VkFence fence = VK_NULL_HANDLE; VkImage image[2] = {}; };   // read by the network's work of that frame
+struct Taken { VkFence fence = VK_NULL_HANDLE; VkImage image[4] = {}; };   // read by the network's work of that frame
+constexpr size_t kPanels = 16;   // frames of Show under way, no more than a swapchain has images
 constexpr int kBurst = 4;   // frames in a row of a set for the bench
 struct Shot {
     enum { kFree, kRecorded, kSent, kScoring } at = kFree;
@@ -103,13 +105,14 @@ struct Probe::State {
     std::array<Shot, kShots> shots; Shot* open = nullptr;
     VkImage small = VK_NULL_HANDLE; VkDeviceMemory small_memory = VK_NULL_HANDLE; VkImageView small_view = VK_NULL_HANDLE; bool small_new = true;
     VkBuffer none = VK_NULL_HANDLE; VkDeviceMemory none_memory = VK_NULL_HANDLE;
-    VkSampler sampler = VK_NULL_HANDLE; VkDescriptorSetLayout set_layout = VK_NULL_HANDLE; VkPipelineLayout layout = VK_NULL_HANDLE; VkPipeline pipe[2] = {}; VkDescriptorPool pool = VK_NULL_HANDLE;
+    VkSampler sampler = VK_NULL_HANDLE; VkDescriptorSetLayout set_layout = VK_NULL_HANDLE; VkPipelineLayout layout = VK_NULL_HANDLE; VkPipeline pipe[3] = {}; VkDescriptorPool pool = VK_NULL_HANDLE;
     bool broken = false; int gw = 0, gh = 0; VkExtent2D screen{};
     uint64_t frame = 0; uint32_t lost[2] = {}, gone[2] = {}, locks[2] = {}; Clock::time_point locked_at[2]{}; double held[2] = {};
     std::string log_to, dump_to; std::ofstream log; int dumps = 0, burst = 0; Clock::time_point dump_at{}, start = Clock::now(), line_at = start, frame_at{};
     std::vector<float> times; double cpu = 0;   // of the last second
     std::thread worker; std::condition_variable wake; std::deque<Shot*> work; bool quit = false;
 
+    VkImage panel = VK_NULL_HANDLE; VkDeviceMemory panel_memory = VK_NULL_HANDLE; VkImageView panel_view = VK_NULL_HANDLE; VkExtent2D panel_size{}; std::array<VkDescriptorSet, kPanels> panel_set{}; std::array<VkFence, kPanels> panel_used{}; size_t panel_at = 0;   // Show
     std::vector<Taken> taken; Taken lent{}; bool lending = false;
     // How far each kind is let in. Gained while the player looks: at the next cut, or slowly after half a minute without one
     float in[2] = {}; Clock::time_point since[2]{}, stepped{}; std::unordered_map<std::string, int> strikes[2];   // strikes: losses soon after locking, by description
@@ -199,6 +202,12 @@ struct Probe::State {
         }
         for (auto* n = static_cast<const VkBaseInStructure*>(b->pNext); n; n = n->pNext) if (n->sType == VK_STRUCTURE_TYPE_RENDER_PASS_ATTACHMENT_BEGIN_INFO) { const auto* a = reinterpret_cast<const VkRenderPassAttachmentBeginInfo*>(n); if (a->attachmentCount) v.assign(a->pAttachments, a->pAttachments + a->attachmentCount); }
         for (size_t i = 0; i < v.size() && i < p.all.size(); ++i) attachment(cmd, v[i], p.all[i].layout, p.all[i].stencil, p.all[i].clear);
+    }
+    void no_panel() {
+        if (panel_view) DestroyImageView(device, panel_view, nullptr);
+        if (panel) DestroyImage(device, panel, nullptr);
+        if (panel_memory) FreeMemory(device, panel_memory, nullptr);
+        panel_view = VK_NULL_HANDLE; panel = VK_NULL_HANDLE; panel_memory = VK_NULL_HANDLE; panel_size = {};
     }
     bool prepare(); bool ready(Candidate& c, VkQueue q, uint32_t family); void score(Shot& s); void write(Shot& s); void line(bool last); void run(); Candidate* pick(Kind k, VkQueue q, uint32_t family);
     static VkImageLayout reading(const Candidate& c) {   // the layout to read it in; its own where that can be read
@@ -374,6 +383,7 @@ void Probe::stop() {
     if (p.small_view) p.DestroyImageView(p.device, p.small_view, nullptr);
     if (p.small) p.DestroyImage(p.device, p.small, nullptr);
     if (p.small_memory) p.FreeMemory(p.device, p.small_memory, nullptr);
+    p.no_panel();
     for (const VkPipeline x : p.pipe) if (x) p.DestroyPipeline(p.device, x, nullptr);
     if (p.pool) p.DestroyDescriptorPool(p.device, p.pool, nullptr);
     if (p.layout) p.DestroyPipelineLayout(p.device, p.layout, nullptr);
@@ -396,16 +406,16 @@ void Probe::submitted(VkQueue q, uint32_t family, const VkCommandBuffer* cmds, u
 }
 
 bool Probe::State::prepare() {
-    if (pipe[1] || broken) return !broken;
+    if (pipe[2] || broken) return !broken;
     broken = true;
     VkSamplerCreateInfo si{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO}; si.addressModeU = si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     if (CreateSampler(device, &si, nullptr, &sampler)) return false;
-    VkDescriptorSetLayoutBinding b[5]{}; for (uint32_t i = 0; i < 5; ++i) b[i] = {i, i < 3 ? VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
-    VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO}; li.bindingCount = 5; li.pBindings = b;
+    VkDescriptorSetLayoutBinding b[6]{}; for (uint32_t i = 0; i < 6; ++i) b[i] = {i, i < 3 ? VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER : i < 5 ? VK_DESCRIPTOR_TYPE_STORAGE_BUFFER : VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
+    VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO}; li.bindingCount = 6; li.pBindings = b;
     if (CreateDescriptorSetLayout(device, &li, nullptr, &set_layout)) return false;
-    const VkPushConstantRange pr{VK_SHADER_STAGE_COMPUTE_BIT, 0, 32}; VkPipelineLayoutCreateInfo pi{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO}; pi.setLayoutCount = 1; pi.pSetLayouts = &set_layout; pi.pushConstantRangeCount = 1; pi.pPushConstantRanges = &pr;
+    const VkPushConstantRange pr{VK_SHADER_STAGE_COMPUTE_BIT, 0, 48}; VkPipelineLayoutCreateInfo pi{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO}; pi.setLayoutCount = 1; pi.pSetLayouts = &set_layout; pi.pushConstantRangeCount = 1; pi.pPushConstantRanges = &pr;
     if (CreatePipelineLayout(device, &pi, nullptr, &layout)) return false;
-    const VkDescriptorPoolSize ps[2]{{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 6 * kShots}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 4 * kShots}}; VkDescriptorPoolCreateInfo di{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO}; di.maxSets = 2 * kShots; di.poolSizeCount = 2; di.pPoolSizes = ps;
+    const VkDescriptorPoolSize ps[3]{{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 6 * kShots + 3 * uint32_t(kPanels)}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 4 * kShots + 2 * uint32_t(kPanels)}, {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 2 * kShots + uint32_t(kPanels)}}; VkDescriptorPoolCreateInfo di{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO}; di.maxSets = 2 * kShots + uint32_t(kPanels); di.poolSizeCount = 3; di.pPoolSizes = ps;
     if (CreateDescriptorPool(device, &di, nullptr, &pool)) return false;
     if (!buffer(16, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, none, none_memory, nullptr)) return false;
     for (Shot& x : shots) {
@@ -415,8 +425,9 @@ bool Probe::State::prepare() {
         const VkDescriptorSetLayout two[2] = {set_layout, set_layout}; VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO}; ai.descriptorPool = pool; ai.descriptorSetCount = 2; ai.pSetLayouts = two;
         if (AllocateDescriptorSets(device, &ai, x.set)) return false;
     }
-    const std::pair<const uint32_t*, size_t> code[2] = {{amdnr_probe0_spv, sizeof amdnr_probe0_spv}, {amdnr_probe1_spv, sizeof amdnr_probe1_spv}};
-    for (int i = 0; i < 2; ++i) {
+    for (VkDescriptorSet& x : panel_set) { VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO}; ai.descriptorPool = pool; ai.descriptorSetCount = 1; ai.pSetLayouts = &set_layout; if (AllocateDescriptorSets(device, &ai, &x)) return false; }
+    const std::pair<const uint32_t*, size_t> code[3] = {{amdnr_probe0_spv, sizeof amdnr_probe0_spv}, {amdnr_probe1_spv, sizeof amdnr_probe1_spv}, {amdnr_probe2_spv, sizeof amdnr_probe2_spv}};
+    for (int i = 0; i < 3; ++i) {
         VkShaderModuleCreateInfo mi{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO}; mi.codeSize = code[i].second; mi.pCode = code[i].first; VkShaderModule mod;
         if (CreateShaderModule(device, &mi, nullptr, &mod)) return false;
         VkComputePipelineCreateInfo ci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO}; ci.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_COMPUTE_BIT, mod, "main", nullptr}; ci.layout = layout;
@@ -565,12 +576,70 @@ AmdnrGameData Probe::take(VkCommandBuffer cmd, VkQueue q, uint32_t family, VkFen
 }
 void Probe::give_back(VkCommandBuffer cmd) {
     State& p = *s; std::lock_guard g(p.m); if (!p.lending) return;
-    for (const VkImage i : p.lent.image) if (i) if (const auto c = p.all.find(i); c != p.all.end()) p.turn(cmd, c->second, false);
+    for (const VkImage i : {p.lent.image[0], p.lent.image[1]}) if (i) if (const auto c = p.all.find(i); c != p.all.end()) p.turn(cmd, c->second, false);
+}
+bool Probe::shows() { static const bool y = env_of("SHOW_GAME_DATA") != nullptr; return y; }
+void Probe::show(VkCommandBuffer cmd, VkImage to, VkExtent2D e, int space, VkQueue q, uint32_t family, VkFence fence) {
+    if (!on()) return;
+    State& p = *s; std::lock_guard g(p.m);
+    if (!p.prepare() || p.broken) return;
+    const VkExtent2D size{e.width & ~1u, e.height / 2};
+    if (p.panel_size.width != size.width || p.panel_size.height != size.height) {
+        std::vector<VkFence> under; for (VkFence& f : p.panel_used) { if (f) under.push_back(f); f = VK_NULL_HANDLE; }
+        if (!under.empty()) p.WaitForFences(p.device, uint32_t(under.size()), under.data(), VK_TRUE, 1000000000ull);
+        p.no_panel();
+        VkImageCreateInfo ii{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO}; ii.imageType = VK_IMAGE_TYPE_2D; ii.format = VK_FORMAT_R16G16B16A16_SFLOAT; ii.extent = {size.width, size.height, 1}; ii.mipLevels = ii.arrayLayers = 1; ii.samples = VK_SAMPLE_COUNT_1_BIT; ii.usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+        if (p.CreateImage(p.device, &ii, nullptr, &p.panel)) { p.panel = VK_NULL_HANDLE; return; }
+        VkMemoryRequirements r; p.GetImageMemoryRequirements(p.device, p.panel, &r); VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO}; ai.allocationSize = r.size; ai.memoryTypeIndex = p.type(r.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+        VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO}; vi.image = p.panel; vi.viewType = VK_IMAGE_VIEW_TYPE_2D; vi.format = ii.format; vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        if (ai.memoryTypeIndex == UINT32_MAX || p.AllocateMemory(p.device, &ai, nullptr, &p.panel_memory)) { p.panel_memory = VK_NULL_HANDLE; p.no_panel(); return; }
+        if (p.BindImageMemory(p.device, p.panel, p.panel_memory, 0) || p.CreateImageView(p.device, &vi, nullptr, &p.panel_view)) { p.panel_view = VK_NULL_HANDLE; p.no_panel(); return; }
+        p.panel_size = size;
+    }
+    Candidate* c[2] = {p.current(kDepth, q, family), p.current(kMotion, q, family)};
+    if (const char* want = env_of("SHOW_GAME_DATA"); want && *want == '#') for (const char* at = want; at; at = std::strchr(at + 1, '#')) {
+        const auto id = uint32_t(std::atoi(at + 1)); for (auto& [i, k] : p.all) if (k.id == id && k.kind != kNone) c[k.kind] = p.ready(k, q, family) ? &k : nullptr;
+    }
+    if (!p.lending) { p.lending = true; p.lent = {fence, {}}; }   // the game may not destroy them under this frame
+    for (int i = 0; i < 2; ++i) if (c[i]) { p.lent.image[2 + i] = c[i]->image; p.turn(cmd, *c[i], true); }
+    const size_t n = p.panel_at++ % kPanels; p.panel_used[n] = fence; const VkDescriptorSet set = p.panel_set[n];
+    VkDescriptorImageInfo im[3]{}; uint32_t which[3] = {5}, writes = 1; im[0] = {VK_NULL_HANDLE, p.panel_view, VK_IMAGE_LAYOUT_GENERAL};
+    VkWriteDescriptorSet w[3]{};
+    // a missing one still needs something to read: the other
+    const Candidate* const any_ = c[0] ? c[0] : c[1];
+    if (any_) for (int i = 0; i < 2; ++i) { const Candidate& k = c[i] ? *c[i] : *any_; which[writes] = uint32_t(1 + i); im[writes++] = {p.sampler, k.view, State::reading(k)}; }
+    for (uint32_t i = 0; i < writes; ++i) w[i] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, set, which[i], 0, 1, i ? VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER : VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &im[i], nullptr, nullptr};
+    p.UpdateDescriptorSets(p.device, writes, w, 0, nullptr);
+    if (!any_) { p.lending = p.lent.image[0] || p.lent.image[1]; return; }   // nothing to show: the game's picture stays
+    struct { int32_t w, h; uint32_t have, form; float lo, hi, x, y, zero; uint32_t space; } k{int32_t(size.width), int32_t(size.height), uint32_t(c[0] ? 1 : 0) | uint32_t(c[1] ? 2 : 0), 0, 0, 1, 0, 0, 0, uint32_t(space)};
+    if (c[0]) {   // the other one of a pair has no numbers of its own
+        const Candidate* s_ = c[0]; if (!s_->scored) for (const auto& [i, x] : p.all) if (x.kind == kDepth && x.locked) s_ = &x;
+        k.form = s_->distance > 0.5f ? 2 : s_->mid < 0.5f ? 0 : 1;
+        const auto z = [&](float d) { return k.form == 0 ? -std::log2(std::clamp(d, 1e-7f, 1e7f)) : k.form == 1 ? -std::log2(std::clamp(1 - d, 1e-7f, 1e7f)) : std::log2(std::clamp(d, 1e-7f, 1e7f)); };
+        const float a = z(s_->low), b = z(s_->high), closest = std::min(a, b); k.lo = closest; k.hi = std::min(std::max(a, b), closest + 7);   // the sky does not take all the grey
+    }
+    if (c[1]) {
+        const Candidate* s_ = c[1]; if (!s_->scored) for (const auto& [i, x] : p.all) if (x.kind == kMotion && x.locked) s_ = &x;
+        const float x = s_->unit == 0 ? 1.f : s_->unit == 1 ? .5f : 1.f / float(c[1]->w), y = s_->unit == 0 ? 1.f : s_->unit == 1 ? .5f : 1.f / float(c[1]->h);
+        k.x = (s_->flip & 1 ? -x : x) * float(e.width); k.y = (s_->flip & 2 ? -y : y) * float(e.height); k.zero = c[1]->format == VK_FORMAT_R16G16_UNORM ? 0.5f : 0.f;
+    }
+    const VkAccessFlags all_ = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
+    VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, nullptr, all_, VK_ACCESS_SHADER_WRITE_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL, VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, p.panel, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
+    p.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
+    p.CmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p.pipe[2]); p.CmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p.layout, 0, 1, &set, 0, nullptr);
+    p.CmdPushConstants(cmd, p.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof k, &k); p.CmdDispatch(cmd, (size.width + 7) / 8, (size.height + 7) / 8, 1);
+    b.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT; b.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT; b.oldLayout = VK_IMAGE_LAYOUT_GENERAL; b.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+    p.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
+    VkImageBlit bl{}; bl.srcSubresource = bl.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}; bl.srcOffsets[1] = {int32_t(size.width), int32_t(size.height), 1}; bl.dstOffsets[0] = {0, int32_t(e.height - size.height), 0}; bl.dstOffsets[1] = {int32_t(size.width), int32_t(e.height), 1};
+    p.CmdBlitImage(cmd, p.panel, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, to, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bl, VK_FILTER_NEAREST);
+    for (Candidate* x : c) if (x) p.turn(cmd, *x, false);
 }
 Probe::Status Probe::status() {
     State& p = *s; std::lock_guard g(p.m); Status o;
+    bool any = false, used = false; for (const auto& [i, c] : p.all) { any |= p.shape(c); used |= c.locked && p.in[c.kind] > 0; }
     for (const auto& [i, c] : p.all) if (c.locked) (c.kind ? o.motion : o.depth) = true;
     if (o.motion) o.motion_used = p.in[1];
+    o.word = !any ? "none" : used ? "in use" : o.depth || o.motion ? "known" : "learning";
     return o;
 }
 void Probe::remember(const std::string& depth, const std::string& motion) { State& p = *s; std::lock_guard g(p.m); p.known[0] = depth; p.known[1] = motion; }
@@ -584,7 +653,7 @@ void Probe::sent(bool ok) {
 }
 void Probe::done(VkFence f) {
     if (!on()) return;
-    State& p = *s; { std::lock_guard g(p.m); std::erase_if(p.taken, [&](const Taken& t) { return t.fence == f; }); for (Shot& x : p.shots) if (x.at == Shot::kSent && x.fence == f) { x.at = Shot::kScoring; x.used[0] = x.used[1] = VK_NULL_HANDLE; p.work.push_back(&x); } }
+    State& p = *s; { std::lock_guard g(p.m); for (VkFence& x : p.panel_used) if (x == f) x = VK_NULL_HANDLE; std::erase_if(p.taken, [&](const Taken& t) { return t.fence == f; }); for (Shot& x : p.shots) if (x.at == Shot::kSent && x.fence == f) { x.at = Shot::kScoring; x.used[0] = x.used[1] = VK_NULL_HANDLE; p.work.push_back(&x); } }
     p.wake.notify_one();
 }
 void Probe::State::run() {
@@ -619,7 +688,7 @@ void Probe::State::score(Shot& x) {
         if (!alive && i) continue;   // no motion in a still picture is right
         if (!scored && (alive || k.locked)) continue;   // nothing to tell by
         ++k.scored; const float q = i ? v.score : d.score; k.mean += (q - k.mean) / float(std::min(k.scored, 60u));
-        if (!i && alive) { k.plane += (d.plane - k.plane) / float(std::min(k.scored, 60u)); k.lean += (d.lean - k.lean) / float(std::min(k.scored, 60u)); k.mid += (d.mid - k.mid) / float(std::min(k.scored, 60u)); k.distance += (float(d.distance) - k.distance) / float(std::min(k.scored, 60u)); }
+        if (!i && alive) { k.plane += (d.plane - k.plane) / float(std::min(k.scored, 60u)); k.lean += (d.lean - k.lean) / float(std::min(k.scored, 60u)); k.mid += (d.mid - k.mid) / float(std::min(k.scored, 60u)); k.low += (d.low - k.low) / float(std::min(k.scored, 60u)); k.high += (d.high - k.high) / float(std::min(k.scored, 60u)); k.distance += (float(d.distance) - k.distance) / float(std::min(k.scored, 60u)); }
         if (i && pass) { k.unit = v.unit; k.flip = v.flip; }
         if (pass) { k.failed = 0; ++k.above; } else if (!k.locked) { ++k.failed; k.above = k.above > 2 ? k.above - 2 : 0; }
         if (!k.locked && k.above >= enough(k) && struck(k) < kShutAfter) {   // the best of those as far as that
