@@ -17,10 +17,52 @@ its desktop app turns it on in every Steam and Proton game. It has its own in-ga
 
 *The Witcher 3, a 1920×1080 capture enlarged to 2560×1600. Right: this project at its default settings.*
 
+![Red Dead Redemption with NR off and on](docs/images/rdr.jpg)
+
+*Red Dead Redemption, Cinematic style.*
+
+![Assassin's Creed Black Flag Resynced with NR off and on](docs/images/black-flag.jpg)
+
+*Assassin's Creed Black Flag Resynced, Standard style.*
+
 ![Gears of War: E-Day with NR off and on](docs/images/gears.jpg)
 
-*Gears of War: E-Day, a frame from an HDR screen recording, shown and processed here in SDR. Games with modern lighting change much
-less: a little more contrast on metal and in the shadows. Faces, daylight and older games show NR best.*
+*Gears of War: E-Day, Standard style. Dark games with modern lighting change much less: a little more contrast on skin and metal.*
+
+*These three are the owner's own screenshots at 2560×1600, NR off, run through this project at Performance the way it works in HDR10, then shown here in SDR.
+Cut out at full size.*
+
+## New: custom 8060S RDNA 3.5 NR kernels
+
+**Everlit now runs the network on custom GPU kernels, tuned for the Radeon 8060S.** They are based on
+[DLSSNR-RDNA3](https://github.com/saaaaaaaaaaaaaaaaaas/DLSSNR-RDNA3) by mochizuki0323, whose shaders are the foundation of this project. (Kernels here are the
+programs the GPU runs, nothing to do with the Linux kernel.)
+
+**6 to 9 % faster, and the picture is the same to the last bit.** Every value the network makes was compared, layer by layer, at three sizes, and the finished
+picture at six.
+
+| Kernel | Before | Now | |
+|---|---|---|---|
+| ViT: query, key and value | 0.463 ms | 0.204 ms | **−56 %** |
+| Swin, 64 channels, down | 0.864 ms | 0.680 ms | **−21 %** |
+| Swin, 64 channels, up | 0.649 ms | 0.552 ms | −15 % |
+| Swin, 256 channels, up | 0.548 ms | 0.473 ms | −14 % |
+| Swin, 128 channels, down | 0.613 ms | 0.532 ms | −13 % |
+| Swin, 256 channels, down | 0.477 ms | 0.431 ms | −10 % |
+| Swin, 128 channels, up | 0.515 ms | 0.473 ms | −8 % |
+
+*Each kernel by itself at 1344×832. Kernels overlap when the network runs, so the whole gains less than they do.*
+
+What held them back was memory: each needed more registers than the GPU has and kept writing the rest out and reading it back, up to 393 of them. The rewritten
+attention uses each result at once instead of holding it. What was tried, kept and thrown away is in [`docs/GATES.md`](docs/GATES.md).
+
+New in the same update:
+
+- **Less work around the network:** Everlit works straight on the game's own picture instead of copying it in and out, 0.2 ms a frame less in HDR10
+- **Performance looks closer to Native:** 896×560 instead of 832×528 on screens around 2560 wide, for 0.14 ms
+- **Right colours in HDR games** that had come out grey and dull
+- **A desktop app**, with one switch for every Steam and Proton game
+- **LSFG 4.0**, **Sharpen**, five quality levels, and Edge guard and Game motion from the game's own data
 
 > **You need your own copy of NVIDIA's `nvngx_dlssnr.dll`, version 310.9.16.** It comes with games that use DLSS
 > Neural Rendering (Metro 2033 Redux has it). Setup reads the network's weights out of it once; the DLL is never
@@ -119,7 +161,7 @@ shadow. It is meant for older games. The default is always 1 pass.
 | **Strength** | How much of what they add is shown, 80 % by default. Does not change the cost |
 | **Keep colours** | Takes only light, shadow and texture from the further passes. Off, they wash warm light out |
 
-GPU time per frame at 2560×1600, SDR, other settings at their defaults:
+GPU time per frame at 2560×1600, SDR, other settings at their defaults, measured when Performance was still 832×528:
 
 | Passes | | With Performance on |
 |---|---|---|
@@ -131,31 +173,32 @@ Every pass shimmers a little more in motion and makes pure green darker.
 
 ## Speed
 
-GPU time per frame at 2560×1600, SDR, on the 8060S, with Foveated on (the default) and off:
+GPU time per frame at 2560×1600 on the 8060S, everything Everlit does included:
 
-| Quality | All | 1/2 | 1/3 | All, Foveated off | 1/2, Foveated off | 1/3, Foveated off |
+| Quality | HDR10, All | HDR10, 1/2 | HDR10, 1/3 | SDR, All | SDR, 1/2 | SDR, 1/3 |
 |---|---|---|---|---|---|---|
-| Native | 28.5 ms | 17.7 ms | 16.0 ms | 38.4 ms | 22.2 ms | 20.2 ms |
-| Quality (1472×1040) | 15.5 ms | 8.8 ms | 8.0 ms | same | same | same |
-| Balanced (1344×832) | 11.3 ms | 6.5 ms | 5.8 ms | same | same | same |
-| Performance (832×528) | 5.6 ms | **3.3 ms** | 2.9 ms | same | same | same |
-| Ultra Performance (640×384) | 4.0 ms | 2.5 ms | 2.1 ms | same | same | same |
+| Native, Foveated | 28.6 ms | 17.0 ms | 13.8 ms | 28.4 ms | 16.5 ms | 13.5 ms |
+| Quality (1472×1040) | 14.9 ms | 8.7 ms | 7.5 ms | 14.8 ms | 8.4 ms | 7.3 ms |
+| Balanced (1344×832) | 11.4 ms | 6.6 ms | 5.6 ms | 11.0 ms | 6.3 ms | 5.4 ms |
+| Performance (896×560) | 6.2 ms | **3.7 ms** | 3.1 ms | 6.0 ms | **3.5 ms** | 3.0 ms |
+| Ultra Performance (640×384) | 4.2 ms | 2.6 ms | 2.1 ms | 4.0 ms | 2.4 ms | 1.9 ms |
+
+Native with Foveated off takes 21.1 ms in HDR10 at 1/2.
 
 1/3 (and 1/4) need the game's motion data, which is off unless you start the game with `EVERLIT_GAME_DATA=1`: until then you are on All or 1/2.
 
-Bold: the default settings. At 1920×1200 they take 3.0 ms (All 5.3 ms, 1/3 2.6 ms). A still test picture on mains power; a game that
+Bold: the default settings. At 1920×1200, where Performance is 832×528, they took 3.0 ms in SDR with the version before this one (All 5.3 ms, 1/3 2.6 ms). A still test picture on mains power; a game that
 fills the GPU itself can make them longer.
 
-How much of Native's change each size reproduces in still pictures at 2560×1600, with the whole network run every frame. The first figure is
-for the 16 pictures the sizes were chosen with, mostly GTA 6, the second for 16 others:
+How much of Native's change each size reproduces in 23 still pictures from three games at 2560×1600, SDR, Standard style, with the whole network run every frame:
 
-| Quality (Foveated on) | Match with Native |
-|---|---|
-| Native | 90 / 87 % |
-| Quality | 84 / 78 % |
-| Balanced | 81 / 72 % |
-| Performance (the default) | 63 / 51 % |
-| Ultra Performance | 47 / 29 % |
+| Quality | Red Dead Redemption (10) | Gears of War: E-Day (5) | Black Flag Resynced (8) |
+|---|---|---|---|
+| Native, Foveated | 89 % | 84 % | 87 % |
+| Quality | 85 % | 80 % | 84 % |
+| Balanced | 78 % | 76 % | 79 % |
+| Performance (the default) | 64 % | 59 % | 68 % |
+| Ultra Performance | 51 % | 32 % | 57 % |
 
 Native is not 100 % because Foveated is on.
 
@@ -167,7 +210,7 @@ as CIE76 (about 2.3 is just noticeable side by side):
 | NR off | 2.8 | 42 % | 15 % |
 | Quality | 1.1 | 8 % | 0.4 % |
 | Balanced | 1.1 | 10 % | 0.7 % |
-| Performance | 1.5 | 17 % | 1.8 % |
+| Performance (then 832×528) | 1.5 | 17 % | 1.8 % |
 | Ultra Performance | 1.8 | 24 % | 3.8 % |
 
 What 1/2 gives up in play, measured with an earlier version at 1088×672 in one scene (walking past a wall in Red Dead Redemption) against Native running every
@@ -199,7 +242,8 @@ downloading. It can be run again; finished steps are skipped.
 
 To remove the layer: `tools/install_layer.sh --remove`. Weights and shaders stay in `~/.local/share/everlit`, settings in `~/.config/everlit`.
 
-To update: close your games, then `git pull` and run `tools/setup.sh` with the DLL again. An update from before the Look page compiles the shaders once more.
+To update: close your games, then `git pull` and run `tools/setup.sh` with the DLL again. When the kernels have changed, as in this update, it compiles the shaders again,
+and the first start afterwards takes about a minute to show NR.
 
 Coming from linux-amdnr-rdna3: run `tools/install_layer.sh` with no game open. It takes the old layer out and moves its settings, shaders and weights.
 
@@ -296,7 +340,7 @@ Turning smoothing on sets the frame limit to Off.
 - `src/core/`: `libamdnr_vk`, the network with everything around it, C interface in [`include/amdnr_vk.h`](include/amdnr_vk.h)
 - `src/layer/`: the Vulkan layer and its menu
 - `src/shaders/`: HDR, steady lighting, motion and reuse, foveation
-- `tools/tune_shaders.py`, `patches/`: the network's shaders rewritten for the 8060S, with byte-identical results, and the grade of Natural and Cinematic, which upstream has for RDNA 4 only
+- `tools/tune_shaders.py`, `patches/`: the custom 8060S kernels, DLSSNR-RDNA3's shaders rewritten with byte-identical results, and the grade of Natural and Cinematic, which upstream has for RDNA 4 only
 - [`docs/GATES.md`](docs/GATES.md): the working log, with every measurement on the way
 
 Tests: `cmake --build build && ctest --test-dir build` (needs the GPU and the weights).
@@ -306,7 +350,7 @@ Tests: `cmake --build build && ctest --test-dir build` (needs the GPU and the we
 The network's engine and shaders are [DLSSNR-RDNA3](https://github.com/saaaaaaaaaaaaaaaaaas/DLSSNR-RDNA3) by mochizuki0323 (MIT), fetched at
 `v0.1.1-z1e.5` and patched at build time. The menu is [Dear ImGui](https://github.com/ocornut/imgui) (MIT) with the Roboto font.
 See [`THIRD_PARTY.md`](THIRD_PARTY.md). DLSS and the network's weights are NVIDIA's; the game pictures belong to their owners,
-CD PROJEKT RED, Crystal Dynamics and Microsoft.
+CD PROJEKT RED, Crystal Dynamics, Microsoft, Rockstar Games and Ubisoft.
 
 Written with [Claude Code](https://claude.com/claude-code).
 
