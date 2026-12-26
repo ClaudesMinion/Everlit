@@ -50,12 +50,13 @@ struct Instance { VkInstance handle; PFN_vkGetInstanceProcAddr gipa; };
     X(CmdPipelineBarrier) X(CmdCopyImage) X(CmdBeginRendering) X(CmdEndRendering) X(CmdClearAttachments)
 
 struct Slot {   // one swapchain image's
-    VkImage image; VkImageView view = VK_NULL_HANDLE; VkCommandPool pool = VK_NULL_HANDLE; VkCommandBuffer cmd = VK_NULL_HANDLE;
+    VkImage image; VkImageView view = VK_NULL_HANDLE, whole = VK_NULL_HANDLE; VkCommandPool pool = VK_NULL_HANDLE; VkCommandBuffer cmd = VK_NULL_HANDLE;
     VkFence fence = VK_NULL_HANDLE; VkSemaphore done = VK_NULL_HANDLE; bool pending = false;
 };
 struct Swapchain {
     VkSwapchainKHR handle; VkSurfaceKHR surface; VkFormat format; VkColorSpaceKHR space; VkExtent2D extent; bool usable = false;
     std::vector<Slot> slots; uint32_t family = UINT32_MAX;
+    bool straight = false;   // the network's work goes straight into its images
     bool expand = false, hdr_offered = false; VkFormat game_format = VK_FORMAT_UNDEFINED; Expand::Pictures pictures;   // Auto HDR: what the game draws into
     VkImage kept = VK_NULL_HANDLE; VkDeviceMemory kept_memory = VK_NULL_HANDLE;   // the game's own picture, for Compare
 };
@@ -349,6 +350,7 @@ void free_swapchain(Device& d, Swapchain& s) {
     for (Slot& x : s.slots) {
         if (x.pending) { d.WaitForFences(d.handle, 1, &x.fence, VK_TRUE, UINT64_MAX); if (d.probe) d.probe->done(x.fence); }
         if (x.view) d.DestroyImageView(d.handle, x.view, nullptr);
+        if (x.whole) d.DestroyImageView(d.handle, x.whole, nullptr);
         if (x.pool) d.DestroyCommandPool(d.handle, x.pool, nullptr);
         if (x.fence) d.DestroyFence(d.handle, x.fence, nullptr);
         if (x.done) d.DestroySemaphore(d.handle, x.done, nullptr);
@@ -410,6 +412,17 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateSwapchain(VkDevice h, const VkSwapchainCrea
     VkSwapchainCreateInfoKHR mine = *ci;
     const bool can = caps_of && caps_of(d->physical, ci->surface, &caps) == VK_SUCCESS && (caps.supportedUsageFlags & need) == need && ci->imageArrayLayers == 1;
     if (can) mine.imageUsage |= need;
+    // Read and written by compute as well: then no copy in and out (0.09 ms, HDR10 0.22, at 2560x1600). Drawing into such an image takes
+    // the same time as before (docs/GATES.md, outside the network). Not for sRGB images, which compute cannot write
+    constexpr VkImageUsageFlags kStraight = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT;
+    const auto takes = [&](VkFormat f) {
+        const auto of = reinterpret_cast<PFN_vkGetPhysicalDeviceFormatProperties>(d->instance.gipa(d->instance.handle, "vkGetPhysicalDeviceFormatProperties"));
+        VkFormatProperties q{}; if (of) of(d->physical, f, &q);
+        constexpr VkFormatFeatureFlags both = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT;
+        const char* const no = std::getenv("EVERLIT_COPY");   // for comparing
+        return can && !(no && *no == '1') && (caps.supportedUsageFlags & kStraight) == kStraight && (q.optimalTilingFeatures & both) == both;
+    };
+    bool straight = false;
     VkResult r = VK_ERROR_UNKNOWN; bool expand = false, offered = false;
     Expand::Pictures pictures;
     if (can) {   // does the display take HDR10?
@@ -424,7 +437,8 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateSwapchain(VkDevice h, const VkSwapchainCrea
     if (d->settings.auto_hdr && offered && !d->expand_failed && !others && ci->imageColorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR && Expand::takes(ci->imageFormat) &&
         ci->imageExtent.width >= 640 && ci->imageExtent.height >= 360 && d->expand.prepare(h, d->gdpa)) {
         VkSwapchainCreateInfoKHR hdr = mine; hdr.imageFormat = Expand::kFormat; hdr.imageColorSpace = VK_COLOR_SPACE_HDR10_ST2084_EXT; hdr.flags = timing;
-        hdr.imageUsage = need;   // whatever else the game does with its images, it does with ours
+        const bool too = takes(Expand::kFormat);
+        hdr.imageUsage = need | (too ? kStraight : 0);   // whatever else the game does with its images, it does with ours
         // the game's list of view formats is for its own images: out of the chain while the real swapchain is made
         const VkImageFormatListCreateInfo* list = nullptr; const void** before = &hdr.pNext;
         for (auto* p = static_cast<const VkBaseInStructure*>(ci->pNext); p; p = p->pNext) {
@@ -434,6 +448,8 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateSwapchain(VkDevice h, const VkSwapchainCrea
         const void* const was = *before;
         if (list) *before = list->pNext;
         r = d->CreateSwapchainKHR(h, &hdr, a, out);
+        if (too && r != VK_SUCCESS && r != VK_ERROR_NATIVE_WINDOW_IN_USE_KHR) { hdr.imageUsage = need; r = d->CreateSwapchainKHR(h, &hdr, a, out); }
+        if (r == VK_SUCCESS) straight = hdr.imageUsage != need;
         if (list) *before = was;
         if (r == VK_SUCCESS) {
             uint32_t n = 0; d->GetSwapchainImagesKHR(h, *out, &n, nullptr);
@@ -441,7 +457,12 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateSwapchain(VkDevice h, const VkSwapchainCrea
             if (!expand) { LOG("Auto HDR: no memory for the game's images"); d->expand.free(pictures); d->DestroySwapchainKHR(h, *out, a); *out = VK_NULL_HANDLE; mine.oldSwapchain = VK_NULL_HANDLE; d->expand_failed = true; }
         } else { LOG("Auto HDR: the HDR10 swapchain was refused (%d)", int(r)); d->expand_failed = true; }
     }
-    if (!expand) r = d->CreateSwapchainKHR(h, &mine, a, out);
+    if (!expand) {
+        straight = takes(ci->imageFormat);
+        VkSwapchainCreateInfoKHR more = mine; if (straight) more.imageUsage |= kStraight;
+        r = d->CreateSwapchainKHR(h, &more, a, out);
+        if (straight && r != VK_SUCCESS && r != VK_ERROR_NATIVE_WINDOW_IN_USE_KHR) { straight = false; r = d->CreateSwapchainKHR(h, &mine, a, out); }
+    }
     bool usable = can && r == VK_SUCCESS;
     if (can && r != VK_SUCCESS && r != VK_ERROR_NATIVE_WINDOW_IN_USE_KHR) r = d->CreateSwapchainKHR(h, ci, a, out);
     if (r != VK_SUCCESS) return r;
@@ -460,8 +481,9 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateSwapchain(VkDevice h, const VkSwapchainCrea
     }
     uint32_t n = 0; d->GetSwapchainImagesKHR(h, *out, &n, nullptr); std::vector<VkImage> im(n); d->GetSwapchainImagesKHR(h, *out, &n, im.data());
     for (VkImage i : im) s->slots.push_back(Slot{i});
-    LOG("swapchain %ux%u, format %d, colour space %d (%s)%s", s->extent.width, s->extent.height, int(ci->imageFormat), int(ci->imageColorSpace),
-        expand ? "SDR" : s->space == VK_COLOR_SPACE_HDR10_ST2084_EXT ? "HDR10" : s->space == VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT ? "scRGB" : "SDR", expand ? ", shown as HDR10 by Auto HDR" : usable ? "" : ": cannot be processed");
+    s->straight = straight && usable && n <= 16;   // AmdnrFrame.view: no more frames under way than that
+    LOG("swapchain %ux%u, format %d, colour space %d (%s)%s%s", s->extent.width, s->extent.height, int(ci->imageFormat), int(ci->imageColorSpace),
+        expand ? "SDR" : s->space == VK_COLOR_SPACE_HDR10_ST2084_EXT ? "HDR10" : s->space == VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT ? "scRGB" : "SDR", expand ? ", shown as HDR10 by Auto HDR" : usable ? "" : ": cannot be processed", s->straight ? "" : ", by copies");
     { std::lock_guard<std::recursive_mutex> g(d->queue_mutex); if (lsfg().signal(s->space)) lsfg().write(d->settings); }   // takes effect at the first frame, as a change in the menu does
     d->pacer.reset(); d->fg_can = lsfg().problem().empty();
     std::lock_guard g(d->lock); d->menu_on = *out; d->swapchains[*out] = std::move(s);
@@ -517,6 +539,8 @@ bool make_slots(Device& d, Swapchain& s, uint32_t family) {
         vi.image = x.image; vi.viewType = VK_IMAGE_VIEW_TYPE_2D; vi.format = s.format; vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
         VkImageViewUsageCreateInfo vu{VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO, nullptr, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT}; vi.pNext = &vu;
         if (d.CreateImageView(d.handle, &vi, nullptr, &x.view)) return false;
+        vu.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT;
+        if (s.straight && d.CreateImageView(d.handle, &vi, nullptr, &x.whole)) { x.whole = VK_NULL_HANDLE; s.straight = false; }
     }
     s.family = family;
     return true;
@@ -679,7 +703,7 @@ bool process(Device& d, Swapchain& s, uint32_t index, VkQueue q, uint32_t family
             std::string now[2] = {d.probe->remembered(0), d.probe->remembered(1)};
             if (now[0] != d.settings.depth_image || now[1] != d.settings.motion_image) { d.settings.depth_image = now[0]; d.settings.motion_image = now[1]; d.settings.save_game(); }
         }
-        AmdnrFrame f{}; f.image = x.image; f.format = s.format; f.width = s.extent.width; f.height = s.extent.height;
+        AmdnrFrame f{}; f.image = x.image; f.view = x.whole; f.format = s.format; f.width = s.extent.width; f.height = s.extent.height;
         f.layout_before = at; f.layout_after = VK_IMAGE_LAYOUT_GENERAL;
         f.colour_space = pq ? AMDNR_COLOUR_HDR10 : scrgb ? AMDNR_COLOUR_SCRGB : AMDNR_COLOUR_SDR;
         if (amdnr_record_dispatch(d.now.ctx, x.cmd, &f) == AMDNR_OK) at = VK_IMAGE_LAYOUT_GENERAL;

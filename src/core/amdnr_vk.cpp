@@ -518,7 +518,9 @@ struct AmdnrContext_T {
         const VkMemoryBarrier b{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT};
         vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &b, 0, nullptr, 0, nullptr);
         const uint32_t k[5] = {W, H, hu_odd, hu_fresh ? 1u : 0u, linear ? 1u : 0u};
-        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, hu_pipe_layout, 0, 1, &hu_set, 0, nullptr);
+        VkDescriptorSet with = hu_set;
+        if (straight) with = pass ? straight->hud : with_view(hu_set, straight->hud, {2, 3, 4}, hdr_sampler, 0, 1);   // one set for both passes
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, hu_pipe_layout, 0, 1, &with, 0, nullptr);
         vkCmdPushConstants(cmd, hu_pipe_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof k, k);
         const uint32_t tw = (W + 15) / 16, th = (H + 15) / 16;
         if (!pass) {
@@ -766,9 +768,10 @@ struct AmdnrContext_T {
     }
     void fovea_pass(VkCommandBuffer cmd, uint32_t set) {
         const bool down = set > 2;
+        const VkDescriptorSet with = straight && set == 3 ? with_view(fo_set[3], straight->down, {3}, fo_sampler, 0, 32) : fo_set[set];
         const int32_t pc[4] = {int32_t(w), int32_t(h), int32_t(down ? W : nw), int32_t(down ? H : nh)};
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, fo_pipe[down ? 2 : set ? 1 : 0]);
-        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, fo_pipe_layout, 0, 1, &fo_set[set], 0, nullptr);
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, fo_pipe_layout, 0, 1, &with, 0, nullptr);
         vkCmdPushConstants(cmd, fo_pipe_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, pc);
         vkCmdDispatch(cmd, ((set ? w : nw) + 7) / 8, ((set ? h : nh) + 7) / 8, 1);
     }
@@ -952,10 +955,41 @@ struct AmdnrContext_T {
         cut = size_t(int64_t(cut) + step); cut_step = step; cut_gap = std::fabs(d); cut_wait = 24;
         phase_ms[0] = phase_ms[1] = 0.0f;
     }
+    // Straight on the game's image (AmdnrFrame.view): the passes that read or write `frame` take a copy of their set with that view in
+    // its place. One for each of the last kStraight frames, so that none is written while the GPU still reads it
+    static constexpr uint32_t kStraight = 16;
+    struct Straight { VkDescriptorSet hdr[2] = {}, down = VK_NULL_HANDLE, hud = VK_NULL_HANDLE; };
+    VkDescriptorPool sg_pool = VK_NULL_HANDLE; Straight sg[kStraight]; Straight* straight = nullptr; VkImageView sg_view = VK_NULL_HANDLE;
+    void need_straight() {
+        const VkDevice v = dev.device;
+        if (!sg_pool) {
+            const VkDescriptorPoolSize ps[3]{{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kStraight * 14}, {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, kStraight * 12}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kStraight}};
+            VkDescriptorPoolCreateInfo di{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO}; di.maxSets = 4 * kStraight; di.poolSizeCount = 3; di.pPoolSizes = ps;
+            vk_check(vkCreateDescriptorPool(v, &di, nullptr, &sg_pool), "vkCreateDescriptorPool");
+        }
+        const auto get = [&](VkDescriptorSet& set, VkDescriptorSetLayout l) {
+            VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO}; ai.descriptorPool = sg_pool; ai.descriptorSetCount = 1; ai.pSetLayouts = &l;
+            if (!set) vk_check(vkAllocateDescriptorSets(v, &ai, &set), "vkAllocateDescriptorSets");
+        };
+        for (Straight& x : sg) { get(x.hdr[0], hdr_layout); get(x.hdr[1], hdr_layout); get(x.down, fo_layout); if (hud) get(x.hud, hu_layout); }
+    }
+    // `to`: `from`'s bindings `same`, and the game's image at `sampled` and (below 32) `stored`
+    VkDescriptorSet with_view(VkDescriptorSet from, VkDescriptorSet to, std::initializer_list<uint32_t> same, VkSampler sampler, uint32_t sampled, uint32_t stored) {
+        VkCopyDescriptorSet cp[8]; uint32_t n = 0;
+        for (const uint32_t b : same) cp[n++] = {VK_STRUCTURE_TYPE_COPY_DESCRIPTOR_SET, nullptr, from, b, 0, to, b, 0, 1};
+        const VkDescriptorImageInfo info{sampler, sg_view, VK_IMAGE_LAYOUT_GENERAL};
+        const VkWriteDescriptorSet wr[2]{{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, to, sampled, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &info, nullptr, nullptr},
+                                         {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, to, stored, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &info, nullptr, nullptr}};
+        vkUpdateDescriptorSets(dev.device, stored < 32 ? 2 : 1, wr, n, cp);
+        return to;
+    }
     void hdr_pass(VkCommandBuffer cmd, uint32_t pass, const w2::Constants& k, uint32_t set = 0) {
+        VkDescriptorSet with = hdr_set[set];
+        if (straight && pass == 3) with = with_view(with, straight->hdr[1], {0, 1, 3, 6, 7, 8, 9}, hdr_sampler, 2, 4);
+        else if (straight && pass != 1) with = with_view(with, straight->hdr[pass ? 1 : 0], {0, 1, 6, 7, 8}, hdr_sampler, 2, 4);
         const uint32_t x = pass == 1 ? w : W, y = pass == 1 ? h : H;
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, hdr_pipe[pass]);
-        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, hdr_pipe_layout, 0, 1, &hdr_set[set], 0, nullptr);
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, hdr_pipe_layout, 0, 1, &with, 0, nullptr);
         vkCmdPushConstants(cmd, hdr_pipe_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof k, &k);
         vkCmdDispatch(cmd, (x + 7) / 8, (y + 7) / 8, 1);
     }
@@ -970,6 +1004,7 @@ struct AmdnrContext_T {
         if (hdr_layout) vkDestroyDescriptorSetLayout(dev.device, hdr_layout, nullptr);
         for (VkPipeline v : hu_pipe) if (v) vkDestroyPipeline(dev.device, v, nullptr);
         if (hu_pool) vkDestroyDescriptorPool(dev.device, hu_pool, nullptr);
+        if (sg_pool) vkDestroyDescriptorPool(dev.device, sg_pool, nullptr);
         if (hu_pipe_layout) vkDestroyPipelineLayout(dev.device, hu_pipe_layout, nullptr);
         if (hu_layout) vkDestroyDescriptorSetLayout(dev.device, hu_layout, nullptr);
         if (sh_pipe) vkDestroyPipeline(dev.device, sh_pipe, nullptr);
@@ -1511,7 +1546,12 @@ AMDNR_API AmdnrResult amdnr_record_dispatch(AmdnrContext ctx, VkCommandBuffer cm
         const bool sharp = c.sharpen > 0.0f;   // only what the network adds
         const bool track = spread > 1 || steady || sharp;   // the edit follows the picture's motion (amdnr_reuse.comp)
         const bool compose = c.reduced() || hdr || c.controls.strength < 1.0f || c.look.colour < 1.0f || track || c.foveated() || c.inner || c.hud;
-        Image& frame = compose || c.frame.format == kF16 ? c.frame : c.whole;
+        // Straight on the game's image where its pixels are what `frame` would hold: neither copied in nor out
+        static const bool one_tap = amdnr::own_env("ONE_TAP") != nullptr;   // for measuring
+        const bool straight = f->view && track && c.reduced() && !one_tap && c.half == 0 && !is_srgb8(f->format) && f->format != VK_FORMAT_R32G32B32A32_SFLOAT && c.frame.format == frame_format(f->format);
+        Image given; given.image = f->image; given.w = c.W; given.h = c.H; given.format = f->format;
+        Image& frame = straight ? given : compose || c.frame.format == kF16 ? c.frame : c.whole;
+        const auto in = [&](VkImageLayout l) { return straight ? VK_IMAGE_LAYOUT_GENERAL : l; };   // the layout `frame` is in: the game's image stays in one
         if (!frame.image) frame = c.make_image(c.W, c.H, kF16, AmdnrContext_T::kUsage);
         if (track) c.need_spread();
         if (c.config.game_data) c.need_guide();
@@ -1523,6 +1563,8 @@ AMDNR_API AmdnrResult amdnr_record_dispatch(AmdnrContext ctx, VkCommandBuffer cm
         if (hdr || c.hud || sharp) c.need_hdr();
         if (c.hud) c.need_hud(true);
         if (sharp) c.need_sharpen(true);
+        struct Leave { AmdnrContext_T& c; ~Leave() { c.straight = nullptr; } } leave{c};
+        if (straight) { c.need_straight(); c.straight = &c.sg[c.recorded % AmdnrContext_T::kStraight]; c.sg_view = f->view; }
         const bool srgb = is_srgb8(f->format);
         if (srgb && (!c.twin.image || c.twin.format != unorm_twin(f->format)))
             { c.free_image(c.twin); c.twin = c.make_image(c.W, c.H, unorm_twin(f->format),
@@ -1536,7 +1578,8 @@ AMDNR_API AmdnrResult amdnr_record_dispatch(AmdnrContext ctx, VkCommandBuffer cm
         stamp(0);
         c.phase_of[slot] = 0;
 
-        if (half != 2) {
+        if (straight) barrier(cmd, f->image, f->layout_before, VK_IMAGE_LAYOUT_GENERAL, kAll, kRW, kAll, kRW);
+        else if (half != 2) {
         // 1. the game's frame -> `frame`
         barrier(cmd, f->image, f->layout_before, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, kAll, kRW, kXfer, VK_ACCESS_TRANSFER_READ_BIT);
         barrier(cmd, frame.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, kAll, kRW, kXfer, VK_ACCESS_TRANSFER_WRITE_BIT);
@@ -1590,13 +1633,13 @@ AMDNR_API AmdnrResult amdnr_record_dispatch(AmdnrContext ctx, VkCommandBuffer cm
             if (lights && (hdr || track)) constants.colour_limit |= 2u;   // upstream's own stage knows no second bit
             if (track) constants.model_work_scale = std::min(constants.model_work_scale, 0.999f);   // PASS 2 takes its edits, at 100 % too
             if (c.hud && half != 2) {
-                barrier(cmd, frame.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL, kXfer, VK_ACCESS_TRANSFER_WRITE_BIT, cs, srw);
+                barrier(cmd, frame.image, in(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL), VK_IMAGE_LAYOUT_GENERAL, kXfer, VK_ACCESS_TRANSFER_WRITE_BIT, cs, srw);
                 c.hud_pass(cmd, 0, hdr && !pq);
-                barrier(cmd, frame.image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, cs, srw, kXfer, VK_ACCESS_TRANSFER_WRITE_BIT);
+                barrier(cmd, frame.image, VK_IMAGE_LAYOUT_GENERAL, in(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL), cs, srw, kXfer, VK_ACCESS_TRANSFER_WRITE_BIT);
             }
             if (half != 2) {
             if (hdr) {
-                barrier(cmd, frame.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL, kXfer,
+                barrier(cmd, frame.image, in(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL), VK_IMAGE_LAYOUT_GENERAL, kXfer,
                         VK_ACCESS_TRANSFER_WRITE_BIT, cs, srw);
                 barrier(cmd, c.enc.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL, kAll, kRW, cs, VK_ACCESS_SHADER_WRITE_BIT);
                 if (!track) for (VkImage im : {c.edit[0].image, c.edit[1].image})
@@ -1605,16 +1648,15 @@ AMDNR_API AmdnrResult amdnr_record_dispatch(AmdnrContext ctx, VkCommandBuffer cm
                 barrier(cmd, c.enc.image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, cs,
                         VK_ACCESS_SHADER_WRITE_BIT, kXfer, VK_ACCESS_TRANSFER_READ_BIT);
             } else {
-                barrier(cmd, frame.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, kXfer,
+                barrier(cmd, frame.image, in(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL), in(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL), kXfer,
                         VK_ACCESS_TRANSFER_WRITE_BIT, kXfer, VK_ACCESS_TRANSFER_READ_BIT);
             }
             barrier(cmd, c.proxy.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, kAll, kRW, kXfer, VK_ACCESS_TRANSFER_WRITE_BIT);
-            static const bool one_tap = amdnr::own_env("ONE_TAP") != nullptr;   // for measuring
             if (track && c.reduced() && !one_tap) {
-                barrier(cmd, source.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL, kXfer, VK_ACCESS_TRANSFER_READ_BIT, cs, VK_ACCESS_SHADER_READ_BIT);
+                barrier(cmd, source.image, hdr ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL : in(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL), VK_IMAGE_LAYOUT_GENERAL, kXfer, VK_ACCESS_TRANSFER_READ_BIT, cs, VK_ACCESS_SHADER_READ_BIT);
                 barrier(cmd, c.proxy.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL, kXfer, VK_ACCESS_TRANSFER_WRITE_BIT, cs, VK_ACCESS_SHADER_WRITE_BIT);
                 c.fovea_pass(cmd, hdr ? 4 : 3);
-                barrier(cmd, source.image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, cs, VK_ACCESS_SHADER_READ_BIT, kXfer, VK_ACCESS_TRANSFER_READ_BIT);
+                barrier(cmd, source.image, VK_IMAGE_LAYOUT_GENERAL, hdr ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL : in(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL), cs, VK_ACCESS_SHADER_READ_BIT, kXfer, VK_ACCESS_TRANSFER_READ_BIT);
                 barrier(cmd, c.proxy.image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, cs, VK_ACCESS_SHADER_WRITE_BIT, kXfer, VK_ACCESS_TRANSFER_READ_BIT);
             } else {
                 blit(cmd, source.image, c.W, c.H, c.proxy.image, c.w, c.h);
@@ -1630,7 +1672,7 @@ AMDNR_API AmdnrResult amdnr_record_dispatch(AmdnrContext ctx, VkCommandBuffer cm
                 if (c.guiding) c.guide_pass(cmd);
                 spread_edit(c, cmd, !hdr);
                 if (hdr) barrier(cmd, frame.image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL, cs, srw, cs, srw);
-                else barrier(cmd, frame.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL, kXfer, VK_ACCESS_TRANSFER_READ_BIT, cs, srw);
+                else barrier(cmd, frame.image, in(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL), VK_IMAGE_LAYOUT_GENERAL, kXfer, VK_ACCESS_TRANSFER_READ_BIT, cs, srw);
                 if (sharp) c.sharpen_pass(cmd, c.flip ? 1 : 0);
                 const bool guarded = c.guiding && c.guard > 0.0f;
                 if (guarded) { constants.guide_width = uint32_t(c.tick % AmdnrContext_T::kLayers); constants.mv_scale_x = c.guard; }
@@ -1687,6 +1729,8 @@ AMDNR_API AmdnrResult amdnr_record_dispatch(AmdnrContext ctx, VkCommandBuffer cm
         }
 
         // 4. `frame` -> the game's frame
+        if (straight) barrier(cmd, f->image, VK_IMAGE_LAYOUT_GENERAL, f->layout_after, kAll, kRW, kAll, kRW);
+        else {
         barrier(cmd, frame.image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, kAll, kRW, kXfer, VK_ACCESS_TRANSFER_READ_BIT);
         barrier(cmd, f->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, kXfer,
                 VK_ACCESS_TRANSFER_READ_BIT, kXfer, VK_ACCESS_TRANSFER_WRITE_BIT);
@@ -1701,6 +1745,7 @@ AMDNR_API AmdnrResult amdnr_record_dispatch(AmdnrContext ctx, VkCommandBuffer cm
             blit(cmd, frame.image, c.W, c.H, f->image, c.W, c.H);
         }
         barrier(cmd, f->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, f->layout_after, kXfer, VK_ACCESS_TRANSFER_WRITE_BIT, kAll, kRW);
+        }
         stamp(5);
         ++c.recorded; c.game = {}; c.guiding = false;
     });

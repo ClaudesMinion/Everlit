@@ -121,6 +121,9 @@ typedef struct AmdnrFrame {
     VkImageLayout layout_before;   /* the layout it is in when the recorded work starts */
     VkImageLayout layout_after;    /* the layout to leave it in */
     AmdnrColourSpace colour_space; /* may change from frame to frame */
+    VkImageView view;              /* 0, or a view of `image` in `format`, whose usage has SAMPLED and STORAGE: the picture is then made
+                                    * straight on `image` where that gives the same pixels, without a copy in and out. It must stay
+                                    * until the recorded work is done, with no more than 16 frames recorded and not done */
 } AmdnrFrame;
 
 typedef struct AmdnrContext_T* AmdnrContext;
