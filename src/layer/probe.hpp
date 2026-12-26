@@ -33,10 +33,14 @@ public:
     // brightness. space: ui.frag's SPACE. The locked ones, or those EVERLIT_SHOW_GAME_DATA=#12,#31 names by the log's number
     static bool shows();             // EVERLIT_SHOW_GAME_DATA
     void show(VkCommandBuffer cmd, VkImage to, VkExtent2D size, int space, VkQueue q, uint32_t family, VkFence fence);
-    struct Status { bool depth = false, motion = false; float motion_used = 0; const char* word = "none"; };   // motion_used: 0..1, while it fades in
+    struct Status { bool depth = false, motion = false; float motion_used = 0; const char* word = "none"; bool decided = false; };   // decided: there is a verdict, if only that there is none
+      // motion_used: 0..1, while it fades in
     Status status();                 // what is locked
     // What was locked in this game before, "" for nothing: tried first, and sooner sure. remembered() gives what to keep for the next start
-    void remember(const std::string& depth, const std::string& motion);
+    // Where nothing is remembered it learns first: watches, uses nothing, and decides after enough play
+    void remember(const std::string& depth, const std::string& motion, const std::string& about);
+    std::string about();             // the scores, the day and the tests of what is remembered
+    void forget();                   // Search again
     std::string remembered(int kind);   // 0 depth, 1 motion
     void sent(bool ok);              // the command buffer went to the queue, or was thrown away
     void done(VkFence fence);        // signalled, before it is reset

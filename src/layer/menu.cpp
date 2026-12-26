@@ -375,20 +375,20 @@ void Menu::window(const MenuInfo& i, Settings& s) {
     } else if (page_ == 1) {
         static const char* const kStyles[3] = {"Standard", "Natural", "Cinematic"};
         static const char* const kAbout[3] = {"The network's own look.", "Softer contrast. Detail starts at 60% to stay steady.", "The network's film-like grade."};
-        const bool found = i.game_data && (i.depth || i.motion);
+        const bool found = i.game_data && (i.depth || i.motion || i.data_decided), learning = i.game_data && !found && !std::strcmp(i.data_word, "learning");
         if (!found) advanced_ = false;   // lost while playing: the usual rows
         const float head = ImGui::GetCursorPosY();
         text(kText, advanced_ ? " " : "Style");
         if (i.game_data) {   // the corner of that line
             const float below = ImGui::GetCursorPosY(); ImGui::PushFont(nullptr, small);
-            const char* const what = found ? "Advanced" : "No game data"; const float tw = ImGui::CalcTextSize(what).x, th = ImGui::GetTextLineHeight();
+            const char* const what = found ? "Advanced" : learning ? "Learning" : "No game data"; const float tw = ImGui::CalcTextSize(what).x, th = ImGui::GetTextLineHeight();
             if (found) {
                 const float bw = std::ceil(tw + 28 * k), bh = std::ceil(th + 14 * k);
                 ImGui::SetCursorPos(ImVec2(full - 20 * k - bw, head - std::round((bh - ImGui::GetFontSize()) / 2)));
                 ImGui::PushID("view"); if (pill(what, advanced_, ImVec2(bw, bh), k)) advanced_ = !advanced_; ImGui::PopID();
             } else {
                 ImGui::SetCursorPos(ImVec2(full - 20 * k - tw, head)); text(kMuted, what);
-                tip("This game's depth and motion were not found. Everything else works as usual.", k);
+                tip(learning ? "Watching this game for its depth and motion, over a few minutes of play. Nothing is changed meanwhile." : "This game's depth and motion were not found. Everything else works as usual.", k);
             }
             ImGui::PopFont(); ImGui::SetCursorPosY(below);
         }
@@ -401,6 +401,10 @@ void Menu::window(const MenuInfo& i, Settings& s) {
             if (!i.carried) muted("Needs Steady lighting, or less than All per frame.", small);
             {
                 const float y = ImGui::GetCursorPosY(); ImGui::SetCursorPosY(y + (38 * k - ImGui::GetTextLineHeight()) / 2); text(kText, "Game data");
+                if (i.data_decided) {
+                    ImGui::SetCursorPos(ImVec2(full - 20 * k - 248 * k, y)); if (pill("Search again", false, ImVec2(140 * k, 36 * k), k, kKey)) search_ = true;
+                    tip("Forgets what was found in this game and learns it anew, over a few minutes of play. For after a game's update.", k);
+                }
                 ImGui::SetCursorPos(ImVec2(full - 20 * k - 100 * k, y)); pill("Show", false, ImVec2(100 * k, 36 * k), k, kKey); show = ImGui::IsItemActive();
                 tip("Hold to see what was found: depth on the left, near is bright; motion on the right, its direction as colour.", k);
             }

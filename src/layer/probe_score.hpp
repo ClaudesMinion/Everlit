@@ -4,6 +4,8 @@
 #include <cmath>
 #include <cstdint>
 #include <utility>
+#include <map>
+#include <string>
 #include <vector>
 
 namespace amdnr {
@@ -192,4 +194,28 @@ inline DepthMotion score_depth_motion(const std::vector<Cell>& c, const std::vec
     }
     return out;
 }
+
+// Learning (docs/GATES.md, step 1.3): every image like it is one signature, whatever becomes of the image itself, and what its checks said is kept with it
+struct Need { uint32_t checks = 1500; double seconds = 180; uint32_t cuts = 3; };   // of play that could tell, before anything is decided
+struct Tally {
+    uint32_t told = 0, passed = 0, votes[12] = {}; float mean = 0, mid = 0, distance = 0, plane = 0, parallax = 0;
+    void add(Verdict v, float score) { if (v == Verdict::kUnsure) return; ++told; passed += v == Verdict::kPass; mean += (score - mean) / float(std::min(told, 2000u)); }
+    float share() const { return told ? float(passed) / float(told) : 0; }
+    int way() const { return int(std::max_element(votes, votes + 12) - votes); }   // unit * 4 + flip
+    int near_end() const { return distance > 0.5f ? 2 : mid < 0.5f ? 0 : 1; }     // 0 the high end, 1 the low end, 2 it is the distance itself
+};
+struct Learner {   // of one kind
+    std::map<std::string, Tally> all; uint32_t told = 0; double seconds = 0, last = -1;
+    void add(const std::string& signature, Verdict v, float score, double now) {
+        if (v == Verdict::kUnsure) return;
+        ++told; if (last >= 0 && now > last && now - last < 1) seconds += now - last;   // menus and loading screens tell nothing and do not count
+        last = std::max(last, now); all[signature].add(v, score);
+    }
+    bool enough(const Need& n, uint32_t cuts) const { return told >= n.checks && seconds >= n.seconds && cuts >= n.cuts; }
+    const std::pair<const std::string, Tally>* best(const Need& n) const {   // null: none of them
+        const std::pair<const std::string, Tally>* b = nullptr; const auto worth = [](const Tally& t) { return t.share() * t.mean; };
+        for (const auto& x : all) if (x.second.told >= std::max(10u, n.checks / 20) && x.second.share() >= 0.5f && (!b || worth(x.second) > worth(b->second))) b = &x;
+        return b;
+    }
+};
 }  // namespace amdnr

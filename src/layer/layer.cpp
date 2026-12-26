@@ -336,7 +336,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice phys, const VkDevic
     if (d->ready && (d->probe = Probe::make(*out, phys, d->gdpa, next.handle, next.gipa)))
         d->probe->queue_lock([](void* u) { static_cast<Device*>(u)->queue_mutex.lock(); }, [](void* u) { static_cast<Device*>(u)->queue_mutex.unlock(); }, d.get());
     lsfg().load(d->settings);
-    if (d->probe) d->probe->remember(d->settings.depth_image, d->settings.motion_image);
+    if (d->probe) d->probe->remember(d->settings.depth_image, d->settings.motion_image, d->settings.game_data);
     if (d->ready) LOG("on in %s: quality %s, %s", game_name().c_str(), kQuality[d->settings.quality], d->settings.on ? "on" : "off");
     else LOG("not running in %s: %s", game_name().c_str(), problem.c_str());
     std::lock_guard g(g_lock); g_devices[key(*out)] = d;
@@ -643,7 +643,7 @@ bool process(Device& d, Swapchain& s, uint32_t index, VkQueue q, uint32_t family
             InputFrame in; input().poll(s.surface, in);
             MenuInfo i; i.extent = s.extent; i.space = space; i.signal = s.space; i.hdr = pq || scrgb; i.running = run; i.building = d.busy; i.limit_fps = float(d.limit_now()); i.by_fg = d.fg_auto(); i.refresh = d.refresh; i.expanding = s.expand; if (told) { i.desk_peak = desk.peak; i.desk_white = desk.white; i.peak = lights().peak; i.paper_white = lights().white; } i.hdr_offered = s.hdr_offered && !d.expand_failed;
             { const Pacer::Stats p = d.pacer.stats(); i.work_ms = p.work_ms; i.gpu_busy = p.busy; i.missed = p.missed; }
-            if (d.probe && Probe::on()) { const Probe::Status t = d.probe->status(); i.game_data = true; i.depth = t.depth; i.motion = t.motion; i.data_word = t.word; i.carried = d.settings.spread > 1 || d.settings.steady || d.settings.sharpen > 0; }
+            if (d.probe && Probe::on()) { const Probe::Status t = d.probe->status(); i.game_data = true; i.depth = t.depth; i.motion = t.motion; i.data_word = t.word; i.data_decided = t.decided; i.carried = d.settings.spread > 1 || d.settings.steady || d.settings.sharpen > 0; }
             i.problem = !known ? "This game's colour format isn't supported." : d.problem;
             if (run) { i.gpu_ms = amdnr_get_last_gpu_time_ms(d.now.ctx); amdnr_get_last_gpu_split_ms(d.now.ctx, i.split); amdnr_get_work_extent(d.now.ctx, &i.work_w, &i.work_h); amdnr_get_pass2_extent(d.now.ctx, &i.pass2_w, &i.pass2_h); }
             if (d.menu.open()) {   // what each quality works at here: once for a screen
@@ -655,7 +655,7 @@ bool process(Device& d, Swapchain& s, uint32_t index, VkQueue q, uint32_t family
                 std::copy(levels, levels + 5, i.levels);
             }
             i.spread = shares(d); i.sparse = sparse(d);
-            menu = d.menu.frame(in, i, d.settings, dt);
+            menu = d.menu.frame(in, i, d.settings, dt); if (d.menu.take_search() && d.probe) d.probe->forget();
         }
     }
     const bool probing = d.probe && s.handle == d.menu_on && d.probe->wants(s.extent);
@@ -701,7 +701,7 @@ bool process(Device& d, Swapchain& s, uint32_t index, VkQueue q, uint32_t family
         if (guided) {   // the game's own depth and motion, for this frame only
             AmdnrGameData u = d.probe->take(x.cmd, q, family, x.fence); u.edge_guard *= d.settings.edge_guard; u.game_motion *= d.settings.game_motion ? 1.0f : 0.0f; amdnr_set_game_data(d.now.ctx, &u);
             std::string now[2] = {d.probe->remembered(0), d.probe->remembered(1)};
-            if (now[0] != d.settings.depth_image || now[1] != d.settings.motion_image) { d.settings.depth_image = now[0]; d.settings.motion_image = now[1]; d.settings.save_game(); }
+            if (now[0] != d.settings.depth_image || now[1] != d.settings.motion_image) { d.settings.depth_image = now[0]; d.settings.motion_image = now[1]; d.settings.game_data = d.probe->about(); d.settings.save_game(); }
         }
         AmdnrFrame f{}; f.image = x.image; f.view = x.whole; f.format = s.format; f.width = s.extent.width; f.height = s.extent.height;
         f.layout_before = at; f.layout_after = VK_IMAGE_LAYOUT_GENERAL;

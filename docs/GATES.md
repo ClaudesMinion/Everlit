@@ -1500,3 +1500,25 @@ Known weak place: an open field with only ground and sky. Its depth has no edges
 among its boxes for this reason.
 
 `probe.sh` 17 of 17 with a new case `fast` (camera x10), `trust_test` with nine new checks, synchronization validation 0 messages. Not measured yet: a real game, and the cost at a game's frame rate (1.5).
+
+## Game data that holds, step 1.3: learn once, then know (2026-12-26, test window only)
+
+A game with no verdict is **learned**: every image is checked, none is used. Decided for depth and motion each by itself after 1500 checks that could tell, 3 minutes of play (only time in which
+checks could tell counts, so menus and loading screens do not) and 3 cuts. The image has to be right in at least half of its checks. What is kept, in the game's file: format, size as a share of the
+screen, how it is used, its place among its like, and which end is near or how the vectors are written (`depth_image`, `motion_image`, or `none`); `game_data_found` has the scores, the day and the
+number of the tests. An older version's entry is not a verdict: that game is learned anew.
+
+**Known:** used from the next cut after the verdict, and from the first frame of every later start. No search any more, only the image and its like. Learned anew once in a run where no such image
+turns up in 30 s of play, or it is wrong from the start, or it fails and cannot prove itself again. **Search again** in the Look page's Advanced view clears the verdict; the corner of that page
+says `Learning` meanwhile. `EVERLIT_GAME_DATA_LEARN=checks,seconds,cuts` for tests.
+
+Seen: the right two chosen, right in 100 % of their checks and the three wrong ones in 0 %; in use from the first second at the next start; a wrong verdict and one that finds nothing replaced by the
+right one. `probe.sh` 21 of 21 (new: `learning`, `learned`, `wrong_known`, `no_such`), `trust_test` with eight more checks, synchronization validation 0 messages.
+While learning the network is handed nothing, and nothing handed over is the picture without game data to the bit (`guide_test`). Comparing two whole runs says nothing: two with game data off
+differ too, as the network starts at another frame each time.
+
+Open: a game whose depth and vectors stay empty throughout tells nothing, so it goes on learning and never gets the word `none`. The three minutes have not been tried in a game.
+
+ctest on this step: 45 of 46, then `guide_fourth` 3 of 3 by itself on the same build. It failed once with six tests sharing the GPU. That gate has no room: at 1/4 per frame Edge guard may be 1 % further from
+every frame's own work over the whole picture, and is (0.924 against 0.915, limit 0.924) while the edges get better. In the failing run all figures were about 0.005 lower; why load should move them is not known.
+Nothing it tests was changed here, and the gate is left as it is.
