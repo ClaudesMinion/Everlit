@@ -1405,3 +1405,48 @@ Bars drawn over three stills (RDR face, Gears firelight, Black Flag sky), film 2
 edge (before: specks of 0.12 to 0.21, and 0.24 to 0.65 at the edge). Lettering, menu and the 23 stills as before, the tree's shimmer 0.267 -> 0.278. Protect HUD as a whole +0.32 ms (was
 +0.30, within the spread of the runs). Synchronization validation 0 messages. `tests/text_check.py` has bars whose edges fall inside a tile. Bars that are not exactly black (dithered, or with
 grain over them) are not recognised. ctest 46 of 46.
+
+## The three networks compared at Native, HDR10 (2026-12-26, measured only, nothing changed)
+
+Question: does a network other than Ultra give a better Native picture? Shipped library with a network switch added in a scratch copy.
+The big network is `CC_SILVER_AARDWOLD` (NVIDIA 310.8.0), the small one `CC_SMALL_FP8` (310.9.16); neither has our kernel tuning.
+
+Match with NVIDIA's own RTX 5090 output (one portrait, SDR, every frame, not foveated), 1080p / 1440p:
+
+| Network | against NVIDIA's small | against NVIDIA's big |
+|---|---|---|
+| Ultra (shipped) | 97.3 / 97.4 % | 82.0 / 80.0 % |
+| Small, untrimmed | 99.1 / 99.3 % | 83.5 / 80.2 % |
+| Big | 67.6 / 78.1 % | 98.8 / 99.1 % |
+
+GPU time, 2560x1600 HDR10, mean of two rounds:
+
+| Network | Native, All | Native, 1/2 | Native, Foveated, 1/2 | Performance, 1/2 |
+|---|---|---|---|---|
+| Ultra (shipped) | 37.5 ms | 20.9 ms | 16.8 ms | 3.7 ms |
+| Small, untrimmed | 48.1 ms | 26.8 ms | 20.5 ms | 4.5 ms |
+| Big | 84.9 ms | 44.4 ms | 32.8 ms | 7.1 ms |
+
+23 stills, Native, HDR10, not foveated: Ultra reproduces 95.6 % of the small network's change (Red Dead Redemption 97.0, Black Flag 95.6,
+Gears 92.9; lowest 87.5, gears_red_ruins). The big network changes the picture more (mean 13.4 codes of 1023 against 10.5; broad light and
+colour 15.1 against 11.1, fine detail 9.8 against 8.6) and is a different look, not a closer one: 61.8 % match with the small network.
+At 896x560 it keeps 50 % of its own Native change (Ultra 63 %).
+
+### The big network at Performance and Ultra Performance (2026-12-26, measured only)
+
+2560x1600, HDR10, Standard, Steady on. Each network's match is with its own Native, not foveated, on the 23 stills with the whole network every frame.
+Flicker: how much the change jumps along the picture's own motion, 1/2 per frame, six clips of 22 frames (RDR cabin, walk; Gears red, fire; Black Flag storm, swim).
+
+| | Performance: shipped | Performance: big | Ultra Performance: shipped | Ultra Performance: big |
+|---|---|---|---|---|
+| GPU time, 1/2 | 3.61 ms | 7.05 ms | 2.54 ms | 4.86 ms |
+| GPU time, All | 6.03 ms | 12.76 ms | 4.05 ms | 8.69 ms |
+| Match with own Native, mean | 63 % | 50 % | 46 % | 31 % |
+| RDR / Gears / Black Flag | 66 / 54 / 64 % | 49 / 45 / 55 % | 50 / 29 / 52 % | 33 / 23 / 35 % |
+| Worst still | 36 % | -16 % | 11 % | -62 % |
+| Flicker per pixel, big against shipped | - | +47 % | - | +53 % |
+| Broad light / colour flicker | - | +58 / +59 % | - | +71 / +67 % |
+| Flicker as a share of its own change | 10.3 % | 9.9 % | 11.7 % | 10.8 % |
+
+It flickers more because it changes more, not because it is less steady for its strength. Synchronization validation: 0 messages at both sizes, 1/2 and All (8 frames each).
+For the big network's 7 ms the shipped one runs Balanced (1344x832, 6.54 ms), which reaches 81 / 71 / 76 % of its Native.
