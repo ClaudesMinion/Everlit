@@ -1364,3 +1364,33 @@ HDR10, Performance 896x560, 1/2, Standard, 2560x1600. Change by NR in codes of 1
 
 `tests/text_check.py` (SDR, HDR10, scRGB; the first frame): subtitles 89 to 90 % taken back, menu 100 %, bare picture 0.00 to 0.05 % touched. Synchronization validation 0 messages in modes 2
 and 3, SDR and HDR10; ctest 46 of 46. Only one real menu was at hand; menus over a moving or blurred game picture are untested, there only the letters and flat boxes are kept.
+
+### Leaves against the sky (2026-12-26)
+
+The gaps deep in a tree were taken for letters: the open sky they show was further off than the 5 tiles that were asked. Now the frame's plain tiles are counted by colour (32 steps each
+way), and strokes of a colour that over half a percent of the frame has in plain tiles are sky. A tile is judged by its bright strokes: the gaps, not the branches; the letters, not their outline.
+Letters of the sky's own colour (white on a bright sky) would go with them, so those have to prove themselves: in place for 8 frames **while the picture moves**. All other lettering, and
+menus, are kept from the first frame as before.
+
+RDR's tree against the light, HDR10 for the pixels, `--pan` for the shimmer:
+
+| | NR alone | Before | Now |
+|---|---|---|---|
+| Scene touched, outside the minimap | - | 1.08 % | 0.04 % |
+| Shimmer, 3 pixels a frame | 0.267 | 0.310 (+16 %) | 0.277 (+4 %) |
+| Shimmer, 1 pixel a frame | 0.317 | - | 0.327 (+3 %) |
+
+Six lines of lettering that stand still over a scene sliding 4 pixels a frame, half of them on bright sky (hud_test, HDR10), share of NR's change taken back:
+
+| | First frames | After 20 frames of motion | Stopped again |
+|---|---|---|---|
+| Tree against the light | 18 % | 77 % | 68 % |
+| Grass at sunset | 3 % | 88 % | 89 % |
+| Platform | 39 % | 69 % | 71 % |
+
+- **What it costs**: white letters on a sky of the same colour are kept only after 8 frames of motion, and not at all while the camera has not moved. On the 23 stills (no motion) four scenes
+  with bright sky keep 1.8 to 3.5 codes of change on their lettering, up to 1.5 on the other nineteen; before it was 0.3 to 1.4 on all.
+- Time: +0.17 ms (was +0.13), Protect HUD as a whole +0.30 as before. Synchronization validation 0 messages.
+- Dropped: 16 colour steps (took white lettering on bright skies for sky more often); letting a tile through when its strokes are of one exact colour (RDR's sky is too, in patches: shimmer
+  0.334); counting stillness at rest (3.6 % of the tree caught as soon as the camera stops).
+- `tests/text_check.py` has a drawn tree now; ctest 46 of 46.

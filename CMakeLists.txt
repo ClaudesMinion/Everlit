@@ -158,7 +158,7 @@ foreach(pass 0 1 2)
     DEPENDS src/shaders/amdnr_hud.comp)
   list(APPEND AMDNR_HUD_SPV ${out})
 endforeach()
-foreach(pass 0 1 2 3)
+foreach(pass 0 1 2 3 4)
   set(out ${CMAKE_BINARY_DIR}/gen/amdnr_text${pass}_spv.h)
   add_custom_command(OUTPUT ${out}
     COMMAND ${GLSLANG} -V --target-env vulkan1.3 -DPASS=${pass} --vn amdnr_text${pass}_spv -o ${out} ${CMAKE_SOURCE_DIR}/src/shaders/amdnr_text.comp

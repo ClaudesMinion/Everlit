@@ -1,13 +1,15 @@
 #version 460
-// Text protection (libamdnr_vk.so): the game's own pixels on its lettering, found in the frame itself, so from the first one on.
+// Text protection (libamdnr_vk.so): the game's own pixels on its lettering, found in the frame itself, so from the first one on
+// (only letters of the very colour of the sky have to stand still for eight while the picture moves).
 // Letters are thin strokes of one exact colour with the same kind of edge on both sides; a menu is a place of exact flat colours
 // with sharp steps between them. A game's scene has neither: its light and textures change from pixel to pixel.
 //   PASS 0, before the network, 16x16 tiles: the strokes, a bit each, and what the tile is made of; every second pixel each way
 //           is asked, which finds any stroke of two pixels and more
+//   PASS 4, an invocation per tile: how many tiles of open sky (or of any one colour) the frame has, by colour
 //   PASS 1, an invocation per tile: is it lettering, is it a menu; gaps in leaves have the colour of the open sky beside them
 //   PASS 2: the game's pixels and how much of them is to stay, into `kept`
 //   PASS 3, after the network: back over `frame`
-#if PASS <= 1
+#if PASS <= 1 || PASS == 4
 layout(local_size_x = 8, local_size_y = 8) in;
 #else
 layout(local_size_x = 16, local_size_y = 16) in;
@@ -15,15 +17,22 @@ layout(local_size_x = 16, local_size_y = 16) in;
 layout(set = 0, binding = 0) uniform sampler2D frame_in;
 layout(set = 0, binding = 1) uniform writeonly image2D frame_out;
 layout(set = 0, binding = 4, rgba16f) uniform image2D kept;
-// A tile's words: 0, 1 the strokes; 2 how many strokes, flat pixels and steps (9 bits each); 3, 4 its colours if it is one; 5, 6 its strokes' colours; 7 flags
+// A tile's words: 0, 1 the strokes; 2 how many strokes, flat pixels and steps (9 bits each); 3, 4 its colours if it is one; 5, 6 its strokes' colours (of the bright ones if it has any: letters, not their outline; sky, not the branches); 7 flags; from the frames before: 8, 9 the strokes it held on to, 10 for how many
 layout(set = 0, binding = 3, std430) buffer Tiles { uint hud[]; };   // amdnr_hud.comp's tiles (6 words each) come first
 layout(push_constant) uniform K { ivec2 size; uint odd, fresh, linear; } k;
-const uint kInk = 1u, kMenu = 2u, kSaved = 4u, kWords = 8u;
+const uint kInk = 1u, kMenu = 2u, kSaved = 4u, kWords = 11u, kHeld = 8u;
 
 ivec2 grid() { return (k.size + 15) / 16; }
 bool in_grid(ivec2 t) { return all(greaterThanEqual(t, ivec2(0))) && all(lessThan(t, grid())); }
 uint at(ivec2 t) { const ivec2 g = grid(); return uint(g.x * g.y) * 6u + uint(t.y * g.x + t.x) * kWords; }
 uint sums() { return at(ivec2(0, grid().y)); }   // behind the tiles: how many are menu, and how many of those for their steps
+const uint kBins = 32768u;   // colours in 32 steps each way, behind the four sums
+uint bins() { return sums() + 4u; }   // sums 2, 3: tiles with strokes, and those whose strokes went elsewhere
+bool stays(uint i) {   // the strokes are where they were when this tile began to hold on to them
+    const uint a = hud[i + 8u], b = hud[i + 9u], c = hud[i], d = hud[i + 1u];
+    return (bitCount(a & c) + bitCount(b & d)) * 8 >= (bitCount(a | c) + bitCount(b | d)) * 6;
+}
+uvec3 bin(vec3 c) { return uvec3(clamp(c * 31.9, 0.0, 31.0)); }
 vec3 raw(ivec2 p) { return texelFetch(frame_in, clamp(p, ivec2(0), k.size - 1), 0).rgb; }
 vec3 shown(vec3 v) { return k.linear != 0u ? sqrt(clamp(v, 0.0, 12.5) / 5.0) : v; }
 uint pack(vec3 c) { const uvec3 u = uvec3(clamp(c / 1.6, 0.0, 1.0) * 1023.0 + 0.5); return u.r | u.g << 10 | u.b << 20; }
@@ -32,15 +41,15 @@ float top(vec3 v) { return max(v.x, max(v.y, v.z)); }
 
 #if PASS == 0
 const float kEdge = 30.0 / 255.0, kStep = 16.0 / 255.0, kSolid = 8.0 / 255.0;
-shared uint s_bits[2], s_ink, s_flat, s_step, s_lo[3], s_hi[3];
+shared uint s_bits[2], s_ink, s_flat, s_step, s_lo[6], s_hi[6];   // bright strokes, dark strokes
 uvec2 signs(vec3 c, vec3 q) { const vec3 d = c - q; return uvec2(top(d) > kEdge, top(-d) > kEdge); }
-bool stroke(ivec2 p, vec3 c, ivec2 d, int far) {   // brighter, or darker, than what is on both sides of it
+uint stroke(ivec2 p, vec3 c, ivec2 d, int far) {   // 1 brighter, 2 darker than what is on both sides of it, 0 neither
     uvec2 a = uvec2(0);
     for (int i = 1; i <= far && a == uvec2(0); ++i) a = signs(c, shown(raw(p - d * i)));
-    if (a == uvec2(0)) return false;
+    if (a == uvec2(0)) return 0u;
     uvec2 b = uvec2(0);
     for (int i = 1; i <= far && b == uvec2(0); ++i) b = signs(c, shown(raw(p + d * i)));
-    return any(notEqual(a & b, uvec2(0)));
+    return (a.x & b.x) != 0u ? 1u : (a.y & b.y) * 2u;
 }
 bool step_to(ivec2 p, vec3 c, ivec2 d) {   // another flat colour a few pixels on
     const ivec2 q = p + d * 5;
@@ -51,7 +60,7 @@ void main() {
     const ivec2 p = ivec2(gl_GlobalInvocationID.xy) * 2, t = ivec2(gl_WorkGroupID.xy);
     const uint l = gl_LocalInvocationIndex;
     if (l < 2u) s_bits[l] = 0u;
-    if (l < 3u) { s_lo[l] = 0xffffffffu; s_hi[l] = 0u; }
+    if (l < 6u) { s_lo[l] = 0xffffffffu; s_hi[l] = 0u; }
     if (l == 0u) { s_ink = 0u; s_flat = 0u; s_step = 0u; }
     memoryBarrierShared(); barrier();
     if (all(lessThan(p, k.size))) {
@@ -65,16 +74,20 @@ void main() {
                 atomicAdd(s_flat, 1u);
                 if (step_to(p, c, ivec2(1, 0)) || step_to(p, c, ivec2(0, 1))) atomicAdd(s_step, 1u);
             }
-            if (n >= (k.size.y < 1300 ? 4 : 6) && (stroke(p, c, ivec2(1, 0), far) || stroke(p, c, ivec2(0, 1), far))) {
+            uint kind = 0u;
+            if (n >= (k.size.y < 1300 ? 4 : 6)) { kind = stroke(p, c, ivec2(1, 0), far); if (kind == 0u) kind = stroke(p, c, ivec2(0, 1), far); }
+            if (kind != 0u) {
                 atomicOr(s_bits[l >> 5], 1u << (l & 31u)); atomicAdd(s_ink, 1u);
                 const uvec3 u = uvec3(clamp(c / 1.6, 0.0, 1.0) * 1023.0 + 0.5);
-                for (int i = 0; i < 3; ++i) { atomicMin(s_lo[i], u[i]); atomicMax(s_hi[i], u[i]); }
+                const int o = kind == 1u ? 0 : 3;
+                for (int i = 0; i < 3; ++i) { atomicMin(s_lo[o + i], u[i]); atomicMax(s_hi[o + i], u[i]); }
             }
         }
     }
     memoryBarrierShared(); barrier();
     if (l != 0u) return;
-    if (t == ivec2(0)) { hud[sums()] = 0u; hud[sums() + 1u] = 0u; }
+    if (t == ivec2(0)) { hud[sums()] = 0u; hud[sums() + 1u] = 0u; hud[sums() + 2u] = 0u; hud[sums() + 3u] = 0u; }
+    for (uint j = uint(t.y * grid().x + t.x); j < kBins; j += uint(grid().x * grid().y)) hud[bins() + j] = 0u;
     const uint i = at(t);
     for (uint j = 0u; j < 2u; ++j) hud[i + j] = s_bits[j];
     hud[i + 2u] = min(s_ink, 511u) | min(s_flat, 511u) << 9 | min(s_step, 511u) << 18;
@@ -82,10 +95,20 @@ void main() {
     for (int y = 0; y < 4; ++y) for (int x = 0; x < 4; ++x) { const vec3 c = shown(raw(t * 16 + ivec2(x, y) * 5)); lo = min(lo, c); hi = max(hi, c); }
     const bool solid = top(hi - lo) <= kSolid;
     hud[i + 3u] = solid ? pack(lo) : 0xffffffffu; hud[i + 4u] = solid ? pack(hi) : 0u;
-    hud[i + 5u] = s_lo[0] | s_lo[1] << 10 | s_lo[2] << 20; hud[i + 6u] = s_hi[0] | s_hi[1] << 10 | s_hi[2] << 20;
+    const int o = s_lo[0] != 0xffffffffu ? 0 : 3;
+    hud[i + 5u] = s_lo[o] | s_lo[o + 1] << 10 | s_lo[o + 2] << 20; hud[i + 6u] = s_hi[o] | s_hi[o + 1] << 10 | s_hi[o + 2] << 20;
 }
 #elif PASS == 1
 const float kAlike = 12.0 / 255.0;
+bool common_colour(vec3 c) {   // over half a percent of the frame is plain tiles of about this colour
+    const ivec3 b = ivec3(bin(c));
+    uint n = 0u;
+    for (int z = -1; z <= 1; ++z) for (int y = -1; y <= 1; ++y) for (int x = -1; x <= 1; ++x) {
+        const ivec3 q = b + ivec3(x, y, z);
+        if (all(greaterThanEqual(q, ivec3(0))) && all(lessThan(q, ivec3(32)))) n += hud[bins() + uint(q.x + q.y * 32 + q.z * 1024)];
+    }
+    return n * 200u > uint(grid().x * grid().y);
+}
 void main() {
     const ivec2 t = ivec2(gl_GlobalInvocationID.xy);
     if (!in_grid(t)) return;
@@ -98,6 +121,14 @@ void main() {
     }
     if (flat_ * 5u > area * 3u && steps * 160u > area) { flags |= kMenu; atomicAdd(hud[sums() + 1u], 1u); }
     if (black >= 6u && (hud[i + 2u] >> 9 & 511u) >= 60u && hud[i + 3u] == 0u && hud[i + 4u] == 0u) flags |= kMenu;   // plain black: a menu's ground, bars
+    // Letters on a sky of their own colour: they stand still, gaps in leaves do not for long. What it holds on to is where the
+    // strokes were when it began, so a slow drift counts too
+    uint held = hud[i + 10u];
+    if (k.fresh != 0u) held = 0u;
+    if (k.fresh != 0u || !stays(i)) { held -= min(held, 3u); hud[i + 8u] = hud[i]; hud[i + 9u] = hud[i + 1u]; }
+    else if (hud[sums() + 3u] * 8u > hud[sums() + 2u]) held = min(held + 1u, 2u * kHeld);   // at rest everything stands still: no proof
+    if ((hud[i + 2u] & 511u) == 0u) held = 0u;
+    hud[i + 10u] = held;
     if ((hud[i + 2u] & 511u) != 0u && ink >= 15u) {
         const vec3 lo = unpack(hud[i + 5u]) + kAlike, hi = unpack(hud[i + 6u]) - kAlike;
         bool sky = false;
@@ -105,10 +136,22 @@ void main() {
             const uint j = at(t + ivec2(x, y));
             if (hud[j + 3u] != 0xffffffffu && all(greaterThanEqual(lo, unpack(hud[j + 3u]))) && all(lessThanEqual(hi, unpack(hud[j + 4u])))) { sky = true; break; }
         }
-        if (!sky) flags |= kInk;
+        if (!sky) {   // deep in a tree the open sky is further off: is this a colour the frame has whole tiles of?
+            sky = common_colour(unpack(hud[i + 5u])) && common_colour(unpack(hud[i + 6u]));   // white letters among the gaps are not
+        }
+        if (!sky || held >= kHeld) flags |= kInk;
     }
     if ((flags & kMenu) != 0u) atomicAdd(hud[sums()], 1u);
     hud[i + 7u] = flags;
+}
+#elif PASS == 4
+void main() {
+    const ivec2 t = ivec2(gl_GlobalInvocationID.xy);
+    if (!in_grid(t)) return;
+    if ((hud[at(t) + 2u] & 511u) != 0u) { atomicAdd(hud[sums() + 2u], 1u); if (!stays(at(t))) atomicAdd(hud[sums() + 3u], 1u); }
+    if (hud[at(t) + 3u] == 0xffffffffu) return;
+    const uvec3 b = bin((unpack(hud[at(t) + 3u]) + unpack(hud[at(t) + 4u])) * 0.5);
+    if (b != uvec3(0u)) atomicAdd(hud[bins() + b.x + b.y * 32u + b.z * 1024u], 1u);
 }
 #elif PASS == 2
 shared uint s_bits[18];

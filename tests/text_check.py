@@ -13,8 +13,12 @@ def lines(im, rows):   # the picture with its lettering, and where the ink is
     return im, np.asarray(ink) > 200
 menu = Image.new("RGB", (W, H)); d = ImageDraw.Draw(menu)
 for y in range(200, 800, 60): d.rectangle((1200, y, 1320, y + 44), fill=(60, 60, 60)); d.rectangle((1340, y, 1460, y + 44), fill=(180, 180, 180))
+# a tree against the light: a sky with a slow gradient, seen through gaps of a few pixels
+n = np.random.default_rng(1).random((H // 6 + 2, W // 6 + 2)); leaf = np.asarray(Image.fromarray((n * 255).astype(np.uint8)).resize((W, H), Image.BICUBIC)) < 150
+leaf[:, :600] = False; y = np.linspace(0, 12, H)[:, None]
+tree = np.stack([np.broadcast_to(np.round(c + y), (H, W)) for c in (180, 200, 230)], -1); tree = np.where(leaf[..., None], np.random.default_rng(2).integers(20, 60, (H, W, 3)), tree).astype(np.uint8)
 scenes = {"subtitles": lines(bare, [(500, 900, 40, (255, 255, 255), 2), (500, 960, 30, (255, 214, 90), 1), (60, 60, 28, (235, 235, 235), 0)]),
-          "menu": lines(menu, [(300, y, 34, (90, 90, 90), 0) for y in range(200, 800, 60)] + [(300, 80, 60, (120, 0, 0), 0)]), "bare": (bare, None)}
+          "menu": lines(menu, [(300, y, 34, (90, 90, 90), 0) for y in range(200, 800, 60)] + [(300, 80, 60, (120, 0, 0), 0)]), "bare": (bare, None), "tree": (Image.fromarray(tree), None)}
 ok = True
 for name, (im, ink) in scenes.items():
     x = np.asarray(im).astype(np.int16); f = np.full((H, W, 4), 255, np.uint8); f[..., :3] = x
@@ -24,7 +28,7 @@ for name, (im, ink) in scenes.items():
         if r.returncode: sys.exit("hud_test failed")
         out.append(np.frombuffer(r.stdout, np.uint8).reshape(H, W, 4)[..., :3].astype(np.int16))
     was, now = (np.abs(o - x).sum(-1).astype(float) for o in out)
-    if name == "bare": v = 100 * (np.abs(out[0] - out[1]).sum(-1) > 3).mean(); good = v < 1; say = f"{v:.2f} % of the scene touched"
+    if ink is None: v = 100 * (np.abs(out[0] - out[1]).sum(-1) > 3).mean(); good = v < 1; say = f"{v:.2f} % of the scene touched"
     else:
         m = ink if name == "subtitles" else np.ones((H, W), bool)
         v = 100 * (1 - now[m].sum() / max(was[m].sum(), 1)); good = v > (60 if name == "subtitles" else 95); say = f"{v:.0f} % of the change taken back"
