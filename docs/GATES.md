@@ -1156,3 +1156,60 @@ the exponentials. No kernel here spills registers, so there is no easy win like 
 | NR_MLP_STREAM=1; NR_EXPAND_GROUP=1, 2, 8; NR_EXPAND_KLOOP=1; NR_QK_TOGETHER=0; NR_PACKED_DENSE=3; NR_ACT_ALT=1; NR_ACT_HS=2; NR_ACT_PAT=1 | within 0.7 % either way, 1 round | not checked | noise, dropped |
 
 **Gate: stop.** The project gave 6 to 9 % at the 1080p presets, bit for bit. What is left is perhaps 1 to 2 % for a lot of work (an estimate, not measured).
+
+## Outside the network, step 1: the map (2026-12-25)
+
+`docs/BRIEF-outside-the-network.md`. Nothing in the project was changed: a private copy of `amdnr_vk.cpp` with a timestamp after every step, frame by frame through the runtime,
+2560x1600, a sliding still picture with a patch moving the other way, session 3's kernels, Steady on, mains, performance profile, GPU idle. Three interleaved rounds of 100 frames, the
+median; microseconds per frame, the two frames of a run averaged. The marks cost nothing measurable (3.33 ms a frame with, 3.41 without, one run each). Everything outside at Performance, 1/2, SDR: 948 to
+956 in the three rounds. Performance is 832x528. Neither size here is foveated, so foveation was not timed, nor was scRGB.
+
+| Step (1/2 per frame) | size | Perf. SDR | Perf. HDR10 | 1280x800 SDR | 1280x800 HDR10 | MB moved (Perf. SDR, estimate) | those from memory, 234 GB/s |
+|---|---|---|---|---|---|---|---|
+| **enlargement** | screen | **409** | 474 | 431 | 493 | 40 | 170 |
+| **per-pixel carry** | working | **236** | 244 | 536 | 560 | 28 | 120 |
+| HDR decode | screen | - | 170 | - | 180 | 33 | 140 |
+| motion search, all four | working | 65 | 65 | 125 | 125 | about 1 | 4 |
+| shrink | both | 64 | 80 | 82 | 80 | 20 | 85 |
+| copy in | screen | 51 | 50 | 47 | 47 | 33 | 140 |
+| copy out | screen | 46 | 46 | 45 | 45 | 33 | 140 |
+| brightness pyramid | working | 20 | 20 | 40 | 40 | 4 | 17 |
+| Steady lighting | working | 19 | 19 | 47 | 46 | 7 | 30 |
+| copies for the network | working | 17 | 12 | 34 | 26 | 7 | 30 |
+| edit means | working | 11 | 11 | 77 | 77 | 2 | 8 |
+| edit from the answer | working | 9 | 9 | 21 | 21 | 7 | 30 |
+| patch levels | working | 6 | 6 | 9 | 9 | under 1 | 2 |
+| **Outside, in all** | | **953** | **1220** | **1494** | **1752** | | |
+| network | | 2474 | 2452 | 4499 | 4493 | | |
+| Outside, every frame (All) | | 906 | 1150 | 1463 | 1684 | | |
+
+**The memory floor says little on this chip.** 234 GB/s is a 512 MB buffer copy. Copies of the frame run three times faster than that, and most small steps are at or under it: the
+cache and compression hold them. The better floor for the two big steps is the step itself with parts left out (wrong pictures, never kept), Performance SDR:
+
+| Enlargement, 412 to 414 | us | Carry, 238 | us |
+|---|---|---|---|
+| without reading the 32 samples | 251 | without the last frame's edit | 198 |
+| without the 16-tap part | 108 | without the sharp filter | 199 |
+| without the colour step | 355 | without the samples that the sharp filter replaces | 193 |
+| reads and writes the frame, nothing else | 98 | without the uncovered-places part | 219 |
+
+**Options.** Off, none of them has a pass: Sharpen, Protect HUD, Steady, the highlight guard and game data add nothing. On, at Performance 1/2 SDR: Protect HUD about +220 (learn 152, put
+back 30, the shrink after it +34), Sharpen 29, the highlight guard about 13, game data about +600 (making it ready 242, carry +198, enlargement +95, the rest search and means).
+
+**The brief's candidates against the map**
+
+| | at most | |
+|---|---|---|
+| 1. copies | 97 | only if the enlargement reads and writes the game's own image. The layer has to ask for that usage, and that may slow the game's own drawing: to be measured |
+| 2. the older run's search | 0 | needed at the default. With EVERLIT_FADE=0 it runs for nothing (22), and without fading a frame is 36 cheaper |
+| 3. samples thrown away | 45 | at both sizes to be confirmed; less where neighbouring blocks move differently |
+| 4. steps that are off | 0 | already free |
+| 5. merging small passes | a few | they are 10 to 20 each |
+| 6. patch levels | 6 | the 0.17 to 0.33 ms in the brief is no longer true |
+| 7. tap positions from a table | 2 | not worth it |
+| 7. twelve taps, nine | 73, 112 | not identical |
+| 8. narrower images | not measured | not identical; reading the samples is about 160 of the enlargement |
+| HDR only: cheaper curves in the enlargement | 33 | the decode pass has the same curve |
+
+**Gate: go on, narrowly.** Identical: at most 0.14 ms (copies 97, samples 45). With nine taps about 0.25 ms. That is over the gate's 0.2, but **the goal of 0.3 ms is not
+covered by what was measured**; only narrower images, unmeasured, could close the gap. These are ceilings, so real gains will be smaller.
