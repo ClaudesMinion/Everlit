@@ -1267,3 +1267,17 @@ README, times of all five levels: four rounds each, median, both colour spaces. 
 | Balanced | 78 % | 76 % | 79 % |
 | Performance (the default) | 64 % | 59 % | 68 % |
 | Ultra Performance | 51 % | 32 % | 57 % |
+
+## Ultra Performance: is there a better size? No (2026-12-25)
+
+HDR10, 2560x1600, 1/2 per frame, the 23 stills and the clips of three games as above. Times from one run, 9 or 10 rounds, spread 0.3 to 0.5 ms; 640x384 took 2.64 in the README's run.
+
+| Size | ms | Match, Standard: RDR / Gears / Black Flag | Match, Cinematic | Flicker against 640x384 |
+|---|---|---|---|---|
+| **640x384 (stays)** | 2.85 | 50 / 29 / 52 % | 55 / 70 / 51 % | - |
+| 640x408 | 3.01 | 32 / 30 / 41 % | 53 / 68 / 50 % | +19 / +17 / +29 % |
+| 720x456 | 3.37 | 45 / 31 / 48 % | 58 / 71 / 54 % | +18 / +9 / +20 % |
+| 768x480 | 3.37 | 48 / 31 / 51 % | 62 / 74 / 60 % | +13 / +7 / +18 % |
+| 792x496 | 3.46 | 46 / 29 / 46 % | 65 / 74 / 62 % | +20 / +15 / +25 % |
+
+Nothing between it and Performance (896x560, 3.68 ms) is better in Standard, and all flicker more. 640x384 itself flickers 8 to 13 % more than 896x560.
