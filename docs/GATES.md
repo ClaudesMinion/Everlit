@@ -1103,6 +1103,8 @@ High 13.02 / 12.34, Balanced 10.85 / 10.37, Fast 7.38 / 7.03, Faster 5.85 / 5.54
 
 ## Kernel project, session 3: the ViT (2026-12-25)
 
+Installed 2026-12-25 with session 2, not yet played.
+
 **Kept: `NR_I4_PD=2` in `gemmvqkvnorms4`** (upstream's 4 needs more registers than there are). It read four int4 steps ahead: 256 registers of operands beside
 96 of sums, 393 spilled. The kernel alone: 0.463 to 0.204 ms (-56 %, partly work that overlapped). Same bytes in all 106 values at three sizes, same finished picture at six presets.
 
@@ -1129,3 +1131,28 @@ perhaps 0.2 ms left at best, not 1.13, and the whole network's kindest floor is 
 Dropped: `attn` with NR_APIPE=1 (0.0 % on the whole network); NR_I4_PD and NR_PIPE on proj4s, vact4c, projs, projc, vact4 (within noise or slower).
 
 `tools/kernel_whole.py`: the whole network with its kernels overlapping. A kernel's own time can shrink without the network gaining; this decides.
+
+## Kernel project, session 4: the full-resolution blocks (2026-12-25)
+
+**Kept: nothing.** 1344x832, session 3's kernels as the baseline (9.57 ms in all, the six blocks 3.54), a barrier after each dispatch.
+
+What could be won at most, from throwaway builds that give a wrong picture and were never kept (2 rounds):
+
+| Left out | the six blocks | six persistent Swin kernels | whole network |
+|---|---|---|---|
+| all e4m3 rounding | -7 to -13 % (1 round) | -4 to -16 % | |
+| all lane swaps between accumulator and operand | -3 to -5 % | -1 to -3 % | |
+| both | -6 to -16 % (0.44 ms) | -5 to -18 % (0.39 ms) | about 0.8 ms, 8 to 9 % |
+
+That is with these helpers free. Any real rewrite still has to round and swap, so it can win only a part of it. The rest is matrix work (55 to 59 % by session 1's count), loads and
+the exponentials. No kernel here spills registers, so there is no easy win like those of sessions 2 and 3.
+
+| Tried | time | bytes | |
+|---|---|---|---|
+| the 448 limit after the rounding, on the packed pair (same result for every f32 >= 0 on the CPU) | 0 to +3 %; Swin 0 to +1 % | same | dropped |
+| NR_VOMERGE=1 on fswin32nh, fswindsp32nh | -5.8, -4.1 % | **different** | not allowed |
+| NR_OP_DWSEL=1 on fswindsp32nh | -0.8, then +0.2 % over 5 rounds | same | noise, dropped |
+| the same on fswinfusedup32 | -0.4 % | same | noise, dropped |
+| NR_MLP_STREAM=1; NR_EXPAND_GROUP=1, 2, 8; NR_EXPAND_KLOOP=1; NR_QK_TOGETHER=0; NR_PACKED_DENSE=3; NR_ACT_ALT=1; NR_ACT_HS=2; NR_ACT_PAT=1 | within 0.7 % either way, 1 round | not checked | noise, dropped |
+
+**Gate: stop.** The project gave 6 to 9 % at the 1080p presets, bit for bit. What is left is perhaps 1 to 2 % for a lot of work (an estimate, not measured).
