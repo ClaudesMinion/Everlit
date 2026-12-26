@@ -1394,3 +1394,14 @@ Six lines of lettering that stand still over a scene sliding 4 pixels a frame, h
 - Dropped: 16 colour steps (took white lettering on bright skies for sky more often); letting a tile through when its strokes are of one exact colour (RDR's sky is too, in patches: shimmer
   0.334); counting stillness at rest (3.6 % of the tree caught as soon as the camera stops).
 - `tests/text_check.py` has a drawn tree now; ctest 46 of 46.
+
+### Black bars (2026-12-26)
+
+NR lifts black bars: 47 to 84 codes of 1023, 0.14 to 0.26 nits at the most in their middle, up to 1.0 nit beside the picture. The text protection above kept plain black in tiles of 16
+pixels, so the tile the picture's edge falls in was half kept. Now a black pixel in or beside a tile of plain black stays black, to the last one, and the picture beside it is not touched.
+The network still runs on the whole screen; running it on the picture only (part 1 of the brief) would step the load whenever bars come and go.
+
+Bars drawn over three stills (RDR face, Gears firelight, Black Flag sky), film 264 px, thin 80 px, pillars 213 px, HDR10, Performance, Protect HUD on: **0.000 nits in all nine**, middle and
+edge (before: specks of 0.12 to 0.21, and 0.24 to 0.65 at the edge). Lettering, menu and the 23 stills as before, the tree's shimmer 0.267 -> 0.278. Protect HUD as a whole +0.32 ms (was
++0.30, within the spread of the runs). Synchronization validation 0 messages. `tests/text_check.py` has bars whose edges fall inside a tile. Bars that are not exactly black (dithered, or with
+grain over them) are not recognised. ctest 46 of 46.

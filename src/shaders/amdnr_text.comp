@@ -20,7 +20,7 @@ layout(set = 0, binding = 4, rgba16f) uniform image2D kept;
 // A tile's words: 0, 1 the strokes; 2 how many strokes, flat pixels and steps (9 bits each); 3, 4 its colours if it is one; 5, 6 its strokes' colours (of the bright ones if it has any: letters, not their outline; sky, not the branches); 7 flags; from the frames before: 8, 9 the strokes it held on to, 10 for how many
 layout(set = 0, binding = 3, std430) buffer Tiles { uint hud[]; };   // amdnr_hud.comp's tiles (6 words each) come first
 layout(push_constant) uniform K { ivec2 size; uint odd, fresh, linear; } k;
-const uint kInk = 1u, kMenu = 2u, kSaved = 4u, kWords = 11u, kHeld = 8u;
+const uint kInk = 1u, kMenu = 2u, kSaved = 4u, kBlack = 8u, kWords = 11u, kHeld = 8u;
 
 ivec2 grid() { return (k.size + 15) / 16; }
 bool in_grid(ivec2 t) { return all(greaterThanEqual(t, ivec2(0))) && all(lessThan(t, grid())); }
@@ -113,14 +113,14 @@ void main() {
     const ivec2 t = ivec2(gl_GlobalInvocationID.xy);
     if (!in_grid(t)) return;
     const uint i = at(t);
-    uint ink = 0u, flat_ = 0u, steps = 0u, area = 0u, flags = 0u, black = 0u;
+    uint ink = 0u, flat_ = 0u, steps = 0u, area = 0u, flags = 0u, black = 0u, near = 0u;
     for (int y = -2; y <= 2; ++y) for (int x = -2; x <= 2; ++x) if (in_grid(t + ivec2(x, y))) {
         const uint c = hud[at(t + ivec2(x, y)) + 2u];
-        if (max(abs(x), abs(y)) <= 1) { ink += c & 511u; black += uint(hud[at(t + ivec2(x, y)) + 4u] == 0u && hud[at(t + ivec2(x, y)) + 3u] == 0u && (c >> 9 & 511u) >= 60u); }
+        if (max(abs(x), abs(y)) <= 1) { ink += c & 511u; ++near; black += uint(hud[at(t + ivec2(x, y)) + 4u] == 0u && hud[at(t + ivec2(x, y)) + 3u] == 0u && (c >> 9 & 511u) >= 60u); }
         flat_ += c >> 9 & 511u; steps += c >> 18 & 511u; area += 64u;
     }
     if (flat_ * 5u > area * 3u && steps * 160u > area) { flags |= kMenu; atomicAdd(hud[sums() + 1u], 1u); }
-    if (black >= 6u && (hud[i + 2u] >> 9 & 511u) >= 60u && hud[i + 3u] == 0u && hud[i + 4u] == 0u) flags |= kMenu;   // plain black: a menu's ground, bars
+    if (black * 3u >= near * 2u && (hud[i + 2u] >> 9 & 511u) >= 60u && hud[i + 3u] == 0u && hud[i + 4u] == 0u) flags |= kBlack;   // plain black: a menu's ground, bars
     // Letters on a sky of their own colour: they stand still, gaps in leaves do not for long. What it holds on to is where the
     // strokes were when it began, so a slow drift counts too
     uint held = hud[i + 10u];
@@ -141,7 +141,7 @@ void main() {
         }
         if (!sky || held >= kHeld) flags |= kInk;
     }
-    if ((flags & kMenu) != 0u) atomicAdd(hud[sums()], 1u);
+    if ((flags & (kMenu | kBlack)) != 0u) atomicAdd(hud[sums()], 1u);
     hud[i + 7u] = flags;
 }
 #elif PASS == 4
@@ -156,12 +156,12 @@ void main() {
 #elif PASS == 2
 shared uint s_bits[18];
 shared float s_menu[9];
-shared bool s_any, s_inks;
+shared bool s_any, s_inks, s_black;
 shared float s_whole;   // most of the screen is a menu: then its pictures stay as they are too
 void main() {
     const ivec2 p = ivec2(gl_GlobalInvocationID.xy), t = ivec2(gl_WorkGroupID.xy), l = ivec2(gl_LocalInvocationID.xy);
     if (gl_LocalInvocationIndex == 0u) {
-        bool inks = false, menu = false;
+        bool inks = false, menu = false, black = false;
         for (int i = 0; i < 9; ++i) {
             const ivec2 q = t + ivec2(i % 3, i / 3) - 1;
             const bool there = in_grid(q);
@@ -169,11 +169,11 @@ void main() {
             const bool ink = there && (f & kInk) != 0u;
             for (int b = 0; b < 2; ++b) s_bits[i * 2 + b] = ink ? hud[j + uint(b)] : 0u;
             s_menu[i] = (f & kMenu) != 0u ? 1.0 : 0.0;
-            inks = inks || ink; menu = menu || (f & kMenu) != 0u;
+            inks = inks || ink; menu = menu || (f & kMenu) != 0u; black = black || (there && (f & kBlack) != 0u);
         }
         const float all = float(grid().x * grid().y);
         s_whole = smoothstep(0.45, 0.6, float(hud[sums()]) / all) * smoothstep(0.01, 0.02, float(hud[sums() + 1u]) / all);
-        s_inks = inks; s_any = inks || menu || s_whole > 0.0;
+        s_inks = inks; s_black = black; s_any = inks || menu || black || s_whole > 0.0;
         if (s_any) atomicOr(hud[at(t) + 7u], kSaved);
     }
     memoryBarrierShared(); barrier();
@@ -182,6 +182,7 @@ void main() {
     const ivec2 b = ivec2(floor(f)); const vec2 w = f - vec2(b); const int i = b.y * 3 + b.x;
     float m = smoothstep(0.0, 0.5, mix(mix(s_menu[i], s_menu[i + 1], w.x), mix(s_menu[i + 3], s_menu[i + 4], w.x), w.y));
     m = max(m, s_whole);
+    if (s_black && top(shown(raw(p))) < 0.0015) m = 1.0;   // beside plain black what is black stays so, to the last pixel; the picture next to it is not touched
     if (s_inks && m < 1.0) for (int y = -3; y <= 3; ++y) for (int x = -3; x <= 3; ++x) {
         const ivec2 q = l + 16 + ivec2(x, y), c = q >> 4, o = q & 15;
         if (((o.x | o.y) & 1) != 0) continue;
