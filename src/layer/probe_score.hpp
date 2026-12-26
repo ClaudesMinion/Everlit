@@ -205,7 +205,7 @@ inline DepthMotion score_depth_motion(const std::vector<Cell>& c, const std::vec
 }
 
 // Learning (docs/GATES.md, step 1.3): every image like it is one signature, whatever becomes of the image itself, and what its checks said is kept with it
-struct Need { uint32_t checks = 1500; double seconds = 180; uint32_t cuts = 3; };   // of play that could tell, before anything is decided
+struct Need { uint32_t checks = 1500; double seconds = 180; uint32_t cuts = 3; double every = 0.045; };   // every: seconds between two readings while learning   // of play that could tell, before anything is decided
 struct Tally {
     uint32_t told = 0, passed = 0, votes[12] = {}; float mean = 0, mid = 0, distance = 0, plane = 0, parallax = 0;
     void add(Verdict v, float score) { if (v == Verdict::kUnsure) return; ++told; passed += v == Verdict::kPass; mean += (score - mean) / float(std::min(told, 2000u)); }

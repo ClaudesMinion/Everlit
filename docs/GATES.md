@@ -1544,3 +1544,16 @@ that scales Edge guard and Game motion and takes 2 s from end to end. Under the 
 
 Two faults found on the way. Before the network's own estimate is there (the first frames), every image of vectors explained the picture perfectly for want of anything to compare with: such checks now
 tell nothing. And with two motion images in turn the picture before was never kept at the right moment, so motion would not have been checked at all.
+
+## Game data that holds, step 1.5: what the probe costs (2026-12-26, the test window at 100 fps, mains, performance profile)
+
+| | worker thread, ms a second | of one core |
+| --- | --- | --- |
+| off | 0 | 0 |
+| learning, as first built | 590 to 710 | 65 % |
+| **learning, twenty readings a second** | 112 to 142 | 13 % |
+| **known** | 2.5 to 3.1 | **0.28 %** (limit 1 %) |
+
+The new tests cost more than the old ones and ran on every frame; twenty a second still make over 3000 in the three minutes a verdict takes at least. A known image is not put through the old
+test, and the test of depth and motion together is left out while its edges speak for it. The window's own frame time is the same in all three (10.0 ms, held by its limit; p99 11.4 to 13.8 ms
+without a trend). **Still to be measured:** a game's frame time with the probe off, learning and knowing (GTA 6, which its processor holds back).
