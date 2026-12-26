@@ -25,8 +25,9 @@ tag=v0.1.1-z1e.5; commit=6eea0c919a8c7e1fdc71abe1f475aaf90530d45a
 [[ -d $up/toolchain/glslang && -d $up/toolchain/Vulkan-Headers ]] || (cd "$up" && bash fetch_deps.sh)
 
 echo "== 2/5 shaders"
-# the second: an install from before the Look page has no shader for its styles
-[[ -f $data/root/dlssnr-amd/shaders/shader-constants.txt && -f $data/root/dlssnr-amd/CC_SMALL_FP8_OPTIMIZED-ultra/shaders/g_fswinimagepost32_grade.spv ]] || bash "$here/tools/assemble_root.sh"
+# compiled again when the kernels in this repository are not the installed ones
+root=$data/root/dlssnr-amd
+[[ -f $root/shaders/shader-constants.txt && -f $root/kernels.id && $(<"$root/kernels.id") == "$(bash "$here/tools/kernels_id.sh")" ]] || bash "$here/tools/assemble_root.sh"
 
 echo "== 3/5 weights, from your DLL"
 if [[ ! -f $W/CC_SMALL_FP8_OPTIMIZED_INT4_SINK.bin ]]; then

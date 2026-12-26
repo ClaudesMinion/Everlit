@@ -45,6 +45,7 @@ cp "$U"/g_* "$U"/*.txt "$d/CC_SMALL_FP8_OPTIMIZED-ultra/shaders/"
 cp -r "$U/temporal" "$d/CC_SMALL_FP8_OPTIMIZED-ultra/shaders/"
 rm -rf -- "$U"
 cp -r "$ultra_data/." "$d/CC_SMALL_FP8_OPTIMIZED-ultra/"
+bash "$here/tools/kernels_id.sh" > "$d/kernels.id"   # which kernels these are: setup.sh compiles again when it no longer fits
 rm -f "$d/CC_SMALL_FP8_OPTIMIZED-ultra/"*.sha256
 
 # keep the pipeline caches and links of an earlier tree (they make starts faster)

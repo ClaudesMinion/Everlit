@@ -119,7 +119,8 @@ bool fixed_extent(AmdnrPreset p, uint32_t W, uint32_t H, uint32_t* ow, uint32_t*
         return true;
     }
     if ((p != AMDNR_PRESET_FASTER && p != AMDNR_PRESET_FASTEST) || (!tall && !wide)) return false;
-    const Extent e = p == AMDNR_PRESET_FASTEST ? Extent{640, 384, 0} : tall ? Extent{832, 528, 0} : Extent{960, 544, 0};
+    const bool measured = W >= 2560 && W <= 2880;   // where 896x560 was measured against 832x528
+    const Extent e = p == AMDNR_PRESET_FASTEST ? Extent{640, 384, 0} : wide ? Extent{960, 544, 0} : measured ? Extent{896, 560, 0} : Extent{832, 528, 0};
     if (e.w * 2 > W) return false;
     *ow = e.w; *oh = e.h;
     return true;

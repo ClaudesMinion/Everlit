@@ -1232,3 +1232,38 @@ covered by what was measured**; only narrower images, unmeasured, could close th
 - Protect HUD's learning: 118 us, of which 31 stay with the tile pass off and 57 are the pixels' work, so there was never much to win.
 - Game data: `guide_test --gate` and `game_data` pass; four ways under validation with synchronization, 0 messages.
 - Left out by the owner: the enlargement with 9 samples (0.11 ms), for the halo it risks.
+
+## Performance goes to 896x560 (2026-12-25)
+
+**Old size 832x528, new size 896x560**, on 16:10 screens 2560 to 2880 wide. Elsewhere it stays 832x528 (16:9: 960x544): not measured there. Quality stays 1472x1040, Balanced
+1344x832, Ultra Performance 640x384. Chosen by the owner from the pictures.
+
+HDR10, 2560x1600, 1/2 per frame, whole frame. Stills with NR off from three games, turned into HDR10 (RDR 10, Gears of War: E-Day 5, Assassin's Creed Black Flag Resynced 8); match
+with Native without Foveated, Standard. Flicker: how much the network's change jumps along the picture's own motion, in clips of the three games, against 832x528.
+
+| Size | ms | RDR | Gears | Black Flag | Flicker, RDR / Gears / Black Flag |
+|---|---|---|---|---|---|
+| 832x528 | 3.54 | 62 % | 52 % | 61 % | - |
+| **896x560** | 3.68 | 66 % | 54 % | 64 % | +2 / +2 / +2 % |
+| 1144x704 | 5.04 | 73 % | 59 % | 68 % | +11 / +9 / +8 % |
+| 1344x832 (Balanced) | 6.54 | 81 % | 71 % | 76 % | -6 / -6 / -14 % |
+| 1472x1040 (Quality) | 8.59 | 86 % | 76 % | 81 % | +6 / -6 / -10 % |
+| 1664x1040 | 9.76 | 88 % | 80 % | 83 % | +1 / -11 / -14 % |
+| 1728x1088 | 10.11 | 89 % | 79 % | 84 % | +3 / -9 / -12 % |
+| Native | 21.1 | 100 % | 100 % | 100 % | |
+
+- Halo beside dark edges, HDR10 codes, 832x528 to 896x560: RDR 8.0 to 7.9, Black Flag 11.6 to 12.6 (Native 6.0 and 14.0).
+- 1144x704 flickers most in all three games: nothing at 5 ms. 1664x1040 for Quality: 2 to 4 points for 1.2 ms, not visible in the stills, left alone by the owner.
+- `tools/setup.sh` kept old shaders on an update. It now compares `kernels.id` and compiles again when the patches or their settings changed. A build from nothing gave the
+  installed kernels: 524 files, all the same.
+- `ctest` 43 of 43.
+
+README, times of all five levels: four rounds each, median, both colour spaces. Match by `tools/bench.py match` on the 23 stills (SDR, whole network every frame):
+
+| Quality | Red Dead Redemption (10) | Gears of War: E-Day (5) | Black Flag Resynced (8) |
+|---|---|---|---|
+| Native, Foveated | 89 % | 84 % | 87 % |
+| Quality | 85 % | 80 % | 84 % |
+| Balanced | 78 % | 76 % | 79 % |
+| Performance (the default) | 64 % | 59 % | 68 % |
+| Ultra Performance | 51 % | 32 % | 57 % |
