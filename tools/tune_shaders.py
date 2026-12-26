@@ -13,6 +13,7 @@ upstream's sources plus patches/rdna3-8060s.patch. Every change keeps the output
   NR_MLP_STREAM, NR_PV_STREAM, NR_EXPAND_GROUP
                    the MLP's second product follows each piece of its first, and P.V each query tile: same operations, same
                    order into every sum, far fewer registers
+  NR_I4_PD         int4 operand steps read ahead
   NR_QUANT_FMA, NR_QUANT_MIXLO, NR_QUANT_UNIT, NR_FIXP_ROT
                    the e4m3 rounding and the fixed table's pair swap in fewer instructions
 """
@@ -35,7 +36,8 @@ TUNED = {
     **{k: Q + P + ["NR_QK_TOGETHER=0", "-NR_EXPAND_KLOOP"] for k in ("fswinpds64", "fswinpup64")},
     **{k: Q + P for k in ("fswinpds128", "fswinpup128", "fswinpds256", "fswinpup256")},
     **{k: Q + W for k in ("gemmproj4s", "gemmvact4c", "gemmprojc", "gemmvact4", "gemmprojt")},
-    "gemmvqkvnorms4": Q + W + ["NR_PIPE=1"],
+    # upstream reads four int4 steps ahead here: 256 registers of operands beside 96 of sums, 393 spilled. Two fit
+    "gemmvqkvnorms4": Q + W + ["NR_PIPE=1", "NR_I4_PD=2"],
     "gemmprojs": Q + W + ["NR_PIPE=2"],
     "attn": Q + ["NR_ATTN_BPF=1"],
     "vitattn": Q,

@@ -1099,4 +1099,33 @@ Dropped: both rows of each projection in one pass (+0.1 %, noise), other loops k
 NR_ACT_PAT=0 and NR_QK_TOGETHER=1 on top (within noise). Left alone: the position bias, at most 2.3 % of `fswinpds64` and it needs another layout from the host.
 
 The finished 1920x1080 picture through the library (`tests/tuned_check.py`): identical at all six presets. Median, before and after: Native 18.63 / 17.68 ms,
-High 13.02 / 12.34, Balanced 10.85 / 10.37, Fast 7.38 / 7.03, Faster 5.85 / 5.54, Fastest 3.71 / 3.53. Not installed and not yet played. Next by the map: the ViT.
+High 13.02 / 12.34, Balanced 10.85 / 10.37, Fast 7.38 / 7.03, Faster 5.85 / 5.54, Fastest 3.71 / 3.53. Installed, not yet played. Next by the map: the ViT.
+
+## Kernel project, session 3: the ViT (2026-12-25)
+
+**Kept: `NR_I4_PD=2` in `gemmvqkvnorms4`** (upstream's 4 needs more registers than there are). It read four int4 steps ahead: 256 registers of operands beside
+96 of sums, 393 spilled. The kernel alone: 0.463 to 0.204 ms (-56 %, partly work that overlapped). Same bytes in all 106 values at three sizes, same finished picture at six presets.
+
+| Whole network, kernels overlapping, against session 2 | change | |
+|---|---|---|
+| 1344x832 | **-1.9 %** (+-0.2, 5 rounds) | 9.38 to 9.21 ms |
+| 832x528 | **-2.9 %** (+-0.4, 4 rounds) | 4.75 to 4.62 ms |
+
+Frame by frame through the runtime (two runs of 350): no late frames at 1344x832, 832x528 and 1440x810. 1920x1080 presets, median before session 2 and now, from two
+runs of `tuned_check.py`: Native 18.63 / 17.21 ms, High 13.02 / 12.18, Balanced 10.85 / 10.12, Fast 7.38 / 6.90, Faster 5.85 / 5.37, Fastest 3.71 / 3.38.
+
+**What is left in the ViT is little.** A timeline of its waves in an ordinary frame (`NR_PROF`), 1344x832, per block after the change:
+
+| Step | us | its matrix work at the GPU's peak rate |
+|---|---|---|
+| vact4c | 76 | about 61 to 73: near its floor |
+| proj4s, then vqkvnorms4 | 102 | about 101: at its floor |
+| vitattn | 33 | about 22 with the exponentials |
+| projs | 30 | about 18 |
+
+**Session 1's floor for the ViT (1.03 of 2.16 ms) looks wrong**: by this timeline an int4 matrix operation takes about as long as an f16 one, not half. The ViT then has
+perhaps 0.2 ms left at best, not 1.13, and the whole network's kindest floor is nearer 6.5 ms than 5.6.
+
+Dropped: `attn` with NR_APIPE=1 (0.0 % on the whole network); NR_I4_PD and NR_PIPE on proj4s, vact4c, projs, projc, vact4 (within noise or slower).
+
+`tools/kernel_whole.py`: the whole network with its kernels overlapping. A kernel's own time can shrink without the network gaining; this decides.
