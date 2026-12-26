@@ -1281,3 +1281,54 @@ HDR10, 2560x1600, 1/2 per frame, the 23 stills and the clips of three games as a
 | 792x496 | 3.46 | 46 / 29 / 46 % | 65 / 74 / 62 % | +20 / +15 / +25 % |
 
 Nothing between it and Performance (896x560, 3.68 ms) is better in Standard, and all flicker more. 640x384 itself flickers 8 to 13 % more than 896x560.
+
+## Multi-pass for less: what does a second pass add that one pass cannot? (2026-12-26)
+
+`docs/BRIEF-multi-pass-for-less.md`. A measurement, Everlit is unchanged. **Verdict: the third case. The Look controls reproduce little of it; the further passes do work of their own.**
+
+23 stills (RDR 10, Gears of War: E-Day 5, Black Flag Resynced 8), 2560x1600, whole network each frame, Steady lighting off. Further passes at full strength with Keep colours. One pass
+at 252 settings of Light (50 to 200 %), Scenery and Skin detail (60 to 200 %), each at every Strength from 0 to 250 %, worked out from the finished pictures; then 48 finer ones around
+the best at Performance. One setting for all pictures. Share = 1 - |stand-in - target|^2 / |one pass - target|^2, in the picture's codes. Performance / Balanced:
+
+| Target | Sliders as they are (Strength and details end at 100 %) | HDR10 | SDR | With Strength above 100 % | HDR10 | SDR |
+|---|---|---|---|---|---|---|
+| 2 passes | Light 150 to 175 %, skin 60 to 100 % | 13 / 18 % | 11 / 13 % | 160 to 165 % | 50 / 52 % | 50 / 51 % |
+| 3 passes | Light 175 to 200 %, skin 60 to 80 % | 11 / 14 % | 8 / 9 % | 195 to 235 % | 42 / 44 % | 46 / 47 % |
+| 2, Multi-Pass Performance | Light 150 to 175 %, skin 60 to 100 % | 12 / 17 % | 10 / 12 % | 145 to 160 % | 47 / 47 % | 45 / 47 % |
+| 3, Multi-Pass Performance | Light 175 to 200 %, skin 60 to 80 % | 13 / 14 % | 11 / 9 % | 175 to 205 % | 42 / 40 % | 44 / 43 % |
+
+- **The measure is fair**: with one pass at 150 % Strength as the target the search returns 150 %, everything else at 100 %, share 100 %, in all four runs.
+- Everlit's Strength ends at 100 %; the brief took it to go to 200 %. The right half of the table would need that changed.
+- **Broad light (means of 32x32 blocks) and fine detail do not differ much.** Strength above 100 %, 2 passes: HDR10 53 / 41 %, SDR 47 / 52 % at Performance. Today's sliders: broad 17 to
+  29 %, fine below 0 (they make the detail worse). So it is not "light yes, detail no" either.
+- A setting picked for each picture by itself would reach 54 to 59 % for 2 passes: the limit is the controls, not the one setting for all.
+- Crops (face, foliage, armour): two and three passes draw pores, wrinkles and cloth; Strength 160 % darkens the face and greys the sky instead.
+
+| Shimmer, `--pan 3`, 1/2, SDR, Performance | RDR face | Black Flag jungle | Gears face |
+|---|---|---|---|
+| One pass | 0.175 | 0.256 | 0.133 |
+| Stand-in, today's sliders | 0.182 | 0.267 | 0.144 |
+| 2 passes / with Multi-Pass Performance | 0.321 / 0.264 | 0.445 / 0.368 | 0.227 / 0.200 |
+| 3 passes / with Multi-Pass Performance | 0.496 / 0.374 | 0.654 / 0.509 | 0.351 / 0.300 |
+
+Balanced behaves the same (one pass 0.144 / 0.278 / 0.119, two 0.254 / 0.502 / 0.215, three 0.379 / 0.754 / 0.307).
+
+| Luminance left, HDR10 patches | Red 150 nits | Green 150 | Blue 150 | Dark blue 30 |
+|---|---|---|---|---|
+| One pass | 0.82 | 0.77 | 0.92 | 1.07 |
+| Stand-in, today's sliders | 0.84 | 0.74 | 0.87 | 1.03 |
+| Strength 160 % | 0.73 | 0.66 | 0.89 | 1.14 |
+| 2 passes | 0.66 | 0.60 | 0.87 | 1.25 |
+| 3 passes | 0.56 | 0.50 | 0.84 | 1.38 |
+
+Today's sliders avoid both side effects, Strength 160 % has about half of them.
+
+| GPU ms, 1/2 per frame, SDR, still picture | 1 pass (the stand-in's too) | 2 | 3 | 2, Multi-Pass Performance | 3, Multi-Pass Performance |
+|---|---|---|---|---|---|
+| Performance | 3.1 | 5.1 | 7.2 | 4.7 | 6.2 |
+| Balanced | 5.9 | 9.5 | 13.3 | 8.0 | 10.2 |
+
+**Which of the two ideas:** renewing the further passes less often. Further passes on the middle only would lose too much: in three pictures the middle half of the area holds 50, 49 and
+64 % of what the second pass adds, about its share of the area. Renewed at half the rate, two passes should cost about 4.1 ms at Performance and 7.7 at Balanced (one pass plus half of
+the second, worked out, not measured): 1.0 and 1.8 ms less than now, but only 0.6 and 0.3 less than Multi-Pass Performance gives already. The risk is ghosting in the carried layer, on
+top of shimmer that is 1.7 to 1.8 times one pass's. Nothing built.
