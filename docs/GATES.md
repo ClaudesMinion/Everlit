@@ -1213,3 +1213,22 @@ back 30, the shrink after it +34), Sharpen 29, the highlight guard about 13, gam
 
 **Gate: go on, narrowly.** Identical: at most 0.14 ms (copies 97, samples 45). With nine taps about 0.25 ms. That is over the gate's 0.2, but **the goal of 0.3 ms is not
 covered by what was measured**; only narrower images, unmeasured, could close the gap. These are ceilings, so real gains will be smaller.
+
+### Outside the network, step 2: the four savings (2026-12-25)
+
+2560x1600, Performance, 1/2 per frame, us a frame, three interleaved rounds. "Identical" = the hash of every finished frame, old library against new.
+
+| Change | Before -> after | Picture | |
+|---|---|---|---|
+| Skip the light samples that are thrown away | carry 239 -> 245 to 254 | identical, 30 of 30 settings | dropped: not faster |
+| Straight on the game's image, no copy in and out | outside 955 -> 867 SDR, 1241 -> 1021 HDR10; with Protect HUD 1408 -> 1237 HDR10 | identical, 60 of 60 | kept, `2b988e6` |
+| HDR decode folded into the shrink | decode + shrink 137 -> 306, outside 1024 -> 1183 | identical, 45 of 45 | dropped: slower, sixteen decodes a pixel instead of one |
+| A table for the HDR10 curve | outside 1013 -> 990 | not identical | dropped |
+| Protect HUD learns half of its tiles a frame, in turns | outside 1215 -> 1208 HDR10, 1009 -> 988 SDR | another mask | dropped: too little; `hud_check.py --gate` not run |
+| Game data: a group shares its depth reads | depth 109 -> 109 | identical, 2 of 2 | dropped: not faster |
+| Game data in one pass at the network's size, the enlargement reads the depth itself | outside 1453 -> 1406 SDR, 1611 -> 1562 HDR10 | identical, 12 of 12 | kept, `bbe076f` |
+
+- Before the copies went: a game drawing into images with storage usage is as fast as without (within 0.2 %, three formats, two runs each).
+- Protect HUD's learning: 118 us, of which 31 stay with the tile pass off and 57 are the pixels' work, so there was never much to win.
+- Game data: `guide_test --gate` and `game_data` pass; four ways under validation with synchronization, 0 messages.
+- Left out by the owner: the enlargement with 9 samples (0.11 ms), for the halo it risks.
