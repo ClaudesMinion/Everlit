@@ -43,6 +43,7 @@ one back 'locks=1 lost=1.*locks=1 lost=1.*in use depth=1.00 motion=1.00' '' --dr
 # a menu over the game, in which it draws no depth; the images made anew, at once and only much later; two motion images in turn
 one menu "$real.*in use depth=1.00 motion=1.00" 'lost=[1-9]' --menu 150 330 & pids+=($!)
 for p in "${pids[@]}"; do wait "$p" || bad=1; done; pids=()
+one over "$real.*in use depth=1.00 motion=1.00" 'lost=[1-9]' --pause 150 330 --over 150 330 & pids+=($!)
 one anew "lost=0 gone=1.*lost=0 gone=1.*in use depth=1.00 motion=1.00" '' --away 100 101 --frames 700 & pids+=($!)
 one turns "$real.*in use depth=1.00 motion=1.00" 'lost=[1-9]' --turns & pids+=($!)
 for p in "${pids[@]}"; do wait "$p" || bad=1; done; pids=()
@@ -62,11 +63,18 @@ for p in "${pids[@]}"; do wait "$p" || bad=1; done; pids=()
 LEARN=100000,1,0
 one learning 'depth n=3 locks=0.*motion n=3 locks=0' 'LOCKED|in use depth=[^0]' & pids+=($!)
 LEARN=60,1,1
+LEARN=300,1,2 one learned_over "$real" 'lost=[1-9]' --pause 40 300 --over 40 300 --frames 800 & pids+=($!)
 one learned "$real.*in use depth=1.00 motion=1.00" 'lost=[1-9]' --load 200 230 & pids+=($!)
 for p in "${pids[@]}"; do wait "$p" || bad=1; done; pids=(); LEARN=
 KNOWN='depth_image = "R16 1.000 u12 n1 near0"\nmotion_image = "RG32F 1.000 u12 n1 way0"\n'
 one wrong_known "lost=1.*$real" 'R16 [^]]* LOCKED|RG32F [^]]* LOCKED' & pids+=($!)
 KNOWN='depth_image = "D16 0.500 u22 n1 near0"\nmotion_image = "RG16S 0.500 u12 n1 way0"\n'
 one no_such "$real" 'lost=[1-9]' & pids+=($!); KNOWN=
+for p in "${pids[@]}"; do wait "$p" || bad=1; done; pids=()
+# "none" by an older version's tests is looked into again; by this one's it stands
+KNOWN='depth_image = "none"\nmotion_image = "RG16F 1.000 u12 n1 way0"\ngame_data_found = "2026-12-26, probe 2, depth none in 1794"\n'
+one old_none "$real" 'lost=[1-9]' & pids+=($!)
+KNOWN=${KNOWN/probe 2/probe 3}
+one none_stands 'depth n=3 locks=0.*RG16F [^]]* LOCKED' 'depth[^|]*LOCKED' & pids+=($!); KNOWN=
 for p in "${pids[@]}"; do wait "$p" || bad=1; done
 exit $bad

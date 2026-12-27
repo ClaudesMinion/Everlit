@@ -1609,3 +1609,26 @@ So 1/3 is no worse than 1/2 at 60 fps from 90 fps, 120 with a fast camera; 1/4 f
 Balanced 1/4 is 0.30 ms over Performance 1/2, so it misses the 0.2 ms allowed by 0.1; no preset at 1/3 or 1/4 lies inside it. For that it has 19 % less error, 15 % less at edges and 18 % less flicker.
 At the clips' 30 to 40 fps it matches Native 11 points better, with 22 % more flicker. Recommendation: keep 1/4, for 120 fps and up. The owner decides.
 `guide_test` now prints flicker along the true motion and the mean GPU time.
+
+## Game data in RDR, Part 2, first session (2026-12-26, 2560x1600, **SDR**, 75 to 115 fps, FSR at 1707x1067)
+
+| | |
+| --- | --- |
+| candidates | depth 11, motion 5 |
+| motion | **found**: RG16F 0.667, in pixels; 0.89, passed 99 % of 634; the other four 0.08 to 0.12, under 1 % |
+| depth, first round | found after 4 min 51 s: D32FS8 0.667, 0.47, passed 84 % of 523; the wrong ones 0 % |
+| depth, after "Search again" | **turned down, wrongly**: the same image passed 46 %, under the 50 % asked for |
+| motion in use | 4 min 30 s: weight 1.00 but for three dips, 0 hard failures |
+| worker thread | learning 98 ms a second on average, known 0.7 to 2 ms (0.2 % of a core) |
+| clip | 90 of 90 frames, 446 MB, no frame over 16.3 ms; motion only, and little of it |
+
+The clip through `clip_test`, error against every frame: 1/2 0.571 to **0.416** with Game motion, 1/3 0.534 to 0.423, 1/4 0.508 to 0.429; flicker 0.055 to 0.049, 0.051 to 0.048, 0.048 to 0.047.
+The owner played at 1/2, 1/3 and 1/4 with the game's motion and saw nothing wrong at 1/4.
+
+**Why depth was turned down.** For about a minute the camera stood, most likely with a menu open. The scene's depth is still drawn then, the picture's edges are the menu's, and every check failed. How well it
+went with the camera's motion (0.55 to 0.70, the wrong ones 0.02 to 0.05) was not heard while nothing moved. Now edges that do not fit count only while the picture moves (enough of it for the motion check to judge by, or by the camera's); where the game's motion is known
+and tells of none, our own estimate has no say in it. Depth and motion are read from the same frame for that: read apart, a known depth still failed under a menu, 11 times in 12 at 30 fps, now 0 in 12. `probe_test --over`: before, the right image passed 28 % and "none" was written down, and a known one failed hard; now it is found, and keeps its weight.
+"None" by an older version's tests is looked into again; what was found stays.
+
+The page: "No game data" only when both are settled; `Learning  ·  depth 12%  ·  motion 11%  ·  scene changes 0 of 3`; Search again asks once more before it forgets, and is not there while something is still learned.
+Open: motion's weight fell to 0 for 5 and for 13 seconds, by a wrong check or two with few places to tell by, and came back by itself.

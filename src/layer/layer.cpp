@@ -647,7 +647,7 @@ bool process(Device& d, Swapchain& s, uint32_t index, VkQueue q, uint32_t family
             }
             MenuInfo i; i.extent = s.extent; i.space = space; i.signal = s.space; i.hdr = pq || scrgb; i.running = run; i.building = d.busy; i.limit_fps = float(d.limit_now()); i.by_fg = d.fg_auto(); i.refresh = d.refresh; i.expanding = s.expand; if (told) { i.desk_peak = desk.peak; i.desk_white = desk.white; i.peak = lights().peak; i.paper_white = lights().white; } i.hdr_offered = s.hdr_offered && !d.expand_failed;
             { const Pacer::Stats p = d.pacer.stats(); i.work_ms = p.work_ms; i.gpu_busy = p.busy; i.missed = p.missed; }
-            if (d.probe && Probe::on()) { const Probe::Status t = d.probe->status(); i.game_data = true; i.depth = t.depth; i.motion = t.motion; i.data_word = t.word; i.data_decided = t.decided; i.carried = d.settings.spread > 1 || d.settings.steady || d.settings.sharpen > 0; }
+            if (d.probe && Probe::on()) { const Probe::Status t = d.probe->status(); i.game_data = true; i.depth = t.depth; i.motion = t.motion; i.data_word = t.word; i.data_decided = t.decided; for (int k = 0; k < 2; ++k) i.data_learned[k] = t.learned[k]; i.data_cuts = t.cuts; i.data_cuts_needed = t.cuts_needed; i.carried = d.settings.spread > 1 || d.settings.steady || d.settings.sharpen > 0; }
             i.problem = !known ? "This game's colour format isn't supported." : d.problem;
             if (run) { i.gpu_ms = amdnr_get_last_gpu_time_ms(d.now.ctx); amdnr_get_last_gpu_split_ms(d.now.ctx, i.split); amdnr_get_work_extent(d.now.ctx, &i.work_w, &i.work_h); amdnr_get_pass2_extent(d.now.ctx, &i.pass2_w, &i.pass2_h); }
             if (d.menu.open()) {   // what each quality works at here: once for a screen

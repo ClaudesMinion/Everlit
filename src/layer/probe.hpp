@@ -36,7 +36,7 @@ public:
     void record(VkCommandBuffer cmd, VkImage image, VkFormat format, int space, VkQueue q, uint32_t family, VkFence fence);
     static bool shows();             // EVERLIT_SHOW_GAME_DATA
     void show(VkCommandBuffer cmd, VkImage to, VkExtent2D size, int space, VkQueue q, uint32_t family, VkFence fence);
-    struct Status { bool depth = false, motion = false; float motion_used = 0; const char* word = "none"; bool decided = false; };   // decided: there is a verdict, if only that there is none
+    struct Status { bool depth = false, motion = false; float motion_used = 0; const char* word = "none"; bool decided = false; int learned[2] = {-1, -1}, cuts = 0, cuts_needed = 0; };   // decided: there is a verdict on both, if only that there is none. learned: how far learning is, %, -1: not learning
       // motion_used: 0..1, while it fades in
     Status status();                 // what is locked
     // What was locked in this game before, "" for nothing: tried first, and sooner sure. remembered() gives what to keep for the next start

@@ -402,8 +402,9 @@ void Menu::window(const MenuInfo& i, Settings& s) {
             {
                 const float y = ImGui::GetCursorPosY(); ImGui::SetCursorPosY(y + (38 * k - ImGui::GetTextLineHeight()) / 2); text(kText, "Game data");
                 if (i.data_decided) {
-                    ImGui::SetCursorPos(ImVec2(full - 20 * k - 248 * k, y)); if (pill("Search again", false, ImVec2(140 * k, 36 * k), k, kKey)) search_ = true;
-                    tip("Forgets what was found in this game and learns it anew, over a few minutes of play. For after a game's update.", k);
+                    ImGui::SetCursorPos(ImVec2(full - 20 * k - 248 * k, y)); if (pill(sure_ ? "Forget it?" : "Search again", sure_, ImVec2(140 * k, 36 * k), k, kKey)) { search_ = sure_; sure_ = !sure_; }
+                    else if (sure_ && !ImGui::IsItemHovered()) sure_ = false;   // one press asks, the second does it
+                    tip("Press twice. Forgets what was found in this game and learns it anew, over a few minutes of play. For after a game's update.", k);
                 }
                 ImGui::SetCursorPos(ImVec2(full - 20 * k - 100 * k, y)); pill("Show", false, ImVec2(100 * k, 36 * k), k, kKey); show = ImGui::IsItemActive();
                 tip("Hold to see what was found: depth on the left, near is bright; motion on the right, its direction as colour.", k);
@@ -552,7 +553,12 @@ void Menu::window(const MenuInfo& i, Settings& s) {
         ImGui::Dummy(ImVec2(gw, gh));
         std::snprintf(line, sizeof line, "Network %.1f  ·  Enlarge %.1f  ·  Prepare %.1f  ·  Copies %.1f", i.split[2], i.split[3], i.split[1], i.split[0] + i.split[4]);
         if (i.running && s.on) muted(line, small);
-        if (i.game_data) { std::snprintf(line, sizeof line, "Game data: %s%s%s%s", i.depth ? "depth" : "", i.depth && i.motion ? ", " : "", i.motion ? "motion" : "", i.depth || i.motion ? "  ·  " : ""); muted((std::string(line) + i.data_word).c_str(), small); }
+        if (i.game_data) { std::snprintf(line, sizeof line, "Game data: %s%s%s%s", i.depth ? "depth" : "", i.depth && i.motion ? ", " : "", i.motion ? "motion" : "", i.depth || i.motion ? "  ·  " : ""); muted((std::string(line) + i.data_word).c_str(), small);
+            if (i.data_learned[0] >= 0 || i.data_learned[1] >= 0) {
+                std::string t = "Learning"; for (int n = 0; n < 2; ++n) if (i.data_learned[n] >= 0) t += (n ? "  ·  motion " : "  ·  depth ") + std::to_string(i.data_learned[n]) + "%";
+                if (i.data_cuts < i.data_cuts_needed) t += "  ·  scene changes " + std::to_string(i.data_cuts) + " of " + std::to_string(i.data_cuts_needed);
+                muted(t.c_str(), small);
+            } }
         if (i.limit_fps > 0) { std::snprintf(line, sizeof line, "Frame %.1f ms  ·  GPU %.0f%%  ·  missed %.1f%%", i.work_ms, 100 * i.gpu_busy, 100 * i.missed); muted(line, small); }
     } else {
         const auto row = [&](const char* name, int which, int key) {
