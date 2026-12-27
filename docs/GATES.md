@@ -1974,3 +1974,14 @@ alone where none fits); both. Halo in HDR10 codes, 23 stills:
 
 **The halo is the network's own.** Native, which is not enlarged at all, has 6.4 and 12.5; the enlargement adds 1.5 in RDR and nothing in Black Flag. No enlargement can take a third off, and none of these takes off anything that matters.
 Lowering it means taking away from the network's own light beside edges, which moves the picture away from Native. Flicker and time were not measured. No code stays.
+
+## Picture ideas, 3: no banding (2026-12-27): **checked, nothing to fix, nothing built**
+
+23 stills in 8 bits, Performance. A step: a one-code change with flat pixels on both sides, running on for at least 7 of 9 rows or columns.
+
+- **8-bit output:** 381 000 steps in the game's pictures, 337 000 after the network. It does not add any; its fine texture hides some. 15 of 23 pictures have fewer than before.
+- **Auto HDR:** a step keeps its size below 60 % light, where nearly all of them are: 0.9 to 1.3 HDR10 codes in the skies, 3 to 4 in dark scenes, the same as in SDR. Above, the stretch makes it up to eight times larger (0.8 to 6.1 codes), which
+  concerned one picture, with 272 such pixels (a beach).
+- **Looked at:** the three with the most steps (RDR's skies) show no bands, even with contrast raised. The largest steps (RDR's shed, two of Gears) are the game's own, on dark wood and armour, and show only with contrast raised many times over.
+
+What this cannot say: the stills are SDR captures of HDR games. A game made in SDR with a smooth, very bright sky could still show steps under Auto HDR; none was at hand.
