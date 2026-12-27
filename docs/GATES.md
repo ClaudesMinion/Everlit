@@ -2004,3 +2004,16 @@ A row in the Look page's Advanced view, with the game's depth in use: up to half
 - **Halo:** the background beside a near outline changes 2 to 5 % more, the near side 39 to 48 %.
 - **Tried:** the gain by the nearest depth alone. RDR's outlines then pass (1.495, 1.497), Black Flag's do not (1.498, 1.617), and the background beside them flickers more (1.26 to 1.60 in RDR). Not kept.
 - **Cost:** 0.1 ms or less, the depth's preparation included. Validation with synchronization: 0 errors.
+
+## Picture ideas, 5: HDR calibration screen (2026-12-27): **built, kept**
+
+**Calibrate** on the HDR page, shown only while the picture goes out in HDR. Over the whole game: a white box on black for Peak, a white page of text beside 18 % grey for Paper white; the slider in hand picks the picture. Done puts the values where the page's own sliders put them and turns Automatic off; the menu key leaves without them.
+
+`ctest -R calibrate` works it by keys over a still picture and reads the frames back below the layer, validation with synchronization on, 0 errors:
+
+- **Codes exact:** box 600, 610, 620 nits on 0, page 203 and 208 nits, grey 18 % of it. The code is worked out on the CPU: the GPU's `pow` put 208 nits one code too low. In scRGB: 203.0 and 36.5 nits.
+- **Leaving:** on the frame Done is pressed the game's picture is back, the same to the bit where the values are the same.
+- **Until Done:** nothing is processed differently, on 165 frames. With Auto HDR the display is told of the box's brightness while it is shown, or the desktop would dim it.
+- **A game with HDR of its own:** only paper white is asked for; its peak is the game's.
+
+Not checked: whether the box really stops getting brighter at the panel's peak. That takes the owner's eyes, and depends on the desktop clipping there.

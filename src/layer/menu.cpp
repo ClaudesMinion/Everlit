@@ -263,11 +263,11 @@ bool Menu::frame(const InputFrame& in, const MenuInfo& info, Settings& s, float 
             bind_ = 0;
             continue;
         }
-        if (down && code == s.key_menu) { open_ = !open_; cursor_ = false; bind_ = 0; advanced_ = false; compare = open_ ? compare : 0.0f; continue; }
+        if (down && code == s.key_menu) { open_ = !open_; cursor_ = false; bind_ = 0; advanced_ = tuning_ = false; compare = open_ ? compare : 0.0f; continue; }
         if (down && code == s.key_toggle) { s.on = !s.on; changed(); toast_ = open_ ? 0.0f : 2.0f; continue; }
         if (!open_) continue;
-        if (down && code == KEY_RIGHTBRACE) page_ = (page_ + 1) % 8;
-        else if (down && code == KEY_LEFTBRACE) page_ = (page_ + 7) % 8;
+        if (down && !tuning_ && code == KEY_RIGHTBRACE) page_ = (page_ + 1) % 8;
+        else if (down && !tuning_ && code == KEY_LEFTBRACE) page_ = (page_ + 7) % 8;
         else if (const ImGuiKey k = nav_key(code)) io.AddKeyEvent(k, down);
     }
     if (save_ > 0 && (save_ -= dt) <= 0) {
@@ -291,7 +291,7 @@ bool Menu::frame(const InputFrame& in, const MenuInfo& info, Settings& s, float 
     ImGui_ImplVulkan_NewFrame();
     ImGui::NewFrame();
     show = false;
-    if (open_) window(info, s); else toast(s);
+    tuning_ = tuning_ && open_ && info.hdr; if (tuning_) calibrate(info, s); else if (open_) window(info, s); else toast(s);
     ImGui::Render();
     return true;
 }
@@ -308,6 +308,32 @@ void Menu::toast(const Settings& s) {
     char t[64]; if (s.on) std::snprintf(t, sizeof t, "Neural rendering on, %s", kNames[s.quality]); else std::snprintf(t, sizeof t, "Neural rendering off");
     text(kText, t);
     ImGui::End(); ImGui::PopStyleVar();
+}
+
+// Peak and paper white by eye: a white box on black, or a page of text beside mid grey (18 %), over the whole game. The game runs on
+// underneath as it was, and the values are the page's own only once Done is pressed; the menu key leaves without them.
+void Menu::calibrate(const MenuInfo& i, Settings& s) {
+    const float k = scale_, W = ImGui::GetIO().DisplaySize.x, H = ImGui::GetIO().DisplaySize.y, full = std::round(620 * k); peaked_ = i.expanding; white_ |= !peaked_;   // a game's own HDR has its own peak
+    ImGui::SetNextWindowPos(ImVec2(W / 2, H - kMargin), ImGuiCond_Always, ImVec2(0.5f, 1)); ImGui::SetNextWindowSize(ImVec2(full, 0)); ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(20 * k, 16 * k));
+    ImGui::Begin("calibrate", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize);
+    if (ImGui::IsWindowAppearing()) ImGui::SetWindowFocus();
+    const auto at = [](const char* label) { ImGui::PushID(label); const ImGuiID id = ImGui::GetID("##v"); ImGui::PopID(); return ImGui::GetCurrentContext()->NavId == id || ImGui::GetCurrentContext()->ActiveId == id; };
+    if (peaked_) { if (slider("Peak", &try_peak_, 300, 2000, "%.0f nits", k, "Raise it until the box stops getting brighter.", 10)) { try_peak_ = std::round(try_peak_ / 10) * 10; white_ = false; } if (at("Peak")) white_ = false; }
+    if (slider("Paper white", &try_white_, 80, 500, "%.0f nits", k, "Set it to where the page is comfortable to read.", 5)) { try_white_ = std::round(try_white_); white_ = true; }
+    if (at("Paper white")) white_ = true;
+    ImGui::SetCursorPosX(full - 120 * k);
+    if (pill("Done", true, ImVec2(100 * k, 36 * k), k)) {
+        tuning_ = false; s.paper_white = try_white_; if (peaked_) { s.peak = try_peak_; s.desktop_light = false; } changed();
+    }
+    ImGui::End(); ImGui::PopStyleVar();
+    if (!tuning_) return;   // the game's picture again, from this frame on
+    ImDrawList* d = ImGui::GetBackgroundDrawList();
+    const auto light = [&](float x0, float y0, float x1, float y1, double nits) {
+        const double p = std::pow(nits / 10000, 2610. / 16384), code = std::round(1023 * std::pow((3424. / 4096 + 2413. / 128 * p) / (1 + 2392. / 128 * p), 2523. / 32));
+        const ImVec2 uv(float(-1 - (space_ == 2 ? code : nits)), 0); d->PrimReserve(6, 4); d->PrimRectUV(ImVec2(x0, y0), ImVec2(x1, y1), uv, uv, IM_COL32_WHITE); };   // ui.frag
+    if (!white_) { const float side = std::round(H / 3), x = std::round((W - side) / 2), y = std::round(H / 6); light(0, 0, W, H, 0); light(x, y, x + side, y + side, try_peak_); return; }
+    const float half = std::round(W / 2); light(0, 0, half, H, try_white_); light(half, 0, W, H, 0.18 * try_white_);
+    float y = H / 12; for (const float px : {40.0f, 28.0f, 20.0f, 16.0f}) for (int n = 0; n < 3; ++n, y += px * 1.5f * k) d->AddText(ImGui::GetFont(), px * k, ImVec2(W / 16, y), IM_COL32_BLACK, "The quick brown fox jumps over the lazy dog");
 }
 
 void Menu::window(const MenuInfo& i, Settings& s) {
@@ -521,6 +547,10 @@ void Menu::window(const MenuInfo& i, Settings& s) {
         if (float p = desk ? i.paper_white : s.paper_white; slider("Paper white", &p, 80, 500, "%.0f nits", k, "The same value as the game's own paper white or menu brightness. Used when the game runs in HDR. With Auto HDR: how bright the game's white is."))
             { s.paper_white = std::round(p); changed(); }
         ImGui::EndDisabled();
+        if (i.hdr) {
+            if (pill("Calibrate", false, ImVec2(120 * k, 36 * k), k, kKey)) { tuning_ = true; white_ = false; try_peak_ = std::clamp(desk ? i.peak : s.peak, 300.0f, 2000.0f); try_white_ = std::clamp(desk ? i.paper_white : s.paper_white, 80.0f, 500.0f); }
+            tip("Set peak and paper white by eye.", k);
+        }
         if (desk) { std::snprintf(line, sizeof line, "Desktop: white %.0f nits, peak %.0f nits", i.desk_white, i.desk_peak); muted(line, small); }
         if (!can) { ImGui::PushFont(nullptr, small); text(kWarn, own_hdr ? "This game is already in HDR" : "HDR is off on this display"); ImGui::PopFont(); }
     } else if (page_ == 5) {

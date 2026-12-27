@@ -1,6 +1,7 @@
 #version 450
 // The menu's colours (sRGB) in the swapchain's encoding. SPACE 0: UNORM; 1: an sRGB view (the attachment encodes);
-// 2: HDR10 (PQ, BT.2020); 3: scRGB. NITS: what the menu's white is in HDR.
+// 2: HDR10 (PQ, BT.2020); 3: scRGB. NITS: what the menu's white is in HDR. A corner left of the texture is a grey, for the
+// calibration's pictures (Menu::calibrate): the 10-bit code -1 - u in HDR10 (the GPU's pow is not exact enough in PQ), nits in scRGB.
 layout(location = 0) out vec4 fColor;
 layout(set = 0, binding = 0) uniform texture2D _Texture;
 layout(set = 1, binding = 0) uniform sampler _Sampler;
@@ -12,6 +13,11 @@ vec3 pq(vec3 nits) {
     return pow((3424.0 / 4096.0 + 2413.0 / 128.0 * p) / (1.0 + 2392.0 / 128.0 * p), vec3(2523.0 / 32.0));
 }
 void main() {
+#if SPACE == 2
+    if (In.UV.x <= -1.0) { fColor = vec4(vec3(round(-1.0 - In.UV.x) / 1023.0), 1.0); return; }
+#elif SPACE == 3
+    if (In.UV.x <= -1.0) { fColor = vec4(vec3(-1.0 - In.UV.x) / 80.0, 1.0); return; }
+#endif
     vec4 c = In.Color * texture(sampler2D(_Texture, _Sampler), In.UV);
 #if SPACE == 1
     c.rgb = lin(c.rgb);

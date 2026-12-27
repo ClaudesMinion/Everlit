@@ -681,8 +681,9 @@ bool process(Device& d, Swapchain& s, uint32_t index, VkQueue q, uint32_t family
         at = VK_IMAGE_LAYOUT_UNDEFINED; to(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
         d.expand.record(x.cmd, game, x.view, s.extent, light.white, light.peak, !Expand::srgb(s.game_format));
         barrier(d, x.cmd, game.image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);   // as the game left it
-        if (d.SetHdrMetadataEXT && d.told_peak != std::max(light.peak, light.white)) {   // so that the desktop doesn't expect 10000 nits and darken it
-            const float top = d.told_peak = std::max(light.peak, light.white);
+        const float tried = s.handle == d.menu_on ? d.menu.peak_tried() : 0, top = tried > 0 ? tried : std::max(light.peak, light.white);
+        if (d.SetHdrMetadataEXT && d.told_peak != top) {   // so that the desktop doesn't expect 10000 nits and darken it
+            d.told_peak = top;
             VkHdrMetadataEXT m{VK_STRUCTURE_TYPE_HDR_METADATA_EXT};
             m.displayPrimaryRed = {0.708f, 0.292f}; m.displayPrimaryGreen = {0.170f, 0.797f}; m.displayPrimaryBlue = {0.131f, 0.046f}; m.whitePoint = {0.3127f, 0.3290f};
             m.maxLuminance = top; m.minLuminance = 0.001f; m.maxContentLightLevel = top; m.maxFrameAverageLightLevel = std::min(top, light.white);
