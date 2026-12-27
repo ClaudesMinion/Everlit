@@ -1733,3 +1733,28 @@ Three clips (70, 81 and 90 frames; the first two ended early, "the disk is behin
 
 Edge guard helps at edges here, which it hardly did in RDR; alone it adds a little flicker. The game's vectors explain 82 and 88 % of the places that moved in the two clips with a moving camera (4 % of only 1040 places in the first, where the camera stands still).
 Open: the owner's word on the depth side of Show.
+
+## Depth at half strength in Gears: looser checks for a known image, **dropped** (2026-12-26)
+
+Why it happens: the depth in use is a copy (R32F), which must be 40 % planes where a real depth buffer needs 20 %; in the fight clip it is 39.5 % on average, and smoke and blur leave few edges (score 0.07, 0.20 asked for).
+In the other two clips every check passes. Log contrast instead of plain brightness changed nothing.
+
+Tried in a replay of `score_depth` on 7 clips (4 RDR, 3 Gears), for an image already known only: planes 30 %, edges measured against those around them, line 0.12. Checks at full strength:
+
+| | now | tried |
+| --- | --- | --- |
+| right depth, all clips | 70 % | 96 % |
+| right depth, the fight | 9 % | 98 % |
+| mirrored / shifted by a tenth, the fight | 7 / 9 % | 20 / 27 % |
+
+But the picture does not gain (error everywhere / at edges / flicker, Game motion on):
+
+| | depth off | half | full |
+| --- | --- | --- | --- |
+| the fight, 1/2 | 0.550 / 0.527 / 0.142 | 0.550 / 0.527 / 0.142 | 0.560 / 0.535 / 0.145 |
+| the fight, 1/3 | 0.653 / 0.627 / 0.152 | 0.653 / 0.626 / 0.152 | 0.666 / 0.636 / 0.160 |
+| walking and turning, 1/2 | 0.506 / 0.851 / 0.144 | 0.504 / 0.832 / 0.143 | 0.506 / 0.816 / 0.144 |
+| walking and turning, 1/3 | 0.554 / 0.914 / 0.148 | 0.552 / 0.888 / 0.147 | 0.555 / 0.860 / 0.148 |
+
+Where the checks are in doubt, full strength is a little worse than half; where it helps, they pass already. One such clip only. No code changed. To be looked at again if something in Part 3 (Sky, Distance) needs the
+depth itself to be steady, for then a weight that comes and goes would be seen.
