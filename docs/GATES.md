@@ -2031,3 +2031,19 @@ Not checked: whether the box really stops getting brighter at the panel's peak. 
 | acbf_jungle_falls_far | 50.4, 45.7, 51.0 | 57.4, 51.0, 57.4 | the blue sky is as blue as the game's |
 
 Most in any pixel: 12 of 255 in HDR10 (PQ codes over 4), 49 in SDR. The brightness of those places moves by 0.1 points or less, in the SDR jungle by 1.1. No muzzle flash is in the set.
+
+## Picture ideas, 7: grain (2026-12-27): **a trial behind `EVERLIT_GRAIN` (0 to 1), off; the owner decides by eye**
+
+In the enlargement pass, on the signal (PQ in HDR, as encoded in SDR), on the light only, a new pattern each frame. Its spread at 100 % is half of what the network changed there, at most 0.03 of the signal's range.
+
+8 of the 23 stills, Performance, Steady, 1/2 a frame, HDR10 and SDR:
+
+- **At 0:** every frame the same to the bit as without the switch.
+- **Follows the change (at 100 %):** 1.0 to 1.5 of 255 where the network changed 2 to 4, 3.3 to 4.1 where it changed 6 to 10, 7.7 at most. At 50 %: half of it.
+- **Where it changed nothing:** 1 code at most, which is rounding. **True black:** none.
+- **Mean brightness:** moves by 0.02 of 255 or less.
+- **Validation with synchronization:** 0 errors, HDR10 and scRGB.
+
+Not covered: the game's HUD stays free of grain only with Protect HUD on, or where the network leaves it alone. In scRGB only validated, not measured.
+
+Recordings for the owner, SDR as the clips are: 10 seconds of RDR and of Gears' fire, Performance and Ultra Performance, at 0, 25, 50 and 100 %. If they are liked: a Grain slider on the Look page, 0 % by default. If not: the switch goes.

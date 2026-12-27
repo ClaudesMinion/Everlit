@@ -1641,6 +1641,8 @@ AMDNR_API AmdnrResult amdnr_record_dispatch(AmdnrContext ctx, VkCommandBuffer cm
             if (hdr && c.look.style == AMDNR_STYLE_NATURAL && c.runtime->style_grade_active()) for (const AmdnrContext_T* p = &c; p; p = p->inner) ++constants.padding[2];   // the passes that were graded
             static const bool lights = amdnr::own_env("KEEP_LIGHTS") && *amdnr::own_env("KEEP_LIGHTS") == '1';   // a trial (docs/GATES.md, highlights)
             if (lights && (hdr || track)) constants.colour_limit |= 2u;   // upstream's own stage knows no second bit
+            static const float grain = AmdnrContext_T::env_float("GRAIN", 0.0f);   // a trial, 0 .. 1 (docs/GATES.md, grain)
+            constants.compare_zoom = hdr || track ? std::clamp(grain, 0.0f, 1.0f) : constants.compare_zoom; if (hdr || track) constants.compare_swap = uint32_t(c.tick);
             if (track) constants.model_work_scale = std::min(constants.model_work_scale, 0.999f);   // PASS 2 takes its edits, at 100 % too
             if (c.hud && half != 2) {
                 barrier(cmd, frame.image, in(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL), VK_IMAGE_LAYOUT_GENERAL, kXfer, VK_ACCESS_TRANSFER_WRITE_BIT, cs, srw);
