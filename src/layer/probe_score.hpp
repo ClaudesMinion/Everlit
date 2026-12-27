@@ -19,15 +19,18 @@ enum class Verdict { kPass, kUnsure, kMarginal, kWrong };
 struct Health {
     static constexpr double kHard = 1.0, kHealed = 3.0, kGap = 2.0; static constexpr float kSlow = 2.0f, kFade = 5.0f, kDoubt = 0.5f;   // kDoubt: where a scene that is only under the line leads, above the 0.3 that 1/3 and 1/4 need
     float weight = 0, target = 1; bool resting = false, waiting = false, fading = false;   // resting: after a hard failure. waiting: just learned, for the next cut. fading: coming back
-    uint32_t checks = 0, passes = 0, wrong = 0, good = 0, failures = 0; double wrong_since = 0, good_since = 0, last = -10;
+    uint32_t checks = 0, passes = 0, wrong = 0, good = 0, failures = 0, off = 0; float before = 1;   // off: checks in a row that did not pass; before: where the weight was led before the first of them
+    double wrong_since = 0, good_since = 0, last = -10;
     void begin(bool at_once) { *this = {.failures = failures}; weight = at_once ? 1.f : 0.f; waiting = !at_once; }
-    void fail() { if (!resting) ++failures; weight = 0; resting = true; fading = waiting = false; wrong = good = 0; }
+    void fail() { if (!resting) ++failures; weight = 0; resting = true; fading = waiting = false; wrong = good = off = 0; }
     bool check(Verdict v, double now) {   // true: a hard failure, now
-        if (v == Verdict::kUnsure) return false;
-        if (now - last > kGap) wrong = good = 0;   // from before a menu
+        // one bad check and then nothing to judge by: it was the cut to a loading screen, which nothing explains, and must not lead the weight for as long as the screen lasts
+        if (v == Verdict::kUnsure) { if (off == 1 && !resting) { target = before; off = wrong = 0; } return false; }
+        if (now - last > kGap) wrong = good = off = 0;   // from before a menu
         last = now; ++checks; passes += v == Verdict::kPass;
         if (v != Verdict::kWrong) wrong = 0; else if (!wrong++) wrong_since = now;
         if (v != Verdict::kPass) good = 0; else if (!good++) good_since = now;
+        if (v == Verdict::kPass) off = 0; else if (!off++) before = target;
         target = v == Verdict::kPass ? 1.f : v == Verdict::kMarginal ? kDoubt : 0.f;
         if (resting) { if (good >= 5 && now - good_since >= kHealed) { resting = false; fading = true; target = 1; } return false; }
         if (wrong < 3 || now - wrong_since < kHard - 0.05) return false;

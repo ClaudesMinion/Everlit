@@ -1921,3 +1921,11 @@ costs. The reading is the game's own images coming from memory: one gather of de
 Protect HUD reads the motion image once more, at the screen's size (+7).
 
 **Step 3.6, motion from depth alone: not started.** It waits for a game with depth and no motion (Spec Ops: The Line).
+
+## Motion faded out during loading screens (2026-12-27): **fixed**
+
+`probe.sh`'s `load` failed now and then: motion back at 0.63 of its weight, not 1, a second after the loading screen. Also in 9994a0c (1 run of 5), so not from Part 3. **Cause:** a check that falls on the very frame the picture cuts to black finds that
+the game's motion does not explain it, which nothing does, and says "wrong" once (score 0; 6 runs of 20). All checks after it see black and cannot tell, which left the weight being led to 0 for as long as the screen lasted. **Fix**
+(`probe_score.hpp`, `Health::check`): one check that did not pass, followed by one that cannot tell, is taken back. Two in a row are believed as before, and a second of plainly wrong ones still stops the image at once.
+
+After: 20 runs of 20 at 1.00 by the next second, the 6 that had the bad check dipping to 0.85. Three new rules in `trust_test`; `game_data` passes, all 27 cases.

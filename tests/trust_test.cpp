@@ -22,6 +22,9 @@ int main() {
         t = run(step, 60, [&](double n) { return n > 5 && n < 35 ? M : P; }); is("half a minute under the line: lower, no failure", t.failed < 0 && t.least > 0.45f && t.least < 0.55f && t.end == 1, t.least);
         t = run(step, 60, [&](double n) { return n > 5 && n < 5.7 ? W : P; }); is("half a second of wrong: hardly seen", t.failed < 0 && t.least > 0.4f && t.end == 1, t.least);
         t = run(step, 60, [&](double n) { return n < 5 ? P : U; }); is("nothing to judge by for a minute: as it was", t.failed < 0 && t.end == 1, t.least);
+        t = run(step, 20, [&](double n) { return n < 5 ? P : n < 5 + step ? W : n < 12 ? U : P; }); is("one wrong at the cut to a loading screen: hardly seen", t.failed < 0 && t.least > 0.7f && t.end == 1, t.least);
+        t = run(step, 12, [&](double n) { return n < 5 ? P : n < 5 + step ? M : U; }); is("one under the line, then nothing to judge by: the same", t.failed < 0 && t.least > 0.7f && t.end == 1, t.least);
+        int bad_ones = 0; t = run(step, 12, [&](double n) { return n < 5 ? P : bad_ones++ < 2 ? W : U; }); is("two wrong in a row are believed", t.failed < 0 && t.end == 0, t.end);
         t = run(step, 60, [&](double n) { return std::fmod(n, 10) < 0.45 && n > 1 ? W : std::fmod(n, 10) < 5 ? U : P; }); is("misses either side of menus do not add up", t.failed < 0, t.least);
         int i = 0; t = run(step, 60, [&](double) { return ++i % 2 ? W : P; }); is("every other one wrong: no failure", t.failed < 0, t.least);
         t = run(step, 9.4, [&](double n) { return n < 5 || n > 6.6 ? P : W; }); is("not back within three good seconds", t.failed > 0 && t.end == 0, t.end);
