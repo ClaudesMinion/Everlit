@@ -1855,3 +1855,18 @@ moves, the inside of a map (its rim is now looked for past the lines it draws). 
 Six real clips, share of what the learned mask knows at the end that is there at frame 4 / 10 / 30 (learned: 0 / 0 / 0 to 78 %): Gears' subtitles 99.7 / 100 / 100 %; Havana 56 / 59 / 99 %; at sea
 3 / 2 / 53 %; RDR's ring 14 / 15 / 15 %, 100 % at 60. In another RDR clip it finds the round map within 3 frames, which the learned mask never does in it. In the fight in Gears the camera stands still at first: 80 % at frame 60 against 5 %.
 `clip_test --hud 1`; tests `hud_motion_rgba8`, `hud_motion_pq`. Validation with synchronization checks clean, all 49 tests pass. For the owner's eyes: Protect HUD on, in Gears and RDR.
+
+## Game data, step 3.2: Steady lighting that follows the surface (2026-12-27): **dropped**
+
+Built: the light kept of each 16x16 cell was looked up where its surface was in the last answer, along the game's vectors, instead of at the same place. Twelve clips, 1/2, Performance, Game motion on, 45 frames each;
+error against every frame everywhere / at edges / flicker:
+
+| | RDR | Gears | Black Flag |
+| --- | --- | --- | --- |
+| as it is | 1.011 / 1.180 / 0.1685 | 0.427 / 0.584 / 0.0803 | 1.643 / 1.973 / 0.336 |
+| along the vectors | 1.016 / 1.186 / 0.1678 | 0.431 / 0.585 / 0.0800 | 1.646 / 1.967 / 0.336 |
+| held longer instead: 0.90 for 0.85 | 1.052 / 1.247 / 0.1665 | 0.419 / 0.598 / 0.0753 | 1.733 / 2.080 / 0.334 |
+| 0.94 | 1.123 / 1.350 / 0.1737 | 0.414 / 0.628 / 0.0743 | 1.881 / 2.240 / 0.344 |
+
+Flicker falls by 0.4 % or less, which is nothing. The carry step already holds the light along the same vectors, pixel by pixel, and 1/2 flickers about a quarter as much as a run on every frame does (0.17 against 0.98 in RDR): there is
+nothing left here for a coarser step. Holding longer steadies Gears by 6 to 8 % and makes edges lag by 2 to 14 %. No code stays.
