@@ -158,6 +158,11 @@ foreach(pass 0 1 2)
     DEPENDS src/shaders/amdnr_hud.comp)
   list(APPEND AMDNR_HUD_SPV ${out})
 endforeach()
+set(out ${CMAKE_BINARY_DIR}/gen/amdnr_hud_guide_spv.h)
+add_custom_command(OUTPUT ${out}
+  COMMAND ${GLSLANG} -V --target-env vulkan1.3 -DPASS=0 -DGUIDE=1 --vn amdnr_hud_guide_spv -o ${out} ${CMAKE_SOURCE_DIR}/src/shaders/amdnr_hud.comp
+  DEPENDS src/shaders/amdnr_hud.comp)
+list(APPEND AMDNR_HUD_SPV ${out})
 foreach(pass 0 1 2 3 4)
   set(out ${CMAKE_BINARY_DIR}/gen/amdnr_text${pass}_spv.h)
   add_custom_command(OUTPUT ${out}
@@ -381,6 +386,10 @@ endforeach()
 foreach(kind rgba8 pq)   # a drawn HUD over a sliding picture: kept, and nothing else with it
   add_test(NAME hud_${kind} COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/hud_check.py ${CMAKE_BINARY_DIR} ${AMDNR_ROOT} 6 ${kind} ${CMAKE_BINARY_DIR}/test_1920x1080.rgba8 --gate)
   set_tests_properties(hud_${kind} PROPERTIES FIXTURES_REQUIRED input TIMEOUT 600 RUN_SERIAL ON)
+endforeach()
+foreach(kind rgba8 pq)   # and by the game's own motion: at once
+  add_test(NAME hud_motion_${kind} COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/hud_check.py ${CMAKE_BINARY_DIR} ${AMDNR_ROOT} 6 ${kind} ${CMAKE_BINARY_DIR}/test_1920x1080.rgba8\#zoom --motion --gate)
+  set_tests_properties(hud_motion_${kind} PROPERTIES FIXTURES_REQUIRED input TIMEOUT 600 RUN_SERIAL ON)
 endforeach()
 foreach(kind rgba8 pq scrgb)   # lettering and a menu, from the first frame on: kept, and a scene without them left alone
   add_test(NAME text_${kind} COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/text_check.py ${CMAKE_BINARY_DIR} ${AMDNR_ROOT} 6 ${kind} ${CMAKE_BINARY_DIR}/test_1920x1080.rgba8)

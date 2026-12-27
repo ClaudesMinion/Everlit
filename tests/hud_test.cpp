@@ -1,5 +1,6 @@
 // hud_test: a stream of RGBA8 frames through the network as a game's would go, with HUD protection (amdnr_set_hud) off or on.
-//   hud_test <W> <H> <root> <preset 1..6> <0|1> <rgba8|pq|scrgb> <frames to write, "60,120"> < frames > those frames, as they came out
+//   hud_test <W> <H> <root> <preset 1..6> <0|1> <rgba8|pq|scrgb> <frames to write, "60,120"> [motion] < frames > those frames, as they came out
+// motion: a file of 64x36 pairs of floats a frame, the game's own motion (where a place was less where it is, in parts of the frame)
 // pq and scrgb: the same picture as an HDR game would show it, white at 203 nits; written back as RGBA8. GPU ms on stderr.
 #include "amdnr_vk.h"
 #include "nrvk.hpp"
@@ -33,13 +34,14 @@ int main(int argc, char** argv) try {
         const float p = std::pow(l / 10000.0f, 2610.0f / 16384); return std::pow((3424.0f / 4096 + 2413.0f / 128 * p) / (1 + 2392.0f / 128 * p), 2523.0f / 32); };
     float table[256]; for (int i = 0; i < 256; ++i) table[i] = half_to(to_half(enc(i)));
     const VkFormat format = sdr ? VK_FORMAT_R8G8B8A8_UNORM : VK_FORMAT_R16G16B16A16_SFLOAT;
-    nrvk::Context ctx; ctx.create();
+    std::FILE* const vectors = argc > 8 ? std::fopen(argv[8], "rb") : nullptr; if (argc > 8 && !vectors) throw std::runtime_error("no motion file"); std::vector<float> field(64 * 36 * 2);
+    nrvk::Context ctx; ctx.create(); auto motion = ctx.image(64, 36, VK_FORMAT_R32G32_SFLOAT, true);
     auto image = ctx.image(W, H, format, true, true, false);
     AmdnrDevice dev{}; dev.instance = ctx.instance; dev.physical_device = ctx.physical; dev.device = ctx.device; dev.queue = ctx.queue; dev.queue_family = ctx.family;
     AmdnrFrame frame{}; frame.image = image.handle; frame.format = format; frame.width = W; frame.height = H; frame.layout_before = frame.layout_after = image.layout;
     frame.colour_space = sdr ? AMDNR_COLOUR_SDR : pq ? AMDNR_COLOUR_HDR10 : AMDNR_COLOUR_SCRGB;
     const std::string weights = std::string(std::getenv("HOME")) + "/.local/share/everlit/weights/310.9.16";
-    AmdnrConfig cfg{}; cfg.frame_format = format; cfg.weights_dir = weights.c_str(); cfg.shaders_dir = argv[3]; cfg.temporal_cadence = 1; cfg.preset = AmdnrPreset(atoi(argv[4])); cfg.foveated = 1;
+    AmdnrConfig cfg{}; cfg.frame_format = format; cfg.weights_dir = weights.c_str(); cfg.shaders_dir = argv[3]; cfg.temporal_cadence = 1; cfg.preset = AmdnrPreset(atoi(argv[4])); cfg.foveated = 1; cfg.game_data = vectors != nullptr;
     AmdnrContext nr = nullptr;
     if (amdnr_create(&dev, &cfg, W, H, &nr) != AMDNR_OK) throw std::runtime_error(amdnr_last_error(nullptr));
     AmdnrControls k{}; k.strength = 1; k.paper_white_nits = 203; k.steady = 1; k.spread = 2; amdnr_set_controls(nr, &k); amdnr_set_hud(nr, atoi(argv[5]));
@@ -49,6 +51,11 @@ int main(int argc, char** argv) try {
     for (int f = 0; std::fread(in.data(), 1, in.size(), stdin) == in.size(); ++f) {
         if (sdr) raw = in; else { auto* h = reinterpret_cast<uint16_t*>(raw.data()); for (size_t i = 0; i < n * 4; ++i) h[i] = i % 4 == 3 ? 0x3c00 : code[in[i]]; }
         ctx.upload(image, raw.data(), raw.size()); AmdnrResult e = AMDNR_OK;
+        if (vectors) {
+            if (std::fread(field.data(), 4, field.size(), vectors) != field.size()) throw std::runtime_error("the motion file is too short");
+            ctx.upload(motion, field.data(), field.size() * 4); AmdnrGameData g{}; g.motion = motion.view; g.motion_layout = motion.layout; g.motion_x = g.motion_y = 1; g.game_motion = 1;
+            if (amdnr_set_game_data(nr, &g) != AMDNR_OK) throw std::runtime_error(amdnr_last_error(nr));
+        }
         ctx.one_shot([&](VkCommandBuffer cmd) { e = amdnr_record_dispatch(nr, cmd, &frame); });
         if (e != AMDNR_OK) throw std::runtime_error(amdnr_last_error(nr));
         if (f > 20) t.push_back(amdnr_get_last_gpu_time_ms(nr));

@@ -1838,3 +1838,20 @@ Made-up scene, places just uncovered: 2 to 5 % less error, 9 % when moving fast.
 **Checks.** All 47 tests pass, `guide_fast_third` and `guide_fourth` only when nothing else uses the GPU: beside the window and HUD tests, two runs of the same
 frames at 1/3 or 1/4 can come out 1 to 3 codes of 255 apart in up to 6 % of the values. The version before does the same, so it is not this change; at 1/2 it was
 not seen. Which pass it comes from is not known. **Open.** Run the `guide_*` tests on an idle GPU.
+
+## Game data, step 3.1: the HUD from motion (2026-12-27): **kept**
+
+Where the game's vector says the scene moves by more than 1.5 pixels, the pixel stands still, and what stood there is not where it should have gone, that is HUD: one
+such frame counts as 22 of standing still (`amdnr_hud.comp`, GUIDE). Everything else of the learned mask stays: where HUDs sit, no scene where nothing around
+moves, the inside of a map (its rim is now looked for past the lines it draws). Without motion the frames are the same to the bit (`hud_test`, four frames).
+
+| Gate | |
+| --- | --- |
+| there within 3 frames of the camera moving | **lettering yes**: 92 % of the network's change taken back at frame 3 (learned: 0 %; 77 to 90 % after 2 to 7 s). **A flat bar no**: it shows no edge to tell by and is learned in a second, as before |
+| at least the learned mask after 2 s | yes: bars 97.6 against 96.6 %, a map's inside 100 against 94 %, changing numbers 43 against 23 % |
+| no more of the scene | none more than 24 pixels from the HUD, as before; within them 9 % of the pixels against 5 % |
+| costs less than the 0.13 ms of learning | **0.00 ms more** than learning alone (0.21 ms for all of Protect HUD, 2560x1600, three rounds) |
+
+Six real clips, share of what the learned mask knows at the end that is there at frame 4 / 10 / 30 (learned: 0 / 0 / 0 to 78 %): Gears' subtitles 99.7 / 100 / 100 %; Havana 56 / 59 / 99 %; at sea
+3 / 2 / 53 %; RDR's ring 14 / 15 / 15 %, 100 % at 60. In another RDR clip it finds the round map within 3 frames, which the learned mask never does in it. In the fight in Gears the camera stands still at first: 80 % at frame 60 against 5 %.
+`clip_test --hud 1`; tests `hud_motion_rgba8`, `hud_motion_pq`. Validation with synchronization checks clean, all 49 tests pass. For the owner's eyes: Protect HUD on, in Gears and RDR.

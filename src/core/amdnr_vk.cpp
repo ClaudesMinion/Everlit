@@ -24,6 +24,7 @@
 #include "amdnr_steady_spv.h"
 #include "amdnr_keep_spv.h"
 #include "amdnr_hud0_spv.h"
+#include "amdnr_hud_guide_spv.h"
 #include "amdnr_sharpen_spv.h"
 #include "amdnr_hud1_spv.h"
 #include "amdnr_hud2_spv.h"
@@ -170,9 +171,9 @@ struct AmdnrContext_T {
     bool hud = false, hu_fresh = true; uint32_t hu_odd = 0;
     VkDescriptorSetLayout hu_layout = VK_NULL_HANDLE;
     VkPipelineLayout hu_pipe_layout = VK_NULL_HANDLE;
-    VkPipeline hu_pipe[8] = {};   // amdnr_hud.comp, then amdnr_text.comp
+    VkPipeline hu_pipe[9] = {};   // amdnr_hud.comp, then amdnr_text.comp, then the first of them with the game's motion
     VkDescriptorPool hu_pool = VK_NULL_HANDLE;
-    VkDescriptorSet hu_set = VK_NULL_HANDLE;
+    VkDescriptorSet hu_set = VK_NULL_HANDLE, hu_guided[32] = {};   // hu_guided: with the game's motion, another image in every frame
     // amdnr_sharpen.comp
     float sharpen = 0.0f;
     Image sharp_edit[2]; VkImageView sh_views[2] = {};
@@ -441,23 +442,24 @@ struct AmdnrContext_T {
     void need_hud(bool images) {
         const VkDevice v = dev.device;
         constexpr VkDescriptorType kType[5] = {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE};
-        if (!hu_pipe[7]) {
-            VkDescriptorSetLayoutBinding b[5]{};
+        if (!hu_pipe[8]) {
+            VkDescriptorSetLayoutBinding b[6]{}; b[5] = {5, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
             for (uint32_t i = 0; i < 5; ++i) b[i] = {i, kType[i], 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
-            VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO}; li.bindingCount = 5; li.pBindings = b;
+            VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO}; li.bindingCount = 6; li.pBindings = b;
             if (!hu_layout) vk_check(vkCreateDescriptorSetLayout(v, &li, nullptr, &hu_layout), "vkCreateDescriptorSetLayout");
-            VkPushConstantRange pr{VK_SHADER_STAGE_COMPUTE_BIT, 0, 20};
+            VkPushConstantRange pr{VK_SHADER_STAGE_COMPUTE_BIT, 0, 32};
             VkPipelineLayoutCreateInfo pi{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
             pi.setLayoutCount = 1; pi.pSetLayouts = &hu_layout; pi.pushConstantRangeCount = 1; pi.pPushConstantRanges = &pr;
             if (!hu_pipe_layout) vk_check(vkCreatePipelineLayout(v, &pi, nullptr, &hu_pipe_layout), "vkCreatePipelineLayout");
-            VkDescriptorPoolSize ps[3]{{kType[0], 1}, {kType[1], 3}, {kType[3], 1}};
-            VkDescriptorPoolCreateInfo di{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO}; di.maxSets = 1; di.poolSizeCount = 3; di.pPoolSizes = ps;
+            const uint32_t sets = config.game_data ? 33 : 1; VkDescriptorPoolSize ps[3]{{kType[0], 2 * sets}, {kType[1], 3 * sets}, {kType[3], sets}};
+            VkDescriptorPoolCreateInfo di{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO}; di.maxSets = sets; di.poolSizeCount = 3; di.pPoolSizes = ps;
             if (!hu_pool) vk_check(vkCreateDescriptorPool(v, &di, nullptr, &hu_pool), "vkCreateDescriptorPool");
             VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO}; ai.descriptorPool = hu_pool; ai.descriptorSetCount = 1; ai.pSetLayouts = &hu_layout;
             if (!hu_set) vk_check(vkAllocateDescriptorSets(v, &ai, &hu_set), "vkAllocateDescriptorSets");
-            const struct { const uint32_t* code; size_t size; } code[8] = {{amdnr_hud0_spv, sizeof amdnr_hud0_spv}, {amdnr_hud1_spv, sizeof amdnr_hud1_spv}, {amdnr_hud2_spv, sizeof amdnr_hud2_spv},
-                {amdnr_text0_spv, sizeof amdnr_text0_spv}, {amdnr_text1_spv, sizeof amdnr_text1_spv}, {amdnr_text2_spv, sizeof amdnr_text2_spv}, {amdnr_text3_spv, sizeof amdnr_text3_spv}, {amdnr_text4_spv, sizeof amdnr_text4_spv}};
-            for (uint32_t i = 0; i < 8; ++i) {
+            if (config.game_data) for (VkDescriptorSet& set : hu_guided) if (!set) vk_check(vkAllocateDescriptorSets(v, &ai, &set), "vkAllocateDescriptorSets");
+            const struct { const uint32_t* code; size_t size; } code[9] = {{amdnr_hud0_spv, sizeof amdnr_hud0_spv}, {amdnr_hud1_spv, sizeof amdnr_hud1_spv}, {amdnr_hud2_spv, sizeof amdnr_hud2_spv},
+                {amdnr_text0_spv, sizeof amdnr_text0_spv}, {amdnr_text1_spv, sizeof amdnr_text1_spv}, {amdnr_text2_spv, sizeof amdnr_text2_spv}, {amdnr_text3_spv, sizeof amdnr_text3_spv}, {amdnr_text4_spv, sizeof amdnr_text4_spv}, {amdnr_hud_guide_spv, sizeof amdnr_hud_guide_spv}};
+            for (uint32_t i = 0; i < 9; ++i) {
                 if (hu_pipe[i]) continue;
                 VkShaderModuleCreateInfo mi{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
                 mi.codeSize = code[i].size; mi.pCode = code[i].code;
@@ -511,11 +513,17 @@ struct AmdnrContext_T {
         }
         const VkMemoryBarrier b{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT};
         vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &b, 0, nullptr, 0, nullptr);
-        const uint32_t k[5] = {W, H, hu_odd, hu_fresh ? 1u : 0u, linear ? 1u : 0u};
+        const bool led = !pass && follow > 0.5f && (hud_by & 1) && hu_guided[0];   // the game's motion is there to tell the HUD by
+        const struct { uint32_t w, h, odd, fresh, linear; float zero, x, y; } k{W, H, hu_odd, hu_fresh ? 1u : 0u, linear ? 1u : 0u, led ? game.motion_zero : 0.0f, led ? game.motion_x * float(W) : 0.0f, led ? game.motion_y * float(H) : 0.0f};
         VkDescriptorSet with = hu_set;
         if (straight) with = pass ? straight->hud : with_view(hu_set, straight->hud, {2, 3, 4}, hdr_sampler, 0, 1);   // one set for both passes
+        if (led) {
+            const VkDescriptorSet to = hu_guided[recorded % 32]; VkCopyDescriptorSet cp[5]; for (uint32_t i = 0; i < 5; ++i) cp[i] = {VK_STRUCTURE_TYPE_COPY_DESCRIPTOR_SET, nullptr, with, i, 0, to, i, 0, 1};
+            const VkDescriptorImageInfo info{hdr_sampler, game.motion, game.motion_layout}; const VkWriteDescriptorSet wr{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, to, 5, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &info, nullptr, nullptr};
+            vkUpdateDescriptorSets(dev.device, 1, &wr, 5, cp); with = to;
+        }
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, hu_pipe_layout, 0, 1, &with, 0, nullptr);
-        vkCmdPushConstants(cmd, hu_pipe_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof k, k);
+        vkCmdPushConstants(cmd, hu_pipe_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof k, &k);
         const uint32_t tw = (W + 15) / 16, th = (H + 15) / 16;
         const auto go = [&](uint32_t pipe, bool per_tile) {
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, hu_pipe[pipe]);
@@ -523,7 +531,7 @@ struct AmdnrContext_T {
         };
         const bool still = (hud_by & 1) != 0, text = (hud_by & 2) != 0;
         if (!pass) {
-            if (still) { go(2, true); settle(cmd); go(0, false); }
+            if (still) { go(2, true); settle(cmd); go(led ? 8 : 0, false); }
             if (text) { if (still) settle(cmd); go(3, false); settle(cmd); go(7, true); settle(cmd); go(4, true); settle(cmd); go(5, false); }
         } else {
             if (still) go(1, false);

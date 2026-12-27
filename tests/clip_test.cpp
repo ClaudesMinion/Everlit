@@ -1,7 +1,9 @@
-// clip_test <folder> [--spread 2|3|4] [--scale X] [--frames N] [--root DIR] [--out DIR] [--min-explained X]: a clip of real game data (EVERLIT_GAME_DATA_CLIP, probe.hpp)
+// clip_test <folder> [--spread 2|3|4] [--scale X] [--frames N] [--root DIR] [--out DIR] [--min-explained X] [--hud 1]: a clip of real game data (EVERLIT_GAME_DATA_CLIP, probe.hpp)
 // replayed through the library as if it were the game. First whether its vectors explain its pictures, then the carry step without and with the game's data:
 // how far each is from the network run on every frame, in 8-bit steps of the signal, everywhere and within 4 pixels of a step in depth; and flicker, how much
 // the light it adds changes from frame to frame along the game's own motion, beside that of every frame.
+// --hud 1: HUD protection instead, learned from the picture and told by the game's motion: how much of what the learned one knows at the end
+// of the clip each has after 3 and more frames, and how much else.
 #include "amdnr_vk.h"
 #include "nrvk.hpp"
 #include <algorithm>
@@ -22,8 +24,8 @@ static std::vector<char> load(const std::string& p, size_t want) {   // packed o
 static float number(uint16_t h) { const int e = h >> 10 & 31; const float m = float(h & 1023) / 1024, v = e == 0 ? std::ldexp(m, -14) : e == 31 ? 65504.f : std::ldexp(1 + m, e - 15); return h & 0x8000 ? -v : v; }
 int main(int argc, char** argv) try {
     if (argc < 2) return 2;
-    const std::string in = argv[1]; std::string root = std::string(std::getenv("HOME")) + "/.local/share/everlit/root", out; int only = 0, most = 90; float scale = 0.7f, least = 0;
-    for (int i = 2; i + 1 < argc; i += 2) { const std::string a = argv[i]; if (a == "--spread") only = atoi(argv[i + 1]); else if (a == "--scale") scale = float(atof(argv[i + 1])); else if (a == "--frames") most = atoi(argv[i + 1]); else if (a == "--root") root = argv[i + 1]; else if (a == "--out") out = argv[i + 1]; else if (a == "--min-explained") least = float(atof(argv[i + 1])); else return 2; }
+    const std::string in = argv[1]; std::string root = std::string(std::getenv("HOME")) + "/.local/share/everlit/root", out; int only = 0, most = 90, huds = 0; float scale = 0.7f, least = 0;
+    for (int i = 2; i + 1 < argc; i += 2) { const std::string a = argv[i]; if (a == "--spread") only = atoi(argv[i + 1]); else if (a == "--scale") scale = float(atof(argv[i + 1])); else if (a == "--frames") most = atoi(argv[i + 1]); else if (a == "--root") root = argv[i + 1]; else if (a == "--out") out = argv[i + 1]; else if (a == "--hud") huds = atoi(argv[i + 1]); else if (a == "--min-explained") least = float(atof(argv[i + 1])); else return 2; }
     uint32_t W = 0, H = 0, dw = 0, dh = 0, mw = 0, mh = 0; int frames = 0, space = 0, near_end = 0, way = 0; float zero = 0; bool wide = false; std::string have;
     { std::ifstream f(in + "/clip.txt"); if (!f) throw std::runtime_error("no clip.txt in " + in); for (std::string l; std::getline(f, l);) { std::istringstream s(l); std::string w, t; s >> w; if (w == "screen") { int q; s >> q >> q >> t >> q >> t >> space; } else if (w == "picture") { s >> W >> H >> t; wide = t == "float16x4"; } else if (w == "depth") { s >> dw >> dh; while (s >> t) if (t == "near") s >> near_end; } else if (w == "motion") { s >> mw >> mh; while (s >> t) { if (t == "way") s >> way; if (t == "zero") s >> zero; } } else if (w == "frames") s >> frames; else if (w == "have") s >> have; } }
     if (!W || !frames) throw std::runtime_error("not a clip");
@@ -51,11 +53,11 @@ int main(int argc, char** argv) try {
     nrvk::Context ctx; ctx.create(); const VkFormat format = wide ? VK_FORMAT_R16G16B16A16_SFLOAT : VK_FORMAT_A2B10G10R10_UNORM_PACK32;
     auto image = ctx.image(W, H, format, true), di = ctx.image(std::max(dw, 1u), std::max(dh, 1u), VK_FORMAT_R32_SFLOAT, true), mi = ctx.image(std::max(mw, 1u), std::max(mh, 1u), VK_FORMAT_R16G16_SFLOAT, true);
     const std::string weights = std::string(std::getenv("HOME")) + "/.local/share/everlit/weights/310.9.16"; AmdnrDevice dev{}; dev.instance = ctx.instance; dev.physical_device = ctx.physical; dev.device = ctx.device; dev.queue = ctx.queue; dev.queue_family = ctx.family;
-    struct Way { const char* name; float guard, follow; };
+    struct Way { const char* name; float guard, follow; int hud = 0; };
     const auto run = [&](uint32_t spread, const Way& w, float* ms) {
         AmdnrConfig cfg{}; cfg.weights_dir = weights.c_str(); cfg.shaders_dir = root.c_str(); cfg.temporal_cadence = 1; cfg.frame_format = format; cfg.game_data = true; cfg.preset = AMDNR_PRESET_CUSTOM; cfg.internal_scale = scale;
         AmdnrContext nr = nullptr; if (amdnr_create(&dev, &cfg, W, H, &nr)) throw std::runtime_error(amdnr_last_error(nullptr));
-        const AmdnrControls k{1.0f, 203.0f, spread > 1 ? 1.0f : 0.0f, spread, 1.0f, 1.0f}; amdnr_set_controls(nr, &k); std::vector<std::vector<char>> r; double sum = 0; int got = 0;
+        const AmdnrControls k{1.0f, 203.0f, spread > 1 ? 1.0f : 0.0f, spread, 1.0f, 1.0f}; amdnr_set_controls(nr, &k); if (w.hud) amdnr_set_hud(nr, w.hud); std::vector<std::vector<char>> r; double sum = 0; int got = 0;
         for (int f = 0; f < frames; ++f) {
             ctx.upload(image, pic.data() + size_t(f) * n * bpp, n * bpp); const int h = have[size_t(f)] - '0'; const bool a = dn && (h & 1), b = mn && (h & 2); if (a) ctx.upload(di, depth.data() + size_t(f) * 4 * dn, 4 * dn); if (b) ctx.upload(mi, motion.data() + size_t(f) * 4 * mn, 4 * mn);
             AmdnrGameData g{}; if (a && w.guard > 0) { g.depth = di.view; g.depth_layout = di.layout; g.near_end = decltype(g.near_end)(near_end); g.edge_guard = w.guard; } if (b && w.follow > 0) { g.motion = mi.view; g.motion_layout = mi.layout; g.motion_x = ux; g.motion_y = uy; g.motion_zero = zero; g.game_motion = w.follow; }
@@ -68,6 +70,15 @@ int main(int argc, char** argv) try {
     const auto flicker = [&](const std::vector<std::vector<char>>& r) { if (!mn) return 0.0; double s = 0; size_t c = 0; for (int f = 11; f < frames; ++f) for (uint32_t y = 1; y < H; y += 2) for (uint32_t x = 1; x < W; x += 2) { float v[2]; if (!from(f, x, y, v)) continue; const size_t i = size_t(y) * W + x, j = size_t(v[1] + .5f) * W + size_t(v[0] + .5f); float a[3], b[3], p[3], q[3]; value(pic.data() + size_t(f) * n * bpp, i, a); value(pic.data() + size_t(f - 1) * n * bpp, j, b); if (std::fabs(a[1] - b[1]) > 6) continue; value(r[size_t(f)].data(), i, p); value(r[size_t(f - 1)].data(), j, q); s += std::fabs((p[1] - a[1]) - (q[1] - b[1])); ++c; } return s / double(std::max<size_t>(c, 1)); };
     const auto error = [&](const std::vector<std::vector<char>>& a, const std::vector<std::vector<char>>& b, double* e) { double s[2] = {}; size_t c[2] = {}; for (int f = 11; f < frames; ++f) for (uint32_t y = 0; y < H; ++y) for (uint32_t x = 0; x < W; ++x) { const size_t i = size_t(y) * W + x; float p[3], q[3]; value(a[size_t(f)].data(), i, p); value(b[size_t(f)].data(), i, q); const double v = (std::fabs(p[0] - q[0]) + std::fabs(p[1] - q[1]) + std::fabs(p[2] - q[2])) / 3; s[0] += v; ++c[0]; if (dn && edge[size_t(f)][size_t(uint64_t(y) * dh / H) * dw + size_t(uint64_t(x) * dw / W)]) { s[1] += v; ++c[1]; } } for (int k = 0; k < 2; ++k) e[k] = s[k] / double(std::max<size_t>(c[k], 1)); };
     const auto save = [&](const std::string& name, const std::vector<char>& p) { if (!out.empty()) std::ofstream(out + "/" + name + ".raw", std::ios::binary).write(p.data(), long(p.size())); };
+    if (huds) {
+        float t[4]; const std::vector<std::vector<char>> r[4] = {run(2, {"learned, off", 0, 0}, &t[0]), run(2, {"learned", 0, 0, 1}, &t[1]), run(2, {"motion, off", 0, 1}, &t[2]), run(2, {"motion", 0, 1, 1}, &t[3])};
+        const auto mask = [&](int w, int f) { std::vector<uint8_t> m(n, 0); for (size_t i = 0; i < n; ++i) { float a[3], b[3], c[3]; value(pic.data() + size_t(f) * n * bpp, i, a); value(r[2 * w][size_t(f)].data(), i, b); value(r[2 * w + 1][size_t(f)].data(), i, c); float was = 0, now = 0; for (int q = 0; q < 3; ++q) { was += std::fabs(b[q] - a[q]); now += std::fabs(c[q] - a[q]); } m[i] = was < 3 ? 2 : now * 3 <= was; } return m; };   // 2: the network changes nothing here, so nothing can be told
+        const auto last = mask(0, frames - 1); std::vector<uint8_t> near(n, 0); for (uint32_t y = 0; y < H; ++y) for (uint32_t x = 0; x < W; ++x) if (last[size_t(y) * W + x] == 1) for (int v = -16; v <= 16; v += 4) for (int u = -16; u <= 16; u += 4) if (const int X = int(x) + u, Y = int(y) + v; X >= 0 && Y >= 0 && X < int(W) && Y < int(H)) near[size_t(Y) * W + size_t(X)] = 1;
+        std::printf("cost: learned %.2f ms, by motion %.2f ms\n", t[1] - t[0], t[3] - t[2]);
+        for (const int f : {3, 4, 6, 10, 30, 60, frames - 1}) if (f < frames) for (int w = 0; w < 2; ++w) { const auto m = mask(w, f); size_t has = 0, of = 0, else_ = 0; for (size_t i = 0; i < n; ++i) { if (last[i] == 1 && m[i] != 2) { ++of; has += m[i] == 1; } else_ += m[i] == 1 && !near[i]; } std::printf("frame %2d  %-8s  %5.1f %% of the learned mask's %zu   elsewhere %.3f %% of the picture\n", f, w ? "motion" : "learned", 100.0 * double(has) / double(std::max<size_t>(of, 1)), of, 100.0 * double(else_) / double(n));
+            if (!out.empty()) { std::ofstream o(out + "/hud_" + (w ? "motion_" : "learned_") + std::to_string(f) + ".ppm", std::ios::binary); o << "P6 " << W << ' ' << H << " 255\n"; for (size_t i = 0; i < n; ++i) { float a[3]; value(pic.data() + size_t(f) * n * bpp, i, a); for (int q = 0; q < 3; ++q) o.put(char(uint8_t(m[i] == 1 ? (q == 1 ? 0 : 255) : a[q]))); } } }
+        return 0;
+    }
     float ms = 0; const auto truth = run(1, {"every frame", 0, 0}, &ms); std::printf("all  every frame  flicker %.3f  %.2f ms\n", flicker(truth), ms); save("every_frame", truth.back());
     for (const uint32_t spread : {2u, 3u, 4u}) { if (only && uint32_t(only) != spread) continue; for (const Way& w : {Way{"no game data", 0, 0}, Way{"edge guard", 1, 0}, Way{"game motion", 0, 1}, Way{"both", 1, 1}}) { if ((w.guard > 0 && !dn) || (w.follow > 0 && !mn)) continue; const auto r = run(spread, w, &ms); double e[2]; error(r, truth, e); std::printf("1/%u  %-12s all %.3f  edges %.3f  flicker %.3f  %.2f ms\n", spread, w.name, e[0], e[1], flicker(r), ms); std::fflush(stdout); save(std::string(w.name) + "_" + std::to_string(spread), r.back()); } }
     return ok ? 0 : 1;

@@ -4,6 +4,8 @@
 //   PASS 2, first, an invocation per tile: what the last frame knew around it
 //   PASS 0, before the network: `frame` against the frame before it -> a score per pixel, and what each 16x16 tile holds
 //   PASS 1, after it: the game's pixels back over `frame`; a tile with no HUD near it is left at once
+// PASS 0 is there once more with GUIDE, for games whose own motion is known: what stands still where the game says the scene moves is no
+// scene, and one frame of that is as good as twenty of waiting.
 // `was`: a pixel in 32 bits: brightness (11) and red against blue (10) of the frame before, score (6), and the frames it has stood
 // still while things moved (5). `kept`: the game's own pixels, only in tiles that had HUD in or beside them a frame ago.
 #if PASS == 2
@@ -15,10 +17,10 @@ layout(set = 0, binding = 0) uniform sampler2D frame_in;
 layout(set = 0, binding = 1) uniform writeonly image2D frame_out;
 layout(set = 0, binding = 2, r32ui) uniform uimage2D was;
 layout(set = 0, binding = 4, rgba16f) uniform image2D kept;
-struct Tile { uint moved[2], cells[2], inside, flags; };   // per frame parity: pixels that changed, 4x4 cells with HUD; 0..32: enclosed by it
+struct Tile { uint moved[2], cells[2], inside, flags; };   // per frame parity: pixels that changed, 4x4 cells with HUD (the high half: that stood for 20 frames); 0..32: enclosed by it
 const uint kSought = 1u, kStir = 2u, kSave = 4u;   // HUDs sit here; the picture around it moved; `kept` is this frame's
 layout(set = 0, binding = 3, std430) buffer Tiles { Tile tiles[]; };
-layout(push_constant) uniform K { ivec2 size; uint odd, fresh, linear; } k;
+layout(push_constant) uniform K { ivec2 size; uint odd, fresh, linear; float zero; vec2 scale; } k;   // zero, scale: GUIDE's
 
 const float kStill = 1.01 / 255.0, kMoved = 2.0 / 255.0, kEdge = 10.0 / 255.0;
 const vec3 kLuma = vec3(0.2126, 0.7152, 0.0722);
@@ -43,6 +45,15 @@ bool sought(ivec2 t) {   // a tile with a place in it that HUDs sit in
     return min(min(need(lo), need(hi)), min(need(vec2(lo.x, hi.y)), need(vec2(hi.x, lo.y)))) < 60.0;
 }
 
+#ifdef GUIDE
+layout(set = 0, binding = 5) uniform sampler2D motion;
+// By the game's vector the scene moves here, and what stood here is not where it should be now
+bool elsewhere(ivec2 p, float y, float rb) {
+    const vec2 v = (texelFetch(motion, ivec2((vec2(p) + 0.5) / vec2(k.size) * vec2(textureSize(motion, 0))), 0).rg - k.zero) * k.scale;
+    const ivec2 to = p - ivec2(round(v)); if (!(dot(v, v) > 2.25) || any(lessThan(to, ivec2(0))) || any(greaterThanEqual(to, k.size))) return false;
+    const vec3 c = game(to); return max(abs(clamp(dot(c, kLuma), 0.0, 1.6) - y), abs(clamp(c.r - c.b, -1.0, 1.0) - rb)) > kEdge;
+}
+#endif
 #if PASS == 0
 shared uint s_moved, s_cells;
 void main() {
@@ -65,11 +76,16 @@ void main() {
             if (d > kMoved) atomicAdd(s_moved, 1u);
             if (d <= kStill) {
                 if ((flags & kStir) != 0u) {
+#ifdef GUIDE
+                    const float by = score < 63.0 && elsewhere(p, y, rb) ? 22.0 : 1.0;
+#else
+                    const float by = 1.0;
+#endif
                     run = min(run + 1u, 31u);
-                    if (score < 63.0 && max(abs(lum(p + ivec2(1, 0)) - lum(p - ivec2(1, 0))), abs(lum(p + ivec2(0, 1)) - lum(p - ivec2(0, 1)))) > kEdge) score += 1.0;
+                    if (score < 63.0 && max(abs(lum(p + ivec2(1, 0)) - lum(p - ivec2(1, 0))), abs(lum(p + ivec2(0, 1)) - lum(p - ivec2(0, 1)))) > kEdge) score = min(score + by, 63.0);
                 }
             } else { run = 0u; score = floor(score * 0.3); }
-            if (score > need((vec2(p) + 0.5) / vec2(k.size))) atomicOr(s_cells, 1u << ((p.y & 12) + ((p.x >> 2) & 3)));
+            if (score > need((vec2(p) + 0.5) / vec2(k.size))) atomicOr(s_cells, (run >= 20u ? 0x10001u : 1u) << ((p.y & 12) + ((p.x >> 2) & 3)));
             const uint next = seen | uint(score) << 5 | run;
             if (next != old) imageStore(was, p, uvec4(next));
         }
@@ -122,8 +138,12 @@ void main() {
     imageStore(frame_out, p, vec4(mix(now.rgb, imageLoad(kept, p).rgb, m), now.a));
 }
 #else
-bool hud_tile(ivec2 t) { return in_grid(t) && tiles[at(t)].cells[1u - k.odd] != 0u; }
-int reach(ivec2 t, ivec2 d, int far) { for (int i = 0; i <= far; ++i) if (hud_tile(t + i * d)) return i; return -1; }
+bool hud_tile(ivec2 t) { return in_grid(t) && (tiles[at(t)].cells[1u - k.odd] >> (k.scale.x != 0.0 ? 16 : 0)) != 0u; }
+int reach(ivec2 t, ivec2 d, int far) {   // by motion the lines a map draws are found too, so not the first but the last there is: its rim
+    const bool led = k.scale.x != 0.0; int last = -1;
+    for (int i = led ? 1 : 0; i <= far; ++i) if (hud_tile(t + i * d)) { if (!led) return i; last = i; }
+    return last;
+}
 void main() {
     const ivec2 t = ivec2(gl_GlobalInvocationID.xy);
     if (!in_grid(t)) return;
