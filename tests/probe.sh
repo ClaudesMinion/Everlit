@@ -56,6 +56,8 @@ KNOWN=
 one mask 'depth n=3 locks=0.*RG16F [^]]* LOCKED' 'depth[^|]*LOCKED' --mask --depth d32s8 --via pass & pids+=($!)
 for p in "${pids[@]}"; do wait "$p" || bad=1; done; pids=()
 one churn "$real" '' --churn --depth d32s8 --via pass & pids+=($!)
+# hundreds of images, most of them drawn once and never again (Black Flag): the two that are used are kept, and read
+one many "$real" 'lost=[1-9]' --many 150 --frames 700 & pids+=($!)
 # a camera ten times as fast, where our own estimate is the one that is wrong
 one fast "$real" 'lost=[1-9]' --speed 10 & pids+=($!)
 for p in "${pids[@]}"; do wait "$p" || bad=1; done; pids=()
@@ -74,7 +76,7 @@ for p in "${pids[@]}"; do wait "$p" || bad=1; done; pids=()
 # "none" by an older version's tests is looked into again; by this one's it stands
 KNOWN='depth_image = "none"\nmotion_image = "RG16F 1.000 u12 n1 way0"\ngame_data_found = "2026-12-26, probe 2, depth none in 1794"\n'
 one old_none "$real" 'lost=[1-9]' & pids+=($!)
-KNOWN=${KNOWN/probe 2/probe 4}
+KNOWN=${KNOWN/probe 2/probe 5}
 one none_stands 'depth n=3 locks=0.*RG16F [^]]* LOCKED' 'depth[^|]*LOCKED' & pids+=($!); KNOWN=
 for p in "${pids[@]}"; do wait "$p" || bad=1; done; pids=()
 # what is known comes only after a long title screen: used from then on, not learned again (this run cannot learn)

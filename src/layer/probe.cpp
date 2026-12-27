@@ -27,7 +27,8 @@ namespace {
 using Clock = std::chrono::steady_clock;
 void* key(const void* h) { return *reinterpret_cast<void* const*>(h); }
 constexpr int kGrid = 208;          // cells across the screen
-constexpr size_t kMost = 32;        // of each kind
+constexpr size_t kMost = 96;        // of each kind. Black Flag has more than 32 at once, and made 700 in ten minutes
+constexpr uint64_t kIdle = 60;      // frames without a use after which the others are read first
 constexpr uint32_t kShots = 8;
 
 #define PROBE_FUNCTIONS(X) X(CreateImage) X(DestroyImage) X(BindImageMemory) X(BindImageMemory2) X(BindImageMemory2KHR) X(FreeMemory) X(AllocateMemory) \
@@ -73,7 +74,7 @@ struct Candidate {
     VkImage image; uint32_t id; Kind kind; VkFormat format; uint32_t w, h; VkDeviceMemory memory = VK_NULL_HANDLE; VkImageView view = VK_NULL_HANDLE;
     VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED, stencil = VK_IMAGE_LAYOUT_UNDEFINED;   // UNDEFINED: not known
     VkQueue queue = VK_NULL_HANDLE; uint32_t owner = VK_QUEUE_FAMILY_IGNORED; bool cleared = false;   // the last pass to use it began with a clear
-    uint64_t touched = 0, read = 0; uint32_t scored = 0, above = 0, failed = 0, flat = 0, reads = 0; bool locked = false; float mean = 0, covered = 0, plane = 0, lean = 0, mid = 0, distance = 0, low = 0, high = 1; int unit = 0, flip = 0;
+    uint64_t touched = 0, read = 0, made = 0; uint32_t scored = 0, above = 0, failed = 0, flat = 0, reads = 0; bool locked = false; float mean = 0, covered = 0, plane = 0, lean = 0, mid = 0, distance = 0, low = 0, high = 1; int unit = 0, flip = 0;
     float agrees = 0, we_do = 0, parallax = 0; uint32_t told = 0, moved = 0;   // step 1.2's tests: means, and of how many
     VkImageUsageFlags usage = 0; int near_end = 0;   // near_end: Tally's
     Clock::time_point read_at{}; float last = 0;   // of the one in use: the last check, its score
@@ -83,7 +84,7 @@ struct Pass { struct A { VkImageLayout layout, stencil; bool clear; }; std::vect
 const Need& need() {   // EVERLIT_GAME_DATA_LEARN=checks,seconds,cuts[,every]: for the tests
     static const Need n = [] { Need x; if (const char* e = own_env("GAME_DATA_LEARN")) { x.every = 0; std::sscanf(e, "%u,%lf,%u,%lf", &x.checks, &x.seconds, &x.cuts, &x.every); } return x; }(); return n;
 }
-constexpr const char* kProbe = "4";   // the tests an image was judged by; with the verdict in the game's file
+constexpr const char* kProbe = "5";   // the tests an image was judged by; with the verdict in the game's file
 constexpr uint32_t kPairAfter = 10;   // good checks for the other image of a pair the game uses in turn
 constexpr int kTooMany = 2;   // hard failures an hour; two sessions running above it and the game is left alone
 struct Taken { VkFence fence = VK_NULL_HANDLE; VkImage image[4] = {}; };   // read by the network's work of that frame
@@ -157,7 +158,8 @@ struct Probe::State {
     double played = 0, used[2] = {};   // seconds with the network at work, and of them with this kind in use
     std::string known[2]; uint64_t cut = 0, shown_at = 0; std::vector<float> scene; uint64_t scene_at = 0;   // cut: the frame the last one was seen in; shown_at: the last with the network's work
     // What is known of this game's images, by kind: "" nothing yet, it is learning; "none"; or the signature of the one, and how it is to be read. In the game's file
-    Learner learner[2]; uint32_t favour = 0; Clock::time_point learned_at[2]{}; uint32_t cuts = 0; double cut_at = -10; std::string about; uint64_t decided[2] = {}; bool again[2] = {}; double without[2] = {}; std::string before[2];   // decided: the frame, 0: known from the start. again: learned anew once. without: seconds of play with no such image. before: what was known until then
+    Learner learner[2]; uint32_t favour = 0, pushed[2] = {};   // pushed: out of the full list
+    Clock::time_point learned_at[2]{}; uint32_t cuts = 0; double cut_at = -10; std::string about; uint64_t decided[2] = {}; bool again[2] = {}; double without[2] = {}; std::string before[2];   // decided: the frame, 0: known from the start. again: learned anew once. without: seconds of play with no such image. before: what was known until then
     bool alike(const Candidate& a, const Candidate& b) const { return a.kind == b.kind && a.format == b.format && a.w == b.w && a.h == b.h && a.usage == b.usage; }
     std::string describe(const Candidate& c) const {   // format, size as a share of the screen, how it is used, its place among its like
         int n = 1; for (const auto& [i, x] : all) n += alike(x, c) && x.id < c.id;
@@ -169,7 +171,7 @@ struct Probe::State {
     void unlearn(int k, const char* why) { if (log.is_open()) log << "learning " << (k ? "motion" : "depth") << " anew t=" << int(seconds()) << ": " << why << std::endl; known[k].clear(); before[k].clear(); learner[k] = {}; decided[k] = 0; without[k] = 0; lost_at[k] = -1; health[k] = {}; for (auto& [i, c] : all) if (c.kind == k) c.locked = false; }
     void decide(int k) {
         const Need& n = need(); if (!known[k].empty()) return;
-        const auto* b = learner[k].early(n, cuts, !k, found(1) ? known[1] : ""); const bool soon = b && !learner[k].enough(n, cuts); if (!soon) { if (!learner[k].enough(n, cuts)) return; b = learner[k].best(n); } char t[200];
+        const auto* b = learner[k].early(n, cuts, !k, found(1) ? known[1] : ""); const bool soon = b && !learner[k].enough(n, cuts); if (!soon) { if (!learner[k].enough(n, cuts)) return; b = learner[k].best(n); if (!b && learner[k].open(n)) return; } char t[200];
         if (b) std::snprintf(t, sizeof t, k ? "%s way%d" : "%s near%d", b->first.c_str(), k ? b->second.way() : b->second.near_end());
         known[k] = b ? t : "none"; decided[k] = frame;
         const std::time_t now = std::time(nullptr); std::tm tm{}; localtime_r(&now, &tm); char day[16]; std::strftime(day, sizeof day, "%Y-%m-%d", &tm);
@@ -348,12 +350,12 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateImage(VkDevice h, const VkImageCreateInfo* 
     std::lock_guard g(p->m);
     const Kind k = kind_of(ci->format);
     std::vector<Candidate*> same; for (auto& [i, c] : p->all) if (c.kind == k) same.push_back(&c);
-    if (same.size() >= kMost) {   // the newest win; one of another shape than the screen goes first
-        Candidate* old = nullptr;
-        for (Candidate* c : same) if (!c->locked && (!old || std::pair(p->shape(*c), c->id) < std::pair(p->shape(*old), old->id))) old = c;
-        if (old) { p->wait_for(old->image, VK_NULL_HANDLE); if (old->view) p->DestroyImageView(h, old->view, nullptr); p->all.erase(old->image); p->images.only(p->all); }
+    if (same.size() >= kMost) {   // one of another shape than the screen goes first, then the one the game has not used for longest
+        Candidate* old = nullptr; const auto worth = [&](const Candidate& c) { return std::tuple(p->shape(c), std::max(c.touched, c.made), c.id); };
+        for (Candidate* c : same) if (!c->locked && (!old || worth(*c) < worth(*old))) old = c;
+        if (old) { ++p->pushed[k]; p->wait_for(old->image, VK_NULL_HANDLE); if (old->view) p->DestroyImageView(h, old->view, nullptr); p->all.erase(old->image); p->images.only(p->all); }
     }
-    p->all[*out] = Candidate{*out, p->next_id++, k, ci->format, ci->extent.width, ci->extent.height}; p->all[*out].usage = ci->usage; p->all[*out].read = p->frame;   // to the back of the queue: one made anew every frame would hold up the rest
+    p->all[*out] = Candidate{*out, p->next_id++, k, ci->format, ci->extent.width, ci->extent.height}; p->all[*out].usage = ci->usage; p->all[*out].read = p->all[*out].made = p->frame;   // to the back of the queue: one made anew every frame would hold up the rest
     p->images.add(uint64_t(*out));
     return r;
 }
@@ -620,7 +622,7 @@ Candidate* Probe::State::pick(Kind k, VkQueue q, uint32_t family) {
         if (!c.locked) { const auto x = learner[kMotion].all.find(describe(c)); if (found(kMotion) || x == learner[kMotion].all.end() || x->second.told < 20 || x->second.share() < 0.6f) continue; }
         w = c.w; h = c.h; if (c.locked) break; }
     const bool likely = w && favour % 4; if (w) learner[k].favours = true;
-    const auto order = [&](const Candidate& c) { return std::tuple(held_ || !was(c), likely && !(c.w == w && c.h == h), c.read, c.id); };   // the one of the last time first
+    const auto order = [&](const Candidate& c) { return std::tuple(held_ || !was(c), c.touched + kIdle < frame, likely && !(c.w == w && c.h == h), c.read, c.id); };   // the one of the last time first
     if (!known[k].empty() && !found(k)) return nullptr;
     if (!held_ && Clock::now() - learned_at[k] < std::chrono::duration<double>(need().every)) return nullptr;   // twenty a second are enough, and the game may need the processor itself
     for (auto& [i, c] : all) if (c.kind == k && !c.locked && (known[k].empty() || (held_ ? alike(c, *held_) && c.above < kPairAfter : was(c))) && ready(c, q, family) && (!next || order(c) < order(*next))) next = &c;
@@ -964,8 +966,8 @@ void Probe::State::line(bool last) {   // with `m`
     char b[256]; std::snprintf(b, sizeof b, "%s t=%.0f frames=%zu mean=%.3f p99=%.2f score_ms=%.2f", last ? "end" : "sec", std::chrono::duration<double>(Clock::now() - start).count(), times.size(), times.empty() ? 0 : sum / double(times.size()), times.empty() ? 0.f : times[(times.size() - 1) * 99 / 100], cpu);
     log << b;
     if (on()) for (int k = 0; k < 2; ++k) {
-        int n = 0; for (const auto& [i, c] : all) n += c.kind == k && shape(c);
-        log << (k ? " | motion n=" : " | depth n=") << n << " locks=" << locks[k] << " lost=" << lost[k] << " gone=" << gone[k];
+        int n = 0, use = 0; for (const auto& [i, c] : all) if (c.kind == k && shape(c)) { ++n; use += c.touched && c.touched + kIdle >= frame; }
+        log << (k ? " | motion n=" : " | depth n=") << n << " locks=" << locks[k] << " lost=" << lost[k] << " gone=" << gone[k] << " live=" << use << " pushed=" << pushed[k];
         std::vector<const Candidate*> v; for (const auto& [i, c] : all) if (c.kind == k && shape(c)) v.push_back(&c);
         std::sort(v.begin(), v.end(), [](auto* a, auto* b) { return std::pair(a->locked, a->mean) > std::pair(b->locked, b->mean); });
         for (size_t i = 0; i < v.size() && i < 6; ++i) { const Candidate& c = *v[i];

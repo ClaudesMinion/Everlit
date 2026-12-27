@@ -3,7 +3,7 @@
 //              [--clear] [--still] [--no-real] [--drop FRAME] [--churn] [--half] [--shot FRAME FILE] [--caps A,B,C: the run in equal parts, each held to its frame rate]
 // A camera slides and turns over a floor with boxes. Beside the real depth and motion there are images that are neither: the picture's
 // brightness, noise, vectors at random, one flat value. --clear: the depth is cleared before present. --no-real: only the wrong ones.
-// --drop: from that frame on the real ones hold noise. --churn: an image made and destroyed every frame. --half: depth and motion at half size.
+// --drop: from that frame on the real ones hold noise. --churn: an image made and destroyed every frame. --many N: one more of each kind every frame until there are N, drawn once and then left lying about. --half: depth and motion at half size.
 // --back FRAME: with --drop, real again from there. --doubt A B: between these half of the motion's blocks are wrong. --pause A B: the camera stands.
 // --load A B: a black picture, the depth cleared, no motion. --mask: the "depth" is one flat value for each thing, its edges the picture's.
 // --every N: --drop and --back again in every N frames. --away A B: depth and motion are destroyed at A and made anew at B. --menu A B: another picture, and they are not drawn. --turns: two motion images in turn.
@@ -39,10 +39,10 @@ static Camera camera(int f, bool still) { const float t = still ? 0.f : float(f)
 static uint16_t half(float f) { uint32_t x; std::memcpy(&x, &f, 4); const int e = int(x >> 23 & 255) - 112; if (e <= 0) return uint16_t(x >> 16 & 0x8000); return uint16_t((x >> 16 & 0x8000) | uint32_t(e) << 10 | (x >> 13 & 1023)); }
 
 int main(int argc, char** argv) {
-    uint32_t W = 1280, H = 800; int frames = 200, shot = 0, flip = 0, drop = 1 << 30, back = 1 << 30, doubt[2] = {}, pause[2] = {}, load[2] = {}, menu[2] = {}, over[2] = {}, away[2] = {}, every = 0; bool turns = false; bool clear = false, still = false, real = true, linear = false, churn = false, small = false, mask = false; std::vector<double> caps; auto next = std::chrono::steady_clock::now(); std::string shot_to, depth = "d32", via = "barrier", motion = "uv";
+    uint32_t W = 1280, H = 800; int frames = 200, shot = 0, flip = 0, drop = 1 << 30, back = 1 << 30, doubt[2] = {}, pause[2] = {}, load[2] = {}, menu[2] = {}, over[2] = {}, away[2] = {}, every = 0, many = 0; bool turns = false; bool clear = false, still = false, real = true, linear = false, churn = false, small = false, mask = false; std::vector<double> caps; auto next = std::chrono::steady_clock::now(); std::string shot_to, depth = "d32", via = "barrier", motion = "uv";
     for (int i = 1; i < argc; ++i) { const std::string a = argv[i];
         if (a == "--size") { W = uint32_t(atoi(argv[++i])); H = uint32_t(atoi(argv[++i])); } else if (a == "--frames") frames = atoi(argv[++i]); else if (a == "--depth") depth = argv[++i]; else if (a == "--via") via = argv[++i]; else if (a == "--motion") motion = argv[++i];
-        else if (a == "--shot") { shot = atoi(argv[++i]); shot_to = argv[++i]; } else if (a == "--flip") flip = atoi(argv[++i]); else if (a == "--drop") drop = atoi(argv[++i]); else if (a == "--back") back = atoi(argv[++i]); else if (a == "--mask") mask = true; else if (a == "--turns") turns = true; else if (a == "--every") every = atoi(argv[++i]); else if (a == "--menu" || a == "--away" || a == "--over") { int* const to = a == "--menu" ? menu : a == "--over" ? over : away; to[0] = atoi(argv[++i]); to[1] = atoi(argv[++i]); } else if (a == "--speed") g_speed = float(atof(argv[++i])); else if (a == "--doubt" || a == "--pause" || a == "--load") { int* const to = a == "--doubt" ? doubt : a == "--pause" ? pause : load; to[0] = atoi(argv[++i]); to[1] = atoi(argv[++i]); } else if (a == "--clear") clear = true; else if (a == "--still") still = true; else if (a == "--no-real") real = false; else if (a == "--linear") linear = true; else if (a == "--churn") churn = true; else if (a == "--caps") { std::stringstream l(argv[++i]); for (std::string t; std::getline(l, t, ',');) caps.push_back(atof(t.c_str())); } else if (a == "--half") small = true; else return 2; }
+        else if (a == "--shot") { shot = atoi(argv[++i]); shot_to = argv[++i]; } else if (a == "--flip") flip = atoi(argv[++i]); else if (a == "--drop") drop = atoi(argv[++i]); else if (a == "--back") back = atoi(argv[++i]); else if (a == "--mask") mask = true; else if (a == "--turns") turns = true; else if (a == "--every") every = atoi(argv[++i]); else if (a == "--many") many = atoi(argv[++i]); else if (a == "--menu" || a == "--away" || a == "--over") { int* const to = a == "--menu" ? menu : a == "--over" ? over : away; to[0] = atoi(argv[++i]); to[1] = atoi(argv[++i]); } else if (a == "--speed") g_speed = float(atof(argv[++i])); else if (a == "--doubt" || a == "--pause" || a == "--load") { int* const to = a == "--doubt" ? doubt : a == "--pause" ? pause : load; to[0] = atoi(argv[++i]); to[1] = atoi(argv[++i]); } else if (a == "--clear") clear = true; else if (a == "--still") still = true; else if (a == "--no-real") real = false; else if (a == "--linear") linear = true; else if (a == "--churn") churn = true; else if (a == "--caps") { std::stringstream l(argv[++i]); for (std::string t; std::getline(l, t, ',');) caps.push_back(atof(t.c_str())); } else if (a == "--half") small = true; else return 2; }
     const uint32_t dw = small ? W / 2 : W, dh = small ? H / 2 : H;
     if (!glfwInit()) return 77;
     glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API); glfwWindowHint(GLFW_DECORATED, 0); glfwWindowHint(GLFW_SCALE_FRAMEBUFFER, 0);
@@ -117,6 +117,7 @@ int main(int argc, char** argv) {
         for (auto& x : t) x.join();
     };
     VkCommandBufferBeginInfo cb{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    std::vector<Image> idle;
     for (int f = 1; f <= frames && !glfwWindowShouldClose(win); ++f) {
         if (!caps.empty()) { const auto now = std::chrono::steady_clock::now(); next = std::max(next, now - std::chrono::milliseconds(50)) + std::chrono::nanoseconds(int64_t(1e9 / caps[size_t(f - 1) * caps.size() / size_t(frames)])); std::this_thread::sleep_until(next); }
         glfwPollEvents(); render(f);
@@ -142,6 +143,7 @@ int main(int argc, char** argv) {
             m.at = end; };
         if (!covered) for (size_t k = 0; k < im.size(); ++k) { if (absent && k <= kMotion) continue; if (turns && k == kMotion && f % 2) { twin.offset = im[k].offset; up(twin); } else up(im[k]); }
         if (churn) { extra.offset = im[kLuma].offset; up(extra); }
+        if (f >= 5 && int(idle.size()) < 2 * many) { idle.push_back(make(VK_FORMAT_R16_SFLOAT, W, H, 2, false)); idle.back().offset = im[kLuma].offset; up(idle.back()); idle.push_back(make(VK_FORMAT_R16G16_SFLOAT, W, H, 4, false)); idle.back().offset = im[kFlat].offset; up(idle.back()); }
         VkBufferImageCopy c{}; c.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}; c.imageExtent = {W, H, 1}; bar(si[i], VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, false); vkCmdCopyBufferToImage(cmd, buf, si[i], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &c); bar(si[i], VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, false);
         CK(vkEndCommandBuffer(cmd)); VkSubmitInfo s{VK_STRUCTURE_TYPE_SUBMIT_INFO}; s.commandBufferCount = 1; s.pCommandBuffers = &cmd; s.signalSemaphoreCount = 1; s.pSignalSemaphores = &done[i]; CK(vkQueueSubmit(q, 1, &s, fence));
         VkPresentInfoKHR p{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR}; p.waitSemaphoreCount = 1; p.pWaitSemaphores = &done[i]; p.swapchainCount = 1; p.pSwapchains = &swap; p.pImageIndices = &i; CK(vkQueuePresentKHR(q, &p));
@@ -150,6 +152,7 @@ int main(int argc, char** argv) {
     }
     vkDeviceWaitIdle(dev); if (fb) vkDestroyFramebuffer(dev, fb, nullptr); if (pass) vkDestroyRenderPass(dev, pass, nullptr);
     if (turns) im.push_back(twin);
+    im.insert(im.end(), idle.begin(), idle.end());
     for (Image& m : im) { vkDestroyImageView(dev, m.view, nullptr); vkDestroyImage(dev, m.image, nullptr); vkFreeMemory(dev, m.mem, nullptr); }
     vkDestroySwapchainKHR(dev, swap, nullptr); vkDestroyBuffer(dev, buf, nullptr); vkFreeMemory(dev, bm, nullptr); for (auto s : done) vkDestroySemaphore(dev, s, nullptr); vkDestroyFence(dev, fence, nullptr); vkDestroyCommandPool(dev, pool, nullptr);
     vkDestroyDevice(dev, nullptr); vkDestroySurfaceKHR(inst, surf, nullptr); vkDestroyInstance(inst, nullptr); glfwDestroyWindow(win); glfwTerminate();

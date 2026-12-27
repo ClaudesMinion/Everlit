@@ -1768,3 +1768,15 @@ In RDR and Gears the right depth has exactly the size of the right motion image 
 - As before: three cuts, and where it is not plain the whole wait. Two motions as good as each other, as in Gears' first session, wait.
 
 `trust_test` has ten cases for it; 47/47. The lines come from RDR and Gears alone; not tried in a game yet. Black Flag is the first the rule has not seen; the log says `early` at such a verdict.
+
+## Game data in Black Flag Resynced, first session (2026-12-26, 30 fps, Performance, 1/2): nothing found, and why
+
+Depth "none" after 183 s and 1912 checks; motion still learning after 10 minutes. The game had made about 700 images by then, and both lists were full at 32 all along (Gears and RDR never filled them).
+
+- The list let the **oldest** go, used or not. Now the one unused for longest goes, and it holds 96.
+- Images no longer drawn were read as often as the others: a blank one had 48 checks, the four D32FS8 at 0.669 had 4 to 17. Now what was not used for 60 frames is read last.
+- "None" was said while one image had passed 3 of its 6 checks. Now one that passes half of 3 checks or more and was asked too seldom keeps the learning open, up to three times the checks.
+- The log has `live=` (used lately) and `pushed=` (out of the full list). "None" is looked into again (probe 5).
+
+New in `probe.sh`: `many`, 150 more images of each kind, drawn once and left: before, both lists 32 and nothing found, as in the game; now both are found. `trust_test` has four cases more. 47/47.
+Not known: whether the motion can be read. RG16F 0.669 covers 94 % of the picture and scores 0.10. The next session dumps images (`EVERLIT_GAME_DATA_DUMP`).

@@ -56,6 +56,13 @@ int main() {
         Learner l; double t_ = 0; for (int i = 0; i < 1845; ++i, t_ += .11) { const int who = i % 26; l.add("image " + std::to_string(who), who ? W : i % 5 ? P : M, who ? .02f : .24f, t_); }
         is("the right one among many, each seen seldom", l.enough(need, 3) && l.best(need) && l.best(need)->first == "image 0", double(l.told));
     }
+    {   // Black Flag: hundreds of images, and the right one came last and had 7 checks
+        Learner l; double t_ = 0; for (int i = 0; i < 1600; ++i, t_ += .12) l.add("image " + std::to_string(i % 60), W, .01f, t_); for (int i = 0; i < 7; ++i, t_ += .12) l.add("right", i % 4 ? P : M, .24f, t_);
+        is("one that may be it, asked too seldom: not none yet", l.enough(need, 3) && !l.best(need) && l.open(need), 0);
+        Learner m = l; for (int i = 0; i < 40; ++i, t_ += .12) m.add("right", i % 4 ? P : M, .24f, t_); is("and then it", m.best(need) && m.best(need)->first == "right", 0);
+        for (int i = 0; i < 40; ++i, t_ += .12) l.add("right", W, .02f, t_); is("or none after all", !l.best(need) && !l.open(need), 0);
+        for (int i = 0; i < 3000; ++i, t_ += .12) l.add("image " + std::to_string(i % 60), W, .01f, t_); l.all["new"].told = 3; l.all["new"].passed = 3; is("but not for ever", !l.open(need), 0);
+    }
     {   // sooner, where one is plainly it. mix: how many of ten checks each passes, 20 a second in turn
         struct Im { const char* name; int of_ten; }; const auto mix = [&](double length, const std::vector<Im>& v) { Learner l; int i = 0; for (double t_ = 0; t_ < length; t_ += .05, ++i) { const Im& m = v[size_t(i) % v.size()]; const Verdict q = i / int(v.size()) * 7 % 10 < m.of_ten ? P : W; l.add(m.name, q, q == P ? .5f : .05f, t_); } return l; };
         const std::string m = "RG16F 0.670 u1f n1 way0"; const std::vector<Im> gears = {{"R32F 0.670 u1f n1", 8}, {"R16F 0.670 u1f n1", 0}, {"R16F 0.670 u1f n2", 0}, {"D32FS8 0.672 u27 n1", 7}, {"R16F 0.335 uf n1", 6}, {"R32F 0.336 uf n1", 0}};

@@ -222,11 +222,16 @@ struct Learner {   // of one kind
         last = std::max(last, now); all[signature].add(v, score);
     }
     bool enough(const Need& n, uint32_t cuts) const { return told >= n.checks && seconds >= n.seconds && cuts >= n.cuts; }
+    uint32_t seen(const Need& n) const {   // often enough to go by: a twentieth of all checks, or, where many images share them (Gears has 31), half of what each gets on average
+        return std::max(10u, std::max(std::min(20u, n.checks / 6), std::min(n.checks / 20, told / uint32_t((favours ? 8 : 2) * std::max<size_t>(all.size(), 1))))); }
+    bool open(const Need& n) const {   // one that was right each time or nearly, and was asked too seldom to say so: no "none" yet, for up to three times the wait
+        if (told >= 3 * n.checks) return false;
+        for (const auto& x : all) if (x.second.told >= 3 && x.second.told < seen(n) && x.second.share() >= 0.5f) return true;
+        return false;
+    }
     const std::pair<const std::string, Tally>* best(const Need& n) const {   // null: none of them
         const std::pair<const std::string, Tally>* b = nullptr; const auto worth = [](const Tally& t) { return t.share() * t.mean; };
-        // seen often enough to go by: a twentieth of all checks, or, where many images share them (Gears has 31), half of what each gets on average
-        const uint32_t seen = std::max(std::min(20u, n.checks / 6), std::min(n.checks / 20, told / uint32_t((favours ? 8 : 2) * std::max<size_t>(all.size(), 1))));
-        for (const auto& x : all) if (x.second.told >= std::max(10u, seen) && x.second.share() >= 0.5f && (!b || worth(x.second) > worth(b->second))) b = &x;
+        for (const auto& x : all) if (x.second.told >= seen(n) && x.second.share() >= 0.5f && (!b || worth(x.second) > worth(b->second))) b = &x;
         return b;
     }
     // One plainly it, after a third of the wait: right nearly always, and no other so much as now and then. Depth only once the motion is known, and of its size: the game makes the two together
