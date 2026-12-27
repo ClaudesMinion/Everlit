@@ -1781,3 +1781,29 @@ Depth "none" after 183 s and 1912 checks; motion still learning after 10 minutes
 New in `probe.sh`: `many`, 150 more images of each kind, drawn once and left: before, both lists 32 and nothing found, as in the game; now both are found. `trust_test` has four cases more. 47/47.
 Not known: whether the motion can be read. RG16F 0.669 covers 94 % of the picture and scores 0.10. The next session dumps images: `EVERLIT_GAME_DATA_DUMP` with `EVERLIT_GAME_DATA_SURVEY=<second>`,
 from which on whatever is read is written, found or not (20 sets of 4 frames in a row, 8 s apart); alone, the dump takes only what already passes. 47/47 with it.
+
+## Game data in Black Flag Resynced, second session (2026-12-26, SDR, 30 fps, Performance, 1/2): **works**
+
+| | |
+| --- | --- |
+| candidates | lists full at 96; 9 to 32 of each in use at once; 256 depth images pushed out in the session |
+| depth | **found** after 3 min 31 s: D32FS8 0.669, near is high, passed 71 % of 120 |
+| motion | **found** after 3 min 34 s: RG16F 0.669, passed 91 % of 285 |
+| both of one size | 1712x1072, as in RDR and Gears |
+| early verdict | no: other images passed more than 35 % too, so the whole wait |
+| hard failures | 1, depth, 32 s after it was found (25 good of 69 checks), back at t=281; cause not known |
+| weight of depth, t=277 to 537 | mean 0.87, full 172 of 255 s |
+| weight of motion | 0 until a cut at about 313 s (just learned, it waits for one); after that nearly always full |
+| worker thread, both known | 8 ms a second (0.8 % of a core) |
+
+Looked at in five clips: both are the right images, down to rigging, a ship's wheel and birds in flight. Five clips of 90 whole frames (`ACBlackFlag.exe_20261226_*`): three at sea, two in Havana.
+`clip_test`, mean of the five, error everywhere / at edges / flicker:
+
+| | no game data | Edge guard | Game motion | both |
+| --- | --- | --- | --- | --- |
+| 1/2 | 1.928 / 2.391 / 0.379 | 1.933 / 2.418 / 0.416 | **1.737 / 2.047 / 0.380** | 1.745 / 2.082 / 0.418 |
+| 1/3 | 2.036 / 2.508 / 0.434 | 2.038 / 2.514 / 0.459 | **1.888 / 2.250 / 0.397** | 1.888 / 2.256 / 0.425 |
+| 1/4 | 2.165 / 2.646 / 0.498 | 2.168 / 2.649 / 0.521 | **2.008 / 2.393 / 0.414** | 2.008 / 2.395 / 0.441 |
+
+Edge guard adds about a tenth of flicker here and gains nothing; at edges it helps a little at sea and harms in Havana. The vectors explain 83 and 89 % of what moved in Havana, 31 to 62 % at sea: the water.
+Of three games Edge guard helps in one (Gears). Whether it stays on by default is the owner's to say. Open: the owner's word on Show; a session in HDR.
