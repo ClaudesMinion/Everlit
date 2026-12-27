@@ -27,7 +27,9 @@ public:
     void compare(VkCommandBuffer cmd, const AmdnrMotion* ours);   // after the network's work
     // The locked ones, ready to be read by the work recorded after this into `cmd`, and how far each is let in: 0 .. 1, so that nothing
     // switches while the player looks. A null view: not this frame. give_back() after that work, before compare().
-    AmdnrGameData take(VkCommandBuffer cmd, VkQueue q, uint32_t family, VkFence fence);
+    // depth, motion: whether they are wanted. One that is not is left alone: nothing of it is waited for or turned
+    AmdnrGameData take(VkCommandBuffer cmd, VkQueue q, uint32_t family, VkFence fence, bool depth = true, bool motion = true);
+    void cost(float ms);             // the network's last frame, all of our GPU time: for the log
     void give_back(VkCommandBuffer cmd);
     // Both as pictures over the lower half of `to` (in TRANSFER_DST): depth left, near bright; motion right, its way the colour, its speed the
     // brightness. space: ui.frag's SPACE. The locked ones, or those EVERLIT_SHOW_GAME_DATA=#12,#31 names by the log's number

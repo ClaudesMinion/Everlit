@@ -1632,3 +1632,35 @@ and tells of none, our own estimate has no say in it. Depth and motion are read 
 
 The page: "No game data" only when both are settled; `Learning  ·  depth 12%  ·  motion 11%  ·  scene changes 0 of 3`; Search again asks once more before it forgets, and is not there while something is still learned.
 Open: motion's weight fell to 0 for 5 and for 13 seconds, by a wrong check or two with few places to tell by, and came back by itself.
+
+## Game data in RDR, Part 2, second session (2026-12-26, 2560x1600, SDR again, 1/2 and 1/3 per frame)
+
+| | |
+| --- | --- |
+| depth | **found** after 3 min 43 s: D32FS8 0.667; 0.54, passed **99 %** of 375 (84 and 46 % before the fix); the wrong ones 0 % |
+| motion | found after 3 min 51 s: 0.89, 99 % of 662; the wrong ones 1 % or less |
+| in use | from the cut at 5:08: depth 90 s, motion 87 s, 0 hard failures; depth's weight down to 0.60 and 0.50 for 2 to 3 s |
+| worker thread, known | median 10.0 ms a second, **at the limit of 1 % of a core** (motion alone in the first session: 1 to 2 ms) |
+| clips | four, 90 of 90 frames with both, 704 to 808 MB; depth and motion look right in all: riders, trees, fences, a telegraph wire |
+
+The four clips through `clip_test`, means; error against every frame; GPU time roughly, two ran at once:
+
+| | everywhere | at steps in depth | flicker | GPU |
+| --- | --- | --- | --- | --- |
+| 1/2, no game data | 1.273 | 1.397 | 0.166 | 2.77 ms |
+| 1/2, Edge guard | 1.269 | 1.395 | 0.167 | 2.97 ms |
+| 1/2, Game motion | 1.226 | **1.272** | 0.166 | 2.93 ms |
+| 1/2, both | 1.222 | 1.271 | 0.166 | 3.04 ms |
+| 1/3, no game data | 1.330 | 1.443 | 0.168 | 2.01 ms |
+| 1/3, both | 1.308 | 1.388 | 0.171 | 2.30 ms |
+| 1/4, no game data | 1.419 | 1.518 | 0.173 | 1.63 ms |
+| 1/4, both | 1.409 | 1.488 | 0.176 | 1.93 ms |
+
+Game motion takes 9 % off the error at edges at 1/2. **Edge guard does next to nothing in RDR** (0.1 %).
+
+**The owner saw 83 fps fall to about 70 when it came into use**, 2.2 ms a frame. The log: motion alone, first session, the same scene: 11.45 ms before, 11.44 after. Both, second session: 11.9 to 13.7 ms, but at a
+cut, so another scene. Depth is the suspect, not proven; the network's own part is about 0.3 ms. Depth was made ready in every frame even with Edge guard at 0: now an image that is not wanted is left alone, so the
+switches are a true comparison, and the log holds our GPU time and both switches each second. **Open until it is compared standing in one place.**
+
+**Found and fixed:** motion was known from the first session and yet learned again: RDR makes its images only after the title screen, 16 s were taken for "no such image" (time was counted twice, too). It is still
+learned anew after 30 s, for another setting of the game may have changed it, but as soon as the known image turns up it is used, and it stays in the file meanwhile. `probe.sh`: `late`.

@@ -147,7 +147,7 @@ struct Probe::State {
     bool broken = false; int gw = 0, gh = 0; VkExtent2D screen{};
     uint64_t frame = 0; uint32_t lost[2] = {}, gone[2] = {}, locks[2] = {}; double lost_at[2] = {-1, -1};   // when the image in use was destroyed
     std::string log_to, dump_to; std::ofstream log; int dumps = 0, burst = 0; Clock::time_point dump_at{}, start = Clock::now(), line_at = start, frame_at{};
-    std::vector<float> times; double cpu = 0;   // of the last second
+    std::vector<float> times; double cpu = 0, gpu = 0; int gpus = 0; bool wanted[2] = {};   // of the last second; wanted: Edge guard and Game motion are on
     std::thread worker; std::condition_variable wake; std::deque<Shot*> work; bool quit = false;
 
     Clip clip; bool clip_begin(VkFormat format, int space); void clip_free(); void clip_run();
@@ -157,7 +157,7 @@ struct Probe::State {
     double played = 0, used[2] = {};   // seconds with the network at work, and of them with this kind in use
     std::string known[2]; uint64_t cut = 0, shown_at = 0; std::vector<float> scene; uint64_t scene_at = 0;   // cut: the frame the last one was seen in; shown_at: the last with the network's work
     // What is known of this game's images, by kind: "" nothing yet, it is learning; "none"; or the signature of the one, and how it is to be read. In the game's file
-    Learner learner[2]; Clock::time_point learned_at[2]{}; uint32_t cuts = 0; double cut_at = -10; std::string about; uint64_t decided[2] = {}; bool again[2] = {}; double without[2] = {};   // decided: the frame, 0: known from the start. again: learned anew once. without: seconds of play with no such image
+    Learner learner[2]; Clock::time_point learned_at[2]{}; uint32_t cuts = 0; double cut_at = -10; std::string about; uint64_t decided[2] = {}; bool again[2] = {}; double without[2] = {}; std::string before[2];   // decided: the frame, 0: known from the start. again: learned anew once. without: seconds of play with no such image. before: what was known until then
     bool alike(const Candidate& a, const Candidate& b) const { return a.kind == b.kind && a.format == b.format && a.w == b.w && a.h == b.h && a.usage == b.usage; }
     std::string describe(const Candidate& c) const {   // format, size as a share of the screen, how it is used, its place among its like
         int n = 1; for (const auto& [i, x] : all) n += alike(x, c) && x.id < c.id;
@@ -166,7 +166,7 @@ struct Probe::State {
     bool found(int k) const { return !known[k].empty() && known[k] != "none" && known[k] != "unreliable"; }
     bool was(const Candidate& c) const { if (!found(c.kind)) return false; const std::string d = describe(c) + " "; return known[c.kind].compare(0, d.size(), d) == 0; }
     double seconds() const { return std::chrono::duration<double>(Clock::now() - start).count(); }
-    void unlearn(int k, const char* why) { if (log.is_open()) log << "learning " << (k ? "motion" : "depth") << " anew t=" << int(seconds()) << ": " << why << std::endl; known[k].clear(); learner[k] = {}; decided[k] = 0; without[k] = 0; lost_at[k] = -1; health[k] = {}; for (auto& [i, c] : all) if (c.kind == k) c.locked = false; }
+    void unlearn(int k, const char* why) { if (log.is_open()) log << "learning " << (k ? "motion" : "depth") << " anew t=" << int(seconds()) << ": " << why << std::endl; known[k].clear(); before[k].clear(); learner[k] = {}; decided[k] = 0; without[k] = 0; lost_at[k] = -1; health[k] = {}; for (auto& [i, c] : all) if (c.kind == k) c.locked = false; }
     void decide(int k) {
         const Need& n = need(); if (!known[k].empty() || !learner[k].enough(n, cuts)) return;
         const auto* b = learner[k].best(n); char t[200];
@@ -176,18 +176,21 @@ struct Probe::State {
         if (b) std::snprintf(t, sizeof t, "%s score %.2f in %.0f%% of %u", k ? "motion" : "depth", b->second.mean, 100 * b->second.share(), b->second.told); else std::snprintf(t, sizeof t, "%s none in %u", k ? "motion" : "depth", learner[k].told);
         const std::string stamp = std::string(day) + ", probe " + kProbe; if (about.compare(0, stamp.size(), stamp)) about = stamp; about += std::string(", ") + t;
         if (log.is_open()) { log << "verdict t=" << int(seconds()) << " " << known[k] << " | " << about << "\n"; for (const auto& [name, x] : learner[k].all) log << "  " << name << " told=" << x.told << " share=" << x.share() << " mean=" << x.mean << "\n"; log.flush(); }
-        learner[k] = {};
+        learner[k] = {}; before[k].clear();
     }
-    void adopt() {   // the known image, as soon as the game has made it; with `m`, once a frame
+    void adopt(double dt = 0) {   // the known image, as soon as the game has made it; with `m`. dt: once a frame, what it took
         for (int k = 0; k < 2; ++k) {
+            if (known[k].empty() && !before[k].empty()) for (const auto& [i, x] : all) if (x.kind == k && before[k].compare(0, describe(x).size() + 1, describe(x) + " ") == 0) {   // it was only late, behind a title screen: no need to learn it again
+                if (log.is_open()) log << "found after all " << (k ? "motion" : "depth") << " t=" << int(seconds()) << std::endl;
+                known[k] = before[k]; before[k].clear(); learner[k] = {}; decided[k] = 0; again[k] = false; without[k] = 0; break; }
             if (!found(k)) continue;
             Candidate* c = nullptr; bool held_ = false, like = false; for (const auto& [i, x] : all) held_ |= x.kind == k && x.locked;
             if (held_) { without[k] = 0; continue; }
             for (auto& [i, x] : all) if (x.kind == k) { like |= shape(x); if (!c && was(x)) c = &x; }
             if (lost_at[k] >= 0 && (!c || !ready(*c, c->queue, c->owner)) && seconds() - lost_at[k] > 5) { lost_at[k] = -1; health[k].resting = false; health[k].fail(); failed(k, "destroyed and not made anew"); if (!found(k)) continue; }
             if (!c) {   // another setting of the game may have changed it: learned once more, not again and again
-                if (like && frame_at.time_since_epoch().count()) without[k] += std::min(std::chrono::duration<double>(Clock::now() - frame_at).count(), 0.1);
-                if (without[k] > std::min(30.0, need().seconds) && !again[k]) { again[k] = true; unlearn(k, "no such image"); }
+                if (like) without[k] += std::min(dt, 0.1);
+                if (without[k] > std::min(30.0, need().seconds) && !again[k]) { again[k] = true; const std::string was_ = known[k]; unlearn(k, "no such image"); before[k] = was_; }
                 continue;
             }
             const int n = std::atoi(known[k].c_str() + known[k].find_last_not_of("0123456789") + 1); if (k) { c->unit = std::clamp(n / 4, 0, 2); c->flip = n & 3; } else c->near_end = std::clamp(n, 0, 2);
@@ -674,17 +677,18 @@ void Probe::State::look(const std::vector<Cell>& cells) {   // a cut: most place
     }
     scene = std::move(now); scene_at = frame;
 }
-AmdnrGameData Probe::take(VkCommandBuffer cmd, VkQueue q, uint32_t family, VkFence fence) {
+void Probe::cost(float ms) { State& p = *s; std::lock_guard g(p.m); p.gpu += ms; ++p.gpus; }
+AmdnrGameData Probe::take(VkCommandBuffer cmd, VkQueue q, uint32_t family, VkFence fence, bool depth, bool motion) {
     AmdnrGameData u{}; if (!on()) return u;
     State& p = *s; std::lock_guard g(p.m);
     const auto now = Clock::now(); const float dt = p.stepped.time_since_epoch().count() ? std::min(std::chrono::duration<float>(now - p.stepped).count(), 0.1f) : 0.f; p.stepped = now;
-    p.adopt(); const bool first = p.shown_at + 2 < p.frame; p.shown_at = p.frame; p.lending = false; p.played += dt; p.lent = {fence, {}};
+    p.adopt(dt); const bool first = p.shown_at + 2 < p.frame; p.shown_at = p.frame; p.lending = false; p.played += dt; p.lent = {fence, {}}; p.wanted[0] = depth; p.wanted[1] = motion;
     for (int i = 0; i < 2; ++i) {
         const Candidate* held = nullptr; for (const auto& [im, c] : p.all) if (c.kind == i && c.locked) held = &c;
         Health& h = p.health[i]; if (!held) continue;
         h.step(dt, first || (p.cut && p.cut + 12 > p.frame && p.cut > p.decided[i]));   // first: the network has only just come on, nothing of it was there to change
         if (h.weight > 0) p.used[i] += dt;
-        Candidate* const c = h.weight > 0 ? p.current(Kind(i), q, family) : nullptr;
+        Candidate* const c = h.weight > 0 && (i ? motion : depth) ? p.current(Kind(i), q, family) : nullptr;
         if (!c) continue;
         p.turn(cmd, *c, true); p.lent.image[i] = c->image; p.lending = true;
         if (!i) { u.depth = c->view; u.depth_layout = State::reading(*c); u.near_end = held->near_end; u.edge_guard = h.weight; }
@@ -866,7 +870,7 @@ void Probe::forget() {
     State& p = *s; std::lock_guard g(p.m); p.was_tired = p.tired = false; p.note_.clear();
     for (int k = 0; k < 2; ++k) { p.unlearn(k, "asked for"); p.again[k] = false; p.health[k].failures = 0; p.locks[k] = 0; } p.about.clear(); p.cuts = 0;
 }
-std::string Probe::remembered(int kind) { State& p = *s; std::lock_guard g(p.m); return p.known[kind]; }
+std::string Probe::remembered(int kind) { State& p = *s; std::lock_guard g(p.m); return p.known[kind].empty() ? p.before[kind] : p.known[kind]; }   // still what it was, should the player leave before it is learned again
 void Probe::sent(bool ok) {
     State& p = *s; std::lock_guard g(p.m);
     if (p.lending) { p.lending = false; if (ok) p.taken.push_back(p.lent); }
@@ -965,7 +969,8 @@ void Probe::State::line(bool last) {   // with `m`
             log << b; }
     }
     if (on() && shown_at + 2 >= frame && shown_at) { std::snprintf(b, sizeof b, " | in use depth=%.2f motion=%.2f used=%.0f%%/%.0f%%", health[0].weight, health[1].weight, 100 * used[0] / std::max(played, 0.01), 100 * used[1] / std::max(played, 0.01)); log << b; }
-    log << std::endl; times.clear(); cpu = 0;
+    if (gpus) { std::snprintf(b, sizeof b, " | ours %.2f ms, edge guard %s, game motion %s", gpu / gpus, wanted[0] ? "on" : "off", wanted[1] ? "on" : "off"); log << b; }
+    log << std::endl; times.clear(); cpu = gpu = 0; gpus = 0;
 }
 void Probe::presented() {
     State& p = *s; const auto now = Clock::now(); std::lock_guard g(p.m); ++p.frame;

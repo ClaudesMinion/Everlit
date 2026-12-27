@@ -76,5 +76,9 @@ KNOWN='depth_image = "none"\nmotion_image = "RG16F 1.000 u12 n1 way0"\ngame_data
 one old_none "$real" 'lost=[1-9]' & pids+=($!)
 KNOWN=${KNOWN/probe 2/probe 3}
 one none_stands 'depth n=3 locks=0.*RG16F [^]]* LOCKED' 'depth[^|]*LOCKED' & pids+=($!); KNOWN=
+for p in "${pids[@]}"; do wait "$p" || bad=1; done; pids=()
+# what is known comes only after a long title screen: used from then on, not learned again (this run cannot learn)
+KNOWN=$SAVED; LEARN=100000,1,0
+one late "$real.*in use depth=1.00 motion=1.00" 'lost=[1-9]' --away 2 200 --frames 520 & pids+=($!); KNOWN=; LEARN=
 for p in "${pids[@]}"; do wait "$p" || bad=1; done
 exit $bad
