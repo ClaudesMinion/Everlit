@@ -1900,3 +1900,24 @@ First the best case there can be: a picture that stands still, where the runs li
 2.2 and 1.8 points of the 5 the gate asks for, and between 4.4 points worse and 8.4 better from picture to picture. Weighting by the samples' places, which is what would bring out finer detail, does worse than the plain mean: the runs do not
 hold finer detail in turn, they only disagree with each other a little, and the mean takes the edge off that. Motion can only take away from this (vectors that are not exact, uncovered places, cuts), so moving pictures, flicker and cuts were
 not measured, nor `guide_test`'s scene. The next size up gives 13 to 16 points. No code stays.
+
+## Game data, step 3.5: what it costs now (2026-12-27): **goal met, nothing changed**
+
+2560x1600 HDR10, Performance, 1/2 per frame, a timestamp after every step, three interleaved rounds, mains, performance profile, GPU idle. Without game data 3.59 ms a frame. All games so far make depth and motion at about 1707x1067,
+so that is the row that counts; at the full screen's size reading them costs twice as much. Microseconds on top of no game data:
+
+| | whole frame | making it ready | search | means | carry | enlargement |
+| --- | --- | --- | --- | --- | --- | --- |
+| Game motion (the default), images of 1707x1067 | **+195** | 37 | +43 | +7 | +121 | 0 |
+| the same, images of 2560x1600 | +230 to 247 | 84 | +47 | +27 | +111 | 0 |
+| with Edge guard, 1707x1067 | +268 | 74 | +47 | +23 | +153 | 0 |
+| with Sky and Distance at 50 %, 1707x1067 | +295 | 74 | +47 | +23 | +114 | +51 |
+| everything and Protect HUD, 2560x1600 | +686 (Protect HUD alone +238) | 178 | +42 | +28 | +160 | +46 |
+
+The brief's 0.55 ms had yesterday's Edge guard in the enlargement (0.10) and a dearer carry, both gone since. **Under 0.3 ms in each of the usual settings**; Edge guard with Sky and Distance together, at render size, was not measured.
+
+Floors, parts left out (wrong pictures, 2560x1600 images): making it ready without reading anything 10 of 84; the carry without the sharp reading along the vectors -20; the carry without the vectors at all 245, so 110 to 160 is what following them
+costs. The reading is the game's own images coming from memory: one gather of depth in place of four changes nothing (175 against 177). The three users of 3.1 to 3.3 share one reading: Sky, Distance and Edge guard take the layer the carry made. Only
+Protect HUD reads the motion image once more, at the screen's size (+7).
+
+**Step 3.6, motion from depth alone: not started.** It waits for a game with depth and no motion (Spec Ops: The Line).
