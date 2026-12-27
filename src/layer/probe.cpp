@@ -700,7 +700,9 @@ AmdnrGameData Probe::take(VkCommandBuffer cmd, VkQueue q, uint32_t family, VkFen
         Candidate* const c = h.weight > 0 && (i ? motion : depth) ? p.current(Kind(i), q, family) : nullptr;
         if (!c) continue;
         p.turn(cmd, *c, true); p.lent.image[i] = c->image; p.lending = true;
-        if (!i) { u.depth = c->view; u.depth_layout = State::reading(*c); u.near_end = held->near_end; u.edge_guard = h.weight; }
+        if (!i) { u.depth = c->view; u.depth_layout = State::reading(*c); u.near_end = held->near_end; u.edge_guard = h.weight;
+            const float close = held->near_end == 0 ? held->high : held->near_end == 1 ? 1 - held->low : held->low;   // the nearest things, over a minute or so: games count from different near planes
+            u.far_from = held->scored ? (held->near_end == 2 ? std::log2(std::clamp(close, 1e-7f, 1e7f)) : -std::log2(std::clamp(close, 1e-7f, 1.f))) + 3.5f : 9.f; }
         else {
             const float x = held->unit == 0 ? 1.f : held->unit == 1 ? .5f : 1.f / float(c->w), y = held->unit == 0 ? 1.f : held->unit == 1 ? .5f : 1.f / float(c->h);
             u.motion = c->view; u.motion_layout = State::reading(*c); u.motion_x = held->flip & 1 ? -x : x; u.motion_y = held->flip & 2 ? -y : y; u.motion_zero = c->format == VK_FORMAT_R16G16_UNORM ? 0.5f : 0.f; u.game_motion = h.weight;

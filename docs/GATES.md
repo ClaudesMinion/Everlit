@@ -1870,3 +1870,33 @@ error against every frame everywhere / at edges / flicker:
 
 Flicker falls by 0.4 % or less, which is nothing. The carry step already holds the light along the same vectors, pixel by pixel, and 1/2 flickers about a quarter as much as a run on every frame does (0.17 against 0.98 in RDR): there is
 nothing left here for a coarser step. Holding longer steadies Gears by 6 to 8 % and makes edges lag by 2 to 14 %. No code stays.
+
+## Game data, step 3.3: Sky and Distance (2026-12-27): **kept**
+
+Two rows in the Look page's Advanced view, there only with depth in use, both 100 % by default. Below 100 % the enlargement is another pipeline (`amdnr_hdr.comp`, PASS 3) that takes part of the network's change back by
+the game's depth; what the carry step hands on stays whole, so nothing adds up from frame to frame. The sky is the far end of the depth buffer. **Distance**: games count depth from different near planes, so the
+place where it begins follows the game: 3.5 doublings of distance beyond the nearest 2 % of what is on screen (averaged over 60 checks), full 3.5 doublings later. That is the farthest third of the range in the clips, not of the picture. Soft
+between the network's pixels, both sides of an edge counted.
+
+| Gate | |
+| --- | --- |
+| at 100 % the same frames | yes, to the bit (two clips, every setting); the old pipeline runs |
+| at 50 % the far field flickers less | yes, to 0.51 to 0.64 of what it was in seven of the eight clips that have a far field (0.72 in the one with least of it); the change there falls to 0.50 to 0.61 (0.72) |
+| near field untouched | flicker the same to 0.1 %. 0.0001 to 0.39 % of the near places differ, all beside something far |
+
+0.05 to 0.06 ms at 1280x800 with both at 50 %; at 2560x1600 see step 3.5. Through the layer too (`probe_test`): Sky at 0 % leaves the sky as the game drew it, with Edge guard at 0. Four clips have nothing far enough: the sliders do nothing there.
+`clip_test --far 1`; validation with synchronization checks clean. For the owner's eyes: both sliders, in Black Flag and RDR.
+
+## Game data, step 3.4: resolution built up over time (2026-12-27): **dropped**
+
+The network's grid shifted by half a pixel of its own from run to run (2 shifts: along both axes; 4: all halves), each answer's change moved back and merged, by the plain mean and weighted by how near a sample's centre is.
+First the best case there can be: a picture that stands still, where the runs line up exactly. HDR10, match with Native in %, nothing carried:
+
+| | one run | 2 shifts, mean / weighted | 4 shifts, mean / weighted | next size up |
+| --- | --- | --- | --- | --- |
+| 23 stills, 2560x1600, Performance 896x560 | 68.4 | 70.0 / 69.0 | **70.6** / 69.8 | 81.7 |
+| 26 frames of the 13 clips, 1280x800, 448x280 | 68.4 | 69.8 / 69.1 | **70.2** / 69.6 | 84.8 |
+
+2.2 and 1.8 points of the 5 the gate asks for, and between 4.4 points worse and 8.4 better from picture to picture. Weighting by the samples' places, which is what would bring out finer detail, does worse than the plain mean: the runs do not
+hold finer detail in turn, they only disagree with each other a little, and the mean takes the edge off that. Motion can only take away from this (vectors that are not exact, uncovered places, cuts), so moving pictures, flicker and cuts were
+not measured, nor `guide_test`'s scene. The next size up gives 13 to 16 points. No code stays.
