@@ -1680,3 +1680,18 @@ What it costs, standing in one place, menu closed. The scene itself went up and 
 
 **0.38 ms with both, 0.21 of it Edge guard's**; in the frame time it is lost in the scene's own changes. The fall from 83 to 70 fps in the second session did not come back; it had come at a cut to another scene, the likely cause. Not covered
 by it: the probe itself, which watched in all four.
+
+## Every quality level at every rate (2026-12-26, 2560x1600, HDR10, Foveated on, mains, performance profile)
+
+Match with Native: the 23 stills of the test set, the network on every frame. GPU ms: the mean of 48 frames, Steady on, no game data.
+
+| | match | All | 1/2 | 1/3 | 1/4 |
+| --- | --- | --- | --- | --- | --- |
+| Native | 100 % | 28.5 | 17.0 | 12.7 | 10.4 |
+| Quality | 83.5 % | 15.1 | 8.8 | 6.5 | 5.3 |
+| Balanced | 81.7 % | 11.4 | 6.7 | 4.9 | 4.1 |
+| Performance | 68.4 % | 6.1 | 3.7 | 2.9 | 2.4 |
+| Ultra Performance | 51.1 % | 4.1 | 2.7 | 2.1 | 1.8 |
+
+The owner saw shadows get darker at the small sizes. So they do, in the darkest parts (under 1 nit, 12 % of these pictures): against Native, Quality -0.7 %, Balanced -0.1 %, Performance -1.9 %, Ultra
+Performance **-5.0 %** light; from 1 to 5 nits Ultra Performance -1.0 %, the others under half a percent. Fine detail there is not lost: contrast in 8x8 places is 7 % higher at Ultra Performance, 2 % at Performance.
