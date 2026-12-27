@@ -1,6 +1,6 @@
 // The game data probe, EVERLIT_GAME_DATA=1: which of the images a game makes are its depth and its motion? Follows the state of those
 // that could be, reads a few of them at present and compares them with the picture; the ones it is sure of go to the network's carry step
-// and enlargement (Edge guard, Game motion).
+// (Edge guard, Game motion).
 // Without the variable no function here is hooked and nothing runs.
 #pragma once
 #include <memory>

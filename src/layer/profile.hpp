@@ -115,7 +115,7 @@ struct Settings {
     int style = 0; float light = 1.0f, detail = 1.0f, skin = 1.0f, colour = 1.0f;   // the Look page; detail: of all but skin
     float sharpen = 0;   // of what the network adds
     static constexpr float kMaxSharpen = 0.3f;   // above it fine texture shimmers over a quarter more in motion (docs/GATES.md)
-    float edge_guard = 1; bool game_motion = true;   // with EVERLIT_GAME_DATA=1, once the game's depth and motion are found (probe.hpp)
+    float edge_guard = 0; bool game_motion = true;   // with EVERLIT_GAME_DATA=1, once the game's depth and motion are found (probe.hpp)
     std::string depth_image, motion_image, game_data, game_data_note;   // game_data: the scores and the day; which they were, for the next start
     bool fg = false, fg_performance = true, fg_own = false;   // frame generation (lsfg.hpp); fg_own: set in our menu
     int fg_multiplier = 2; float fg_flow = 0.8f; bool fg_v4 = true;   // fg_v4: the LSFG 4.0 model, else 3.1; fg_performance is kept for 3.1, 4.0 has none
@@ -145,7 +145,7 @@ struct Settings {
         skin = number(g, "skin_detail", detail, 0.0f, 1.0f);   // none, or the -1 of earlier versions: as the rest
         colour = number(g, "colour", 1.0f, 0.0f, 1.0f);
         sharpen = number(g, "sharpen", 0.0f, 0.0f, kMaxSharpen);
-        edge_guard = number(g, "edge_guard", 1.0f, 0.0f, 1.0f); game_motion = flag("game_motion", true);
+        edge_guard = number(g, "edge_guard", 0.0f, 0.0f, 1.0f); game_motion = flag("game_motion", true);
         for (const auto& [k, v] : {std::pair{"depth_image", &depth_image}, {"motion_image", &motion_image}, {"game_data_found", &game_data}, {"game_data_note", &game_data_note}}) if (const auto i = g.find(k); i != g.end()) *v = i->second;
         passes = int(number(g, "passes", 1, 1, 3)); pass2_performance = flag("multi_pass_performance", false);
         pass2_strength = number(g, "multi_pass_strength", pass2_strength, 0.0f, 1.0f); pass2_colours = flag("multi_pass_keep_colours", true);
@@ -174,7 +174,7 @@ struct Settings {
             {"passes", std::to_string(passes)}, {"multi_pass_performance", b(pass2_performance)}, {"multi_pass_strength", n("%.2f", pass2_strength)}, {"multi_pass_keep_colours", b(pass2_colours)},
             {"limit", std::to_string(limit)}, {"smoothing", b(smooth)}, {"auto_hdr", b(auto_hdr)}, {"hdr_brightness_from_desktop", b(desktop_light)}, {"peak_nits", n("%.0f", peak)},
             // only what was set or found
-            {"sharpen", sharpen > 0 ? Maybe(n("%.2f", sharpen)) : none}, {"edge_guard", edge_guard < 1 ? Maybe(n("%.2f", edge_guard)) : none}, {"game_motion", game_motion ? none : Maybe("false")},
+            {"sharpen", sharpen > 0 ? Maybe(n("%.2f", sharpen)) : none}, {"edge_guard", edge_guard > 0 ? Maybe(n("%.2f", edge_guard)) : none}, {"game_motion", game_motion ? none : Maybe("false")},
             {"depth_image", depth_image.empty() ? none : Maybe(q(depth_image))}, {"motion_image", motion_image.empty() ? none : Maybe(q(motion_image))}, {"game_data_found", game_data.empty() ? none : Maybe(q(game_data))}, {"game_data_note", game_data_note.empty() ? none : Maybe(q(game_data_note))}, {"two_frames", none}};   // an older version's word for spread
         if (fg_own) {
             for (auto& x : Changes{{"frame_generation", b(fg)}, {"fg_multiplier", std::to_string(fg_multiplier)}, {"fg_flow_scale", n("%.2f", fg_flow)}, {"fg_model", q(fg_v4 ? "4.0" : "3.1")}, {"fg_performance", b(fg_performance)}, {"fg_auto", b(fg_auto)}}) c.push_back(x);

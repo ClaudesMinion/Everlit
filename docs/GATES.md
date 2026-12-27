@@ -1807,3 +1807,34 @@ Looked at in five clips: both are the right images, down to rigging, a ship's wh
 
 Edge guard adds about a tenth of flicker here and gains nothing; at edges it helps a little at sea and harms in Havana. The vectors explain 83 and 89 % of what moved in Havana, 31 to 62 % at sea: the water.
 Of three games Edge guard helps in one (Gears). Whether it stays on by default is the owner's to say. Open: the owner's word on Show; a session in HDR.
+
+## Edge guard: where its flicker came from, and off by default (2026-12-26): **fixed, kept as an option**
+
+Twelve clips with depth (RDR 4, Gears 3, Black Flag 5), Performance, 32 frames each, Game motion on in every row. Parts switched off one at a time.
+
+- **The flicker** came from the weights by object in the carry step: where most of what a place reads was another object's, its answer was
+  doubted and the blurred light of the surroundings came in, in one frame and not in the next. Edges already restless in the game's own
+  picture got no more of it than steady ones, so it is not the game's anti-aliasing shining through.
+- **The enlargement** by depth changed nothing that could be measured, in the clips (1280x800) or on the made-up scene at 2560x1600, and cost 0.12 ms.
+- Both are taken out. What is left: places that have just come into view are filled from what is as far away, and the sharp reading keeps to one object.
+
+Error against Native at edges / flicker at edges:
+
+| | | without | before | now |
+| --- | --- | --- | --- | --- |
+| 1/2 | RDR | 2.437 / 0.224 | 2.439 / 0.221 | 2.439 / 0.221 |
+| | Gears | 1.236 / 0.160 | 1.234 / 0.159 | 1.229 / 0.154 |
+| | Black Flag | 3.591 / 0.467 | 3.610 / 0.531 | 3.585 / 0.455 |
+| 1/4 | RDR | 2.513 / 0.220 | 2.512 / 0.217 | 2.512 / 0.217 |
+| | Gears | 1.246 / 0.162 | 1.239 / 0.161 | 1.234 / 0.157 |
+| | Black Flag | 3.768 / 0.479 | 3.770 / 0.527 | 3.756 / 0.467 |
+
+GPU time of a whole frame, `guide_test`, 2560x1600, Performance, 1/2, alone on the GPU, mean of three:
+no game data 3.15 ms, Game motion 3.38, with Edge guard before 3.61, now 3.48. So it costs 0.10 ms instead of 0.23.
+
+Made-up scene, places just uncovered: 2 to 5 % less error, 9 % when moving fast. At edges 0.1 to 1.4 %.
+**Verdict (owner):** too little for its cost. Off by default, the slider stays; Game motion stays on. Depth is still looked for: Part 3's Sky and Distance need it.
+
+**Checks.** All 47 tests pass, `guide_fast_third` and `guide_fourth` only when nothing else uses the GPU: beside the window and HUD tests, two runs of the same
+frames at 1/3 or 1/4 can come out 1 to 3 codes of 255 apart in up to 6 % of the values. The version before does the same, so it is not this change; at 1/2 it was
+not seen. Which pass it comes from is not known. **Open.** Run the `guide_*` tests on an idle GPU.

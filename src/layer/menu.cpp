@@ -395,7 +395,7 @@ void Menu::window(const MenuInfo& i, Settings& s) {
         if (advanced_) {
             space(8);
             ImGui::BeginDisabled(!i.carried);
-            if (float p = s.edge_guard * 100; i.depth && slider("Edge guard", &p, 0, 100, "%.0f%%", k, "Keeps the network's light from crossing the edges of objects.", 5)) { s.edge_guard = std::round(p / 5) / 20; changed(); }
+            if (float p = s.edge_guard * 100; i.depth && slider("Edge guard", &p, 0, 100, "%.0f%%", k, "Fills places that have just come into view with light from the same distance. Costs about 0.1 ms.", 5)) { s.edge_guard = std::round(p / 5) / 20; changed(); }
             if (i.motion && switch_row("Game motion", "gamemotion", &s.game_motion, full, k, "Follows the game's own motion in place of the overlay's estimate.")) changed();
             ImGui::EndDisabled();
             if (!i.carried) muted("Needs Steady lighting, or less than All per frame.", small);

@@ -53,7 +53,8 @@ int main() {
     CHECK(s.save_game("Keep.exe"));
     const std::string t = text(p); CHECK(t.find("# my notes\n") == 0); CHECK(t.find("some_day = \"what = this # is\"\n") != std::string::npos); CHECK(t.find("fg_target = 160\n") != std::string::npos);
     Settings r; r.load("Keep.exe"); CHECK(r.lines() == [&] { Settings w = s; w.fg_target = 160; w.fg_target_own = true; return w.lines(); }());
-    s.sharpen = 0; s.edge_guard = 1; s.game_motion = true; CHECK(s.save_game("Keep.exe"));   // back at their defaults: gone again
+    CHECK(Settings{}.edge_guard == 0 && Settings{}.game_motion);   // Edge guard is off until asked for
+    s.sharpen = 0; s.edge_guard = 0; s.game_motion = true; CHECK(s.save_game("Keep.exe"));   // back at their defaults: gone again
     for (const char* k : {"sharpen", "edge_guard", "game_motion"}) CHECK(!read_toml(p).count(k));
     // The keys of every game beside the switch
     CHECK(s.save_keys()); CHECK(everywhere()); every(false); r.load("none"); CHECK(r.key_menu == s.key_menu && r.key_toggle == s.key_toggle);

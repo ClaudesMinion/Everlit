@@ -126,27 +126,6 @@ bool path(uint which, vec2 p, out vec2 m, out float one) {
     }
     return true;
 }
-vec4 light_at(uint k, ivec2 q) { return k == 2u ? texelFetch(shown0, q, 0) : k == 0u ? texelFetch(light0, q, 0) : texelFetch(light1, q, 0); }
-vec4 rest_at(uint k, ivec2 q) { return k == 2u ? texelFetch(shown1, q, 0) : k == 0u ? texelFetch(rest0, q, 0) : texelFetch(rest1, q, 0); }
-// An edit between its pixels, of this pixel's object only. Returns how much of what is there is that object's
-float read(uint which, vec2 q, vec2 size, out vec4 a, out vec4 r) {
-    const uint n = age_of(which);
-    if (deep(n)) {
-        const vec4 lo = textureGather(guide, vec3(q / size, layer(n)), 0), hi = textureGather(guide, vec3(q / size, layer(n)), 1);
-        const vec4 s = vec4(same_as(vec2(lo.w, hi.w), n), same_as(vec2(lo.z, hi.z), n), same_as(vec2(lo.x, hi.x), n), same_as(vec2(lo.y, hi.y), n));   // rows, as below
-        if (min(min(s.x, s.y), min(s.z, s.w)) < 0.99) {
-            const vec2 g = q - 0.5; const ivec2 b = ivec2(floor(g)), top = ivec2(size) - 1; const vec2 f = g - vec2(b);
-            const vec4 w = s * vec4((1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y); const float sum = dot(w, vec4(1.0));
-            if (sum > 0.02) {
-                a = vec4(0.0); r = vec4(0.0);
-                for (int i = 0; i < 4; ++i) { const ivec2 t = clamp(b + ivec2(i & 1, i >> 1), ivec2(0), top); a += w[i] * light_at(which, t); r += w[i] * rest_at(which, t); }
-                a /= sum; r /= sum; return smoothstep(0.0, 0.25, sum);
-            }
-            a = light(which, q / size); r = rest(which, q / size); return sum;
-        }
-    }
-    a = light(which, q / size); r = rest(which, q / size); return 1.0;
-}
 bool whole(uint which, vec2 q) {   // all a cubic reading takes in is this pixel's object
     const uint n = age_of(which); if (!deep(n)) return true;
     float s = 1.0; for (int i = 0; i < 4; ++i) s = min(s, same_as(texelFetch(guide, ivec3(clamp(ivec2(floor(q + vec2((i & 1) * 3, (i >> 1) * 3) - 1.5)), ivec2(0), ivec2(c.w, c.h) - 1), layer(n)), 0).xy, n));
@@ -163,7 +142,7 @@ float fetch(uint which, vec2 p, float l, out vec4 a, out vec3 r) {   // 2: the l
     if ((which == 2u || c.still == 0u) && path(which, p, gm, one)) {
         const vec2 q = p + gm; seen = mix(1.0, one, c.follow);   // hidden behind something else then: a likeness the search found is that thing's
         if (all(greaterThanEqual(q, vec2(0.0))) && all(lessThanEqual(q, size))) {
-            vec4 y; const float part = read(which, q, size, ga, y); gr = y.rgb; const float d = l - y.w; gk = exp(-d * d * 8.0) * part * one;
+            vec4 y; ga = light(which, q / size); y = rest(which, q / size); gr = y.rgb; const float d = l - y.w; gk = exp(-d * d * 8.0) * one;
             float sound = 0.0; for (int i = 0; i < 4; ++i) { const ivec2 o = ivec2(i & 1, i >> 1); if (mv[block(which == 2u ? c.back : which, b + o)].z >= 0.0) sound += (o.x == 1 ? f.x : 1.0 - f.x) * (o.y == 1 ? f.y : 1.0 - f.y); }
             gk *= sound; led = c.follow * smoothstep(0.2, 0.6, gk);
             if (led > 0.0 && whole(which, q)) sharp(which, q, size, ga, gr);
@@ -177,12 +156,11 @@ float fetch(uint which, vec2 p, float l, out vec4 a, out vec3 r) {   // 2: the l
         const float s = (o.x == 1 ? f.x : 1.0 - f.x) * (o.y == 1 ? f.y : 1.0 - f.y);
         const float on = all(greaterThanEqual(q, vec2(0.0))) && all(lessThanEqual(q, size)) ? 1.0 : 0.0;
 #ifdef GUIDE
-        vec4 x = vec4(0.0), y = vec4(0.0); float part = 1.0; if (led < 1.0) part = read(which, q, size, x, y);
-        const float d = l - y.w, k = exp(-d * d * 8.0) * on * part, w = s * (k + 0.02 * max(part, 0.01));
+        vec4 x = vec4(0.0), y = vec4(0.0); if (led < 1.0) { x = light(which, q / size); y = rest(which, q / size); }
 #else
         const vec4 x = light(which, q / size), y = rest(which, q / size);
-        const float d = l - y.w, k = exp(-d * d * 8.0) * on, w = s * (k + 0.02);
 #endif
+        const float d = l - y.w, k = exp(-d * d * 8.0) * on, w = s * (k + 0.02);
 #ifdef GUIDE
         if (which == 2u) held += s * unpack3(v.z < 0.0 ? -v.z - 1.0 : v.z);
 #else

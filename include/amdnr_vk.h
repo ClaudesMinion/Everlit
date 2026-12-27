@@ -181,7 +181,7 @@ AmdnrResult amdnr_set_sharpen(AmdnrContext ctx, float amount);
  * null. Any size of the frame's shape. No data, or both amounts 0: the output is what it is without this call, bit for bit.
  * Works where the network's change is carried from frame to frame (spread 2 to 4, steady, or sharpening); otherwise it does nothing.
  *   depth: near: 0 the high end, 1 the low end of a depth buffer; 2 the image holds the distance itself.
- *     edge_guard 0 .. 1: how strictly the change stays on the object it was made for, carried and enlarged.
+ *     edge_guard 0 .. 1: how strictly places that have just come into view take their change from what is as far away.
  *   motion: (value - motion_zero) * motion_x/y is where the pixel was one frame ago less where it is, in parts of the frame.
  *     game_motion 0 .. 1: how far those vectors take the place of the search, where they cover the pixel and the picture agrees. */
 typedef struct AmdnrGameData {

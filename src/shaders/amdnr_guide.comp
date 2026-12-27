@@ -1,8 +1,7 @@
 #version 460
 // The game's own depth and motion made ready for the carry step (libamdnr_vk.so, amdnr_set_game_data): a layer of `guide`, the network's
 // size: xy the nearest and the farthest distance (log2) within a pixel of here, zw where it was less where it is, in its pixels. The
-// game's depth is shifted by its jitter, so what is within a pixel of an edge counts as both sides. The enlargement (amdnr_hdr.comp
-// PASS 3) reads the game's depth the same way itself: a picture of the frame's size in between cost more than all of this
+// game's depth is shifted by its jitter, so what is within a pixel of an edge counts as both sides
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(set = 0, binding = 0) uniform sampler2D depth;
 layout(set = 0, binding = 1) uniform sampler2D motion;

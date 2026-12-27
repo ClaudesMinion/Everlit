@@ -39,21 +39,6 @@ vec3 linear_of(vec3 v) {
     return cb.Padding[3] == 1u ? to709(pq_decode(v)) : v;
 }
 
-#if PASS == 3
-#undef PASS
-#define PASS 2
-#define GUARD 1
-layout(set = 0, binding = 9) uniform sampler2DArray guide;   // amdnr_guide.comp's; t3 = the game's depth; cb.GuideWidth the layer, GuideHeight the depth's form, MvScaleX how strictly
-// Nearest and farthest distance within a pixel, as amdnr_guide.comp makes them, cut to the 16 bits its image keeps
-vec2 depths(uvec2 p) {
-    const vec2 s = vec2(textureSize(t3, 0)), c = floor((vec2(p) + 0.5) / vec2(cb.Width, cb.Height) * s) + 0.5;
-    vec4 lo = vec4(1e30), hi = vec4(-1e30);
-    for (int i = 0; i < 4; ++i) { const vec4 v = textureGather(t3, (c + vec2(i & 1, i >> 1) - 0.5) / s, 0); lo = min(lo, v); hi = max(hi, v); }
-    const vec2 v = vec2(min(min(lo.x, lo.y), min(lo.z, lo.w)), max(max(hi.x, hi.y), max(hi.z, hi.w)));
-    const vec2 d = cb.GuideHeight == 0u ? -log2(clamp(v.yx, 1e-7, 1e7)) : cb.GuideHeight == 1u ? -log2(clamp(1.0 - v, 1e-7, 1e7)) : log2(clamp(v, 1e-7, 1e7));
-    return uintBitsToFloat(floatBitsToUint(d) & 0xFFFFE000u);
-}
-#endif
 #if PASS == 2
 #include "nr_style_grade.glsl"
 // Natural's grade dims a strong colour by a quarter on top of what the network takes, which in HDR leaves it dull: that part is
@@ -77,18 +62,10 @@ vec3 lit(uvec2 xy, vec3 P) {
     float wg = 0.0, ws_sum = 0.0;
     vec4 a_g = vec4(0.0), a_s = vec4(0.0);
     vec3 r_g = vec3(0.0), r_s = vec3(0.0);
-#ifdef GUARD
-    const vec2 here = depths(xy); const float slope = (here.y - here.x) * max(float(cb.Width) / float(wh.x), 1.0);
-#endif
     for (int j = 0; j < 4; ++j) for (int i = 0; i < 4; ++i) {
         const ivec2 q = clamp(base + ivec2(i, j) - 1, ivec2(0), hi);
         const vec4 a = imageLoad(edit0, q), b = imageLoad(edit1, q);
-#ifdef GUARD
-        const vec2 there = texelFetch(guide, ivec3(q, int(cb.GuideWidth)), 0).xy;
-        const float ws = wx[i] * wy[j] * max(1.0 - cb.MvScaleX * smoothstep(0.06, 0.2, max(max(there.x - here.y, here.x - there.y), 0.0) - slope), 0.001), dl = lp - b.w, w = ws * exp(-dl * dl * 8.0);
-#else
         const float ws = wx[i] * wy[j], dl = lp - b.w, w = ws * exp(-dl * dl * 8.0);
-#endif
         a_g += w * a; r_g += w * b.rgb; wg += w;
         a_s += ws * a; r_s += ws * b.rgb; ws_sum += ws;
     }

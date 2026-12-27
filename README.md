@@ -142,10 +142,10 @@ In HDR, Natural's grade would leave strong colours dull, so that part of it is g
 With `EVERLIT_GAME_DATA=1` next to `EVERLIT=1`, Everlit looks for two images games make for themselves: how far away everything is, and how it moves.
 Where it finds them, an **Advanced** button appears on the Look page:
 
-- **Edge guard** keeps light from spilling over the edges of things onto what is behind them
+- **Edge guard** (off by default) fills places that have just come into view with light from things equally far away. It helps little
 - **Game motion** carries the light along with the game's own motion instead of a measured one
 
-Both help from 1/2 per frame on, and most on 1/3 and 1/4. They cost about 0.4 ms together. Not every game has images it can use; "No game data" then stands in the button's place, and everything else works as usual.
+They work from 1/2 per frame on. Game motion does most and costs about 0.2 ms, Edge guard about 0.1 ms. Not every game has images it can use; "No game data" then stands in the button's place, and everything else works as usual.
 
 ### Multi-pass, for games with time to spare
 

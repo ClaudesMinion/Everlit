@@ -113,7 +113,7 @@ target_link_libraries(nr_bench_int4 PRIVATE nr_upstream_core_int4)
 find_program(GLSLANG glslangValidator REQUIRED)
 file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/gen)
 set(AMDNR_HDR_SPV)
-foreach(pass 0 1 2 3)
+foreach(pass 0 1 2)
   set(out ${CMAKE_BINARY_DIR}/gen/amdnr_hdr${pass}_spv.h)
   add_custom_command(OUTPUT ${out}
     COMMAND ${GLSLANG} -V --target-env vulkan1.3 -DPASS=${pass} -I${UPSTREAM}/linux/shaders/wilsjo2 -I${UPSTREAM}/linux/shaders/rdna4/include --vn amdnr_hdr${pass}_spv -o ${out}
