@@ -1709,3 +1709,27 @@ Performance **-5.0 %** light; from 1 to 5 nits Ultra Performance -1.0 %, the oth
 An image had to have a twentieth of all checks. Where 31 share them each gets about 60. Now it is that or half of the average, whichever is less, never under 20. `trust_test` has the case. "None" is looked into again
 (probe 4). Darkness and 30 fps did not keep either from being recognised.
 The owner held Show: motion was displayed and right.
+
+## Game data in Gears of War: E-Day, Part 2, second session (2026-12-26, HDR10, about 42 fps, Performance, 1/2): **works**
+
+| | |
+| --- | --- |
+| motion | known from the start, not learned again |
+| depth | **found** after 3 min 29 s with the new rule: R32F 0.670, near is high, passed 79 % of 75 checks (the next best 70 %) |
+| in use | from 4 min 29 s, at a scene cut; 253 s until the game closed |
+| weight of depth | full 75 s, 0.5 to 1 161 s, under 0.5 17 s (0 for 4 s), mean 0.70 |
+| weight of motion | full 231 s, 0.5 to 1 18 s, under 0.5 4 s (never 0), mean 0.97 |
+| worker thread, both known | 18 ms a second (1.8 % of a core) |
+
+Depth is at 0.5 so often because its checks come out borderline (`kDoubt`), not wrong. In the clips it is the right image: people, rubble, bars and cables are cut out cleanly where the picture is almost black.
+
+Three clips (70, 81 and 90 frames; the first two ended early, "the disk is behind", every frame kept is whole). `clip_test`, mean of the three, error everywhere / at edges / flicker:
+
+| | no game data | Edge guard | Game motion | both |
+| --- | --- | --- | --- | --- |
+| 1/2 | 0.574 / 0.716 / 0.124 | 0.576 / 0.682 / 0.126 | 0.485 / 0.631 / 0.119 | 0.488 / **0.621** / 0.120 |
+| 1/3 | 0.587 / 0.752 / 0.138 | 0.590 / 0.715 / 0.144 | 0.539 / 0.696 / 0.123 | 0.543 / **0.680** / 0.125 |
+| 1/4 | 0.599 / 0.791 / 0.147 | 0.600 / 0.750 / 0.155 | 0.564 / 0.745 / 0.128 | 0.568 / **0.721** / 0.131 |
+
+Edge guard helps at edges here, which it hardly did in RDR; alone it adds a little flicker. The game's vectors explain 82 and 88 % of the places that moved in the two clips with a moving camera (4 % of only 1040 places in the first, where the camera stands still).
+Open: the owner's word on the depth side of Show.
