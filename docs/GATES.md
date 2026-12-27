@@ -1958,3 +1958,19 @@ After: 20 runs of 20 at 1.00 by the next second, the 6 that had the bad check di
 
 The gate is 0.5 on every level. The games do not agree: what RDR and Black Flag need is too much for Gears. The second form brings Ultra Performance to about 1 % in all three, does little at Quality and Balanced, and leaves Black Flag at -3.3 % at
 Performance. It was only worked out on finished frames, not built, and its effect on local contrast was not measured. No code stays.
+
+## Picture ideas, 2: less halo beside dark edges (2026-12-27): **dropped, gate missed**
+
+Tried in the enlargement: the change kept between the lowest and highest of its four nearest places at the network's size; taken from the pixel's own side of an edge only (a four times stricter weight by brightness, and the nearest one
+alone where none fits); both. Halo in HDR10 codes, 23 stills:
+
+| | RDR, Performance | Black Flag, Performance | RDR, Ultra | Black Flag, Ultra | match, Performance / Ultra | contrast in 8x8 places |
+| --- | --- | --- | --- | --- | --- | --- |
+| **Native** | **6.4** | **12.5** | | | | |
+| now | 7.9 | 12.6 | 7.5 | 11.5 | 68.4 / 51.1 | |
+| kept between neighbours | 7.9 | 12.4 | 7.6 | 11.0 | 68.3 / 50.8 | -0.1 / -0.3 % |
+| own side only | 7.9 | 12.8 | 7.6 | 11.8 | 68.1 / 50.7 | +2.0 / +2.3 % |
+| both | 7.9 | 12.8 | 7.6 | 11.8 | 67.6 / 50.1 | +1.9 / +2.1 % |
+
+**The halo is the network's own.** Native, which is not enlarged at all, has 6.4 and 12.5; the enlargement adds 1.5 in RDR and nothing in Black Flag. No enlargement can take a third off, and none of these takes off anything that matters.
+Lowering it means taking away from the network's own light beside edges, which moves the picture away from Native. Flicker and time were not measured. No code stays.
