@@ -1695,3 +1695,17 @@ Match with Native: the 23 stills of the test set, the network on every frame. GP
 
 The owner saw shadows get darker at the small sizes. So they do, in the darkest parts (under 1 nit, 12 % of these pictures): against Native, Quality -0.7 %, Balanced -0.1 %, Performance -1.9 %, Ultra
 Performance **-5.0 %** light; from 1 to 5 nits Ultra Performance -1.0 %, the others under half a percent. Fine detail there is not lost: contrast in 8x8 places is 7 % higher at Ultra Performance, 2 % at Performance.
+
+## Game data in Gears of War: E-Day, Part 2, first session (2026-12-26, 2560x1600, **HDR10**, 30 fps, Performance, 1/2)
+
+| | |
+| --- | --- |
+| candidates | depth up to 26 at once, 31 kinds in all; motion 3 |
+| motion | **found** after 4 min 23 s: RG16F 0.670; 0.86, passed 93 % of 760 |
+| depth | **turned down, wrongly**: D32FS8 0.672 passed 81 %, the best of all, but of 70 checks, and 75 were asked for |
+| motion in use | 3 min 50 s, 0 hard failures; the weight often 0.5 to 0.9 for a second or two, once 0 for 10 s |
+| worker thread | learning 54 ms a second, known 0.9 ms (0.1 % of a core) |
+
+An image had to have a twentieth of all checks. Where 31 share them each gets about 60. Now it is that or half of the average, whichever is less, never under 20. `trust_test` has the case. "None" is looked into again
+(probe 4). Darkness and 30 fps did not keep either from being recognised.
+The owner held Show: motion was displayed and right.

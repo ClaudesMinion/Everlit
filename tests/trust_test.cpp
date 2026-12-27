@@ -52,6 +52,10 @@ int main() {
     { Learner l; play(0, 100, "real", [&](int) { return P; }, l); play(100, 400, "real", [&](int) { return U; }, l); play(400, 470, "real", [&](int) { return P; }, l); is("menus do not count as play", !l.enough(need, 9), l.seconds); }
     { Learner l; play(0, 200, "real", [&](int i) { return i % 10 < 6 ? P : M; }, l); play(0, 200, "wrong", [&](int i) { return i % 10 < 4 ? P : W; }, l); is("the better one, though it is not always right", l.best(need) && l.best(need)->first == "real", 0); }
     { Learner l; play(0, 200, "wrong", [&](int i) { return i % 10 < 4 ? P : W; }, l); is("none that is right most of the time: none", l.enough(need, 3) && !l.best(need), 0); }
+    {   // Gears: 31 images share the checks, and the right one had 70 of 1845
+        Learner l; double t_ = 0; for (int i = 0; i < 1845; ++i, t_ += .11) { const int who = i % 26; l.add("image " + std::to_string(who), who ? W : i % 5 ? P : M, who ? .02f : .24f, t_); }
+        is("the right one among many, each seen seldom", l.enough(need, 3) && l.best(need) && l.best(need)->first == "image 0", double(l.told));
+    }
     { Learner l; play(0, 200, "wrong", [&](int) { return W; }, l); play(199, 200, "seen for a second", [&](int) { return P; }, l); is("seen too little to be the one", !l.best(need), 0); }
     return bad != 0;
 }

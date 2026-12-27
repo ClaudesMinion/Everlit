@@ -223,7 +223,9 @@ struct Learner {   // of one kind
     bool enough(const Need& n, uint32_t cuts) const { return told >= n.checks && seconds >= n.seconds && cuts >= n.cuts; }
     const std::pair<const std::string, Tally>* best(const Need& n) const {   // null: none of them
         const std::pair<const std::string, Tally>* b = nullptr; const auto worth = [](const Tally& t) { return t.share() * t.mean; };
-        for (const auto& x : all) if (x.second.told >= std::max(10u, n.checks / 20) && x.second.share() >= 0.5f && (!b || worth(x.second) > worth(b->second))) b = &x;
+        // seen often enough to go by: a twentieth of all checks, or, where many images share them (Gears has 31), half of what each gets on average
+        const uint32_t seen = std::max(std::min(20u, n.checks / 6), std::min(n.checks / 20, told / uint32_t(2 * std::max<size_t>(all.size(), 1))));
+        for (const auto& x : all) if (x.second.told >= std::max(10u, seen) && x.second.share() >= 0.5f && (!b || worth(x.second) > worth(b->second))) b = &x;
         return b;
     }
 };

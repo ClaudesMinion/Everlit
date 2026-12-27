@@ -83,7 +83,7 @@ struct Pass { struct A { VkImageLayout layout, stencil; bool clear; }; std::vect
 const Need& need() {   // EVERLIT_GAME_DATA_LEARN=checks,seconds,cuts[,every]: for the tests
     static const Need n = [] { Need x; if (const char* e = own_env("GAME_DATA_LEARN")) { x.every = 0; std::sscanf(e, "%u,%lf,%u,%lf", &x.checks, &x.seconds, &x.cuts, &x.every); } return x; }(); return n;
 }
-constexpr const char* kProbe = "3";   // the tests an image was judged by; with the verdict in the game's file
+constexpr const char* kProbe = "4";   // the tests an image was judged by; with the verdict in the game's file
 constexpr uint32_t kPairAfter = 10;   // good checks for the other image of a pair the game uses in turn
 constexpr int kTooMany = 2;   // hard failures an hour; two sessions running above it and the game is left alone
 struct Taken { VkFence fence = VK_NULL_HANDLE; VkImage image[4] = {}; };   // read by the network's work of that frame
