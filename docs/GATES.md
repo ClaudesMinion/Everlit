@@ -1664,3 +1664,19 @@ switches are a true comparison, and the log holds our GPU time and both switches
 
 **Found and fixed:** motion was known from the first session and yet learned again: RDR makes its images only after the title screen, 16 s were taken for "no such image" (time was counted twice, too). It is still
 learned anew after 30 s, for another setting of the game may have changed it, but as soon as the known image turns up it is used, and it stays in the file meanwhile. `probe.sh`: `late`.
+
+## Game data in RDR, Part 2, third session (2026-12-26, 2560x1600, **HDR10**, Performance, 1/2)
+
+Known from the start this time: both in use the second the scene came on, nothing learned, 0 hard failures in 6 min 28 s. The worker thread took 9 ms a second (0.9 % of a core).
+
+What it costs, standing in one place, menu closed. The scene itself went up and down between 12.3 and 14.1 ms every ten seconds or so:
+
+| | frame | our GPU time |
+| --- | --- | --- |
+| Edge guard and Game motion on (27 s) | 13.28 ms | 3.85 ms |
+| Edge guard off (13 s) | 13.10 ms | 3.64 ms |
+| both off (17 s) | 12.99 ms | 3.48 ms |
+| both on again (34 s) | 13.03 ms | 3.88 ms |
+
+**0.38 ms with both, 0.21 of it Edge guard's**; in the frame time it is lost in the scene's own changes. The fall from 83 to 70 fps in the second session did not come back; it had come at a cut to another scene, the likely cause. Not covered
+by it: the probe itself, which watched in all four.
