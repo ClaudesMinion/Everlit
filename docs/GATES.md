@@ -1758,3 +1758,13 @@ But the picture does not gain (error everywhere / at edges / flicker, Game motio
 
 Where the checks are in doubt, full strength is a little worse than half; where it helps, they pass already. One such clip only. No code changed. To be looked at again if something in Part 3 (Sky, Distance) needs the
 depth itself to be steady, for then a weight that comes and goes would be seen.
+
+## Learning sooner: depth looked for where the motion is (2026-12-26, the owner's idea)
+
+In RDR and Gears the right depth has exactly the size of the right motion image (1707x1067, 1716x1072), and the motion is ahead early: in RDR 0.88 against 0.23 after a minute, with the verdict at 3 min 51 s.
+
+- Once a motion image is known, or leads (passes 60 % of 20 checks or more), three depth readings of four go to images of its size: in Gears 4 kinds instead of 24. The others share the fourth.
+- A verdict after a third of the wait (60 s of play) where one is plainly it. Motion: passes 90 % of 100 checks. Depth: the motion known, of its size, 70 % of 60. No other kind (for depth: of that size) above 35 %.
+- As before: three cuts, and where it is not plain the whole wait. Two motions as good as each other, as in Gears' first session, wait.
+
+`trust_test` has ten cases for it; 47/47. The lines come from RDR and Gears alone; not tried in a game yet. Black Flag is the first the rule has not seen; the log says `early` at such a verdict.

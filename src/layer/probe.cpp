@@ -157,7 +157,7 @@ struct Probe::State {
     double played = 0, used[2] = {};   // seconds with the network at work, and of them with this kind in use
     std::string known[2]; uint64_t cut = 0, shown_at = 0; std::vector<float> scene; uint64_t scene_at = 0;   // cut: the frame the last one was seen in; shown_at: the last with the network's work
     // What is known of this game's images, by kind: "" nothing yet, it is learning; "none"; or the signature of the one, and how it is to be read. In the game's file
-    Learner learner[2]; Clock::time_point learned_at[2]{}; uint32_t cuts = 0; double cut_at = -10; std::string about; uint64_t decided[2] = {}; bool again[2] = {}; double without[2] = {}; std::string before[2];   // decided: the frame, 0: known from the start. again: learned anew once. without: seconds of play with no such image. before: what was known until then
+    Learner learner[2]; uint32_t favour = 0; Clock::time_point learned_at[2]{}; uint32_t cuts = 0; double cut_at = -10; std::string about; uint64_t decided[2] = {}; bool again[2] = {}; double without[2] = {}; std::string before[2];   // decided: the frame, 0: known from the start. again: learned anew once. without: seconds of play with no such image. before: what was known until then
     bool alike(const Candidate& a, const Candidate& b) const { return a.kind == b.kind && a.format == b.format && a.w == b.w && a.h == b.h && a.usage == b.usage; }
     std::string describe(const Candidate& c) const {   // format, size as a share of the screen, how it is used, its place among its like
         int n = 1; for (const auto& [i, x] : all) n += alike(x, c) && x.id < c.id;
@@ -168,14 +168,14 @@ struct Probe::State {
     double seconds() const { return std::chrono::duration<double>(Clock::now() - start).count(); }
     void unlearn(int k, const char* why) { if (log.is_open()) log << "learning " << (k ? "motion" : "depth") << " anew t=" << int(seconds()) << ": " << why << std::endl; known[k].clear(); before[k].clear(); learner[k] = {}; decided[k] = 0; without[k] = 0; lost_at[k] = -1; health[k] = {}; for (auto& [i, c] : all) if (c.kind == k) c.locked = false; }
     void decide(int k) {
-        const Need& n = need(); if (!known[k].empty() || !learner[k].enough(n, cuts)) return;
-        const auto* b = learner[k].best(n); char t[200];
+        const Need& n = need(); if (!known[k].empty()) return;
+        const auto* b = learner[k].early(n, cuts, !k, found(1) ? known[1] : ""); const bool soon = b && !learner[k].enough(n, cuts); if (!soon) { if (!learner[k].enough(n, cuts)) return; b = learner[k].best(n); } char t[200];
         if (b) std::snprintf(t, sizeof t, k ? "%s way%d" : "%s near%d", b->first.c_str(), k ? b->second.way() : b->second.near_end());
         known[k] = b ? t : "none"; decided[k] = frame;
         const std::time_t now = std::time(nullptr); std::tm tm{}; localtime_r(&now, &tm); char day[16]; std::strftime(day, sizeof day, "%Y-%m-%d", &tm);
         if (b) std::snprintf(t, sizeof t, "%s score %.2f in %.0f%% of %u", k ? "motion" : "depth", b->second.mean, 100 * b->second.share(), b->second.told); else std::snprintf(t, sizeof t, "%s none in %u", k ? "motion" : "depth", learner[k].told);
         const std::string stamp = std::string(day) + ", probe " + kProbe; if (about.compare(0, stamp.size(), stamp)) about = stamp; about += std::string(", ") + t;
-        if (log.is_open()) { log << "verdict t=" << int(seconds()) << " " << known[k] << " | " << about << "\n"; for (const auto& [name, x] : learner[k].all) log << "  " << name << " told=" << x.told << " share=" << x.share() << " mean=" << x.mean << "\n"; log.flush(); }
+        if (log.is_open()) { log << "verdict t=" << int(seconds()) << (soon ? " early " : " ") << known[k] << " | " << about << "\n"; for (const auto& [name, x] : learner[k].all) log << "  " << name << " told=" << x.told << " share=" << x.share() << " mean=" << x.mean << "\n"; log.flush(); }
         learner[k] = {}; before[k].clear();
     }
     void adopt(double dt = 0) {   // the known image, as soon as the game has made it; with `m`. dt: once a frame, what it took
@@ -615,7 +615,12 @@ bool Probe::State::ready(Candidate& c, VkQueue q, uint32_t family) {
 Candidate* Probe::State::pick(Kind k, VkQueue q, uint32_t family) {
     Candidate *held_ = nullptr, *next = nullptr; const bool last = pics_at[(frame & 1) ^ 1] && pics_at[(frame & 1) ^ 1] == frame;
     for (auto& [i, c] : all) if (c.kind == k && c.locked) held_ = &c;
-    const auto order = [&](const Candidate& c) { return std::tuple(held_ || !was(c), c.read, c.id); };   // the one of the last time first
+    // learning depth: the game makes it with its motion, so three readings of four go to the images of that one's size. The others keep the fourth, should this game do otherwise
+    uint32_t w = 0, h = 0; if (k == kDepth && known[k].empty()) for (const auto& [i, c] : all) if (c.kind == kMotion) {
+        if (!c.locked) { const auto x = learner[kMotion].all.find(describe(c)); if (found(kMotion) || x == learner[kMotion].all.end() || x->second.told < 20 || x->second.share() < 0.6f) continue; }
+        w = c.w; h = c.h; if (c.locked) break; }
+    const bool likely = w && favour % 4; if (w) learner[k].favours = true;
+    const auto order = [&](const Candidate& c) { return std::tuple(held_ || !was(c), likely && !(c.w == w && c.h == h), c.read, c.id); };   // the one of the last time first
     if (!known[k].empty() && !found(k)) return nullptr;
     if (!held_ && Clock::now() - learned_at[k] < std::chrono::duration<double>(need().every)) return nullptr;   // twenty a second are enough, and the game may need the processor itself
     for (auto& [i, c] : all) if (c.kind == k && !c.locked && (known[k].empty() || (held_ ? alike(c, *held_) && c.above < kPairAfter : was(c))) && ready(c, q, family) && (!next || order(c) < order(*next))) next = &c;
@@ -633,7 +638,7 @@ Candidate* Probe::State::pick(Kind k, VkQueue q, uint32_t family) {
     }
     if (held_ && frame % 4) return nullptr;
     if (next && k == kMotion && !last && need().every > 0) { arm = true; return nullptr; }
-    if (next) learned_at[k] = Clock::now();
+    if (next) { learned_at[k] = Clock::now(); if (k == kDepth) ++favour; }
     return next;
 }
 void Probe::compare(VkCommandBuffer cmd, const AmdnrMotion* ours) {

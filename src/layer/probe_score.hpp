@@ -213,8 +213,9 @@ struct Tally {
     int way() const { return int(std::max_element(votes, votes + 12) - votes); }   // unit * 4 + flip
     int near_end() const { return distance > 0.5f ? 2 : mid < 0.5f ? 0 : 1; }     // 0 the high end, 1 the low end, 2 it is the distance itself
 };
+inline std::string size_of(const std::string& s) { const size_t a = s.find(' '); return a == std::string::npos ? "" : s.substr(a + 1, s.find(' ', a + 1) - a - 1); }   // of a signature: "D32FS8 0.667 u27 n1"
 struct Learner {   // of one kind
-    std::map<std::string, Tally> all; uint32_t told = 0; double seconds = 0, last = -1;
+    std::map<std::string, Tally> all; uint32_t told = 0; double seconds = 0, last = -1; bool favours = false;   // favours: some were read more often than others
     void add(const std::string& signature, Verdict v, float score, double now) {
         if (v == Verdict::kUnsure) return;
         ++told; if (last >= 0 && now > last && now - last < 1) seconds += now - last;   // menus and loading screens tell nothing and do not count
@@ -224,8 +225,17 @@ struct Learner {   // of one kind
     const std::pair<const std::string, Tally>* best(const Need& n) const {   // null: none of them
         const std::pair<const std::string, Tally>* b = nullptr; const auto worth = [](const Tally& t) { return t.share() * t.mean; };
         // seen often enough to go by: a twentieth of all checks, or, where many images share them (Gears has 31), half of what each gets on average
-        const uint32_t seen = std::max(std::min(20u, n.checks / 6), std::min(n.checks / 20, told / uint32_t(2 * std::max<size_t>(all.size(), 1))));
+        const uint32_t seen = std::max(std::min(20u, n.checks / 6), std::min(n.checks / 20, told / uint32_t((favours ? 8 : 2) * std::max<size_t>(all.size(), 1))));
         for (const auto& x : all) if (x.second.told >= std::max(10u, seen) && x.second.share() >= 0.5f && (!b || worth(x.second) > worth(b->second))) b = &x;
+        return b;
+    }
+    // One plainly it, after a third of the wait: right nearly always, and no other so much as now and then. Depth only once the motion is known, and of its size: the game makes the two together
+    // (RDR, Gears). The same kind of image again (n1, n2) is no other. As many cuts as ever: a film at the start is not the game. null: wait for enough()
+    const std::pair<const std::string, Tally>* early(const Need& n, uint32_t cuts, bool depth, const std::string& motion) const {
+        const std::string size = size_of(motion); if (cuts < n.cuts || seconds < n.seconds / 3 || (depth && size.empty())) return nullptr;
+        const auto* b = best(n); if (!b || b->second.told < std::max(30u, n.checks / (depth ? 25 : 15)) || b->second.share() < (depth ? 0.7f : 0.9f) || (depth && size_of(b->first) != size)) return nullptr;
+        const auto kind = [](const std::string& s) { return s.substr(0, s.rfind(' ')); };
+        for (const auto& x : all) if (kind(x.first) != kind(b->first) && (!depth || size_of(x.first) == size) && (x.second.told < 10 ? x.second.passed > 0 : x.second.share() > 0.35f)) return nullptr;
         return b;
     }
 };

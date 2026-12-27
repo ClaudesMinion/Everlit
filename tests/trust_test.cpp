@@ -56,6 +56,19 @@ int main() {
         Learner l; double t_ = 0; for (int i = 0; i < 1845; ++i, t_ += .11) { const int who = i % 26; l.add("image " + std::to_string(who), who ? W : i % 5 ? P : M, who ? .02f : .24f, t_); }
         is("the right one among many, each seen seldom", l.enough(need, 3) && l.best(need) && l.best(need)->first == "image 0", double(l.told));
     }
+    {   // sooner, where one is plainly it. mix: how many of ten checks each passes, 20 a second in turn
+        struct Im { const char* name; int of_ten; }; const auto mix = [&](double length, const std::vector<Im>& v) { Learner l; int i = 0; for (double t_ = 0; t_ < length; t_ += .05, ++i) { const Im& m = v[size_t(i) % v.size()]; const Verdict q = i / int(v.size()) * 7 % 10 < m.of_ten ? P : W; l.add(m.name, q, q == P ? .5f : .05f, t_); } return l; };
+        const std::string m = "RG16F 0.670 u1f n1 way0"; const std::vector<Im> gears = {{"R32F 0.670 u1f n1", 8}, {"R16F 0.670 u1f n1", 0}, {"R16F 0.670 u1f n2", 0}, {"D32FS8 0.672 u27 n1", 7}, {"R16F 0.335 uf n1", 6}, {"R32F 0.336 uf n1", 0}};
+        const auto e = [&](const Learner& l, uint32_t cuts, bool depth, const std::string& of) { const auto* b = l.early(need, cuts, depth, of); return b ? b->first : std::string("no"); };
+        Learner l = mix(65, gears); is("depth of the motion's size, plainly it: after a minute", e(l, 3, true, m) == "R32F 0.670 u1f n1" && !l.enough(need, 3), l.seconds);
+        is("not before three cuts", e(l, 2, true, m) == "no", 0); is("not before the motion is known", e(l, 3, true, "") == "no", 0); is("not of another size than the motion", e(l, 3, true, "RG16F 1.000 u1f n1 way0") == "no", 0);
+        is("not before a minute", e(mix(50, gears), 3, true, m) == "no", 0);
+        l = mix(65, {{"R32F 0.670 u1f n1", 8}, {"R16F 0.670 u1f n1", 5}}); is("two of that size may be it: the whole wait", e(l, 3, true, m) == "no", 0);
+        l = mix(65, {{"D32FS8 0.667 u27 n1", 10}, {"D32FS8 0.667 u27 n2", 10}, {"R32F 1.000 u1f n1", 0}}); is("the same image twice is no rival (RDR)", e(l, 3, true, "RG16F 0.667 u1f n1 way8").rfind("D32FS8 0.667", 0) == 0, 0);
+        l = mix(65, {{"RG16F 0.667 u1f n1", 10}, {"RG16F 1.000 u1f n1", 0}, {"RG16F 1.000 u1f n2", 1}}); is("motion plainly it: after a minute", e(l, 3, false, "") == "RG16F 0.667 u1f n1", 0);
+        l = mix(65, {{"RG16F 0.670 u1f n1", 10}, {"RG16F 0.672 u1f n1", 10}}); is("two motions as good: the whole wait (Gears)", e(l, 3, false, "") == "no", 0);
+        l = mix(65, {{"RG16F 0.667 u1f n1", 8}, {"RG16F 1.000 u1f n1", 0}}); is("motion right only most of the time: the whole wait", e(l, 3, false, "") == "no", 0);
+    }
     { Learner l; play(0, 200, "wrong", [&](int) { return W; }, l); play(199, 200, "seen for a second", [&](int) { return P; }, l); is("seen too little to be the one", !l.best(need), 0); }
     return bad != 0;
 }
