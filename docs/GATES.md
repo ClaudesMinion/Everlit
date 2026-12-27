@@ -1929,3 +1929,32 @@ the game's motion does not explain it, which nothing does, and says "wrong" once
 (`probe_score.hpp`, `Health::check`): one check that did not pass, followed by one that cannot tell, is taken back. Two in a row are believed as before, and a second of plainly wrong ones still stops the image at once.
 
 After: 20 runs of 20 at 1.00 by the next second, the 6 that had the bad check dipping to 0.85. Three new rules in `trust_test`; `game_data` passes, all 27 cases.
+
+## Picture ideas, 1: shadows keep their light at small sizes (2026-12-27): **dropped, gate missed**
+
+23 stills, HDR10, 2560x1600, whole network on every frame. The game's pixels under 1 nit, their light against Native's: Quality -0.75 %, Balanced -0.13 %, Performance -1.91 %, Ultra Performance -4.98 %, as logged on 2026-12-26.
+
+**Where it comes from: the network.** The same stills shrunk by hand and given to the network at its own size, mean over the stills with enough dark, against Native:
+
+| | light of the shrunk picture | the network's answer to it | what the enlargement adds | whole |
+| --- | --- | --- | --- | --- |
+| Quality | +0.1 | -3.9 | +3.7 | -0.5 |
+| Balanced | +0.1 | -5.0 | +4.4 | -1.3 |
+| Performance | -0.1 | -6.5 | +2.6 | -4.2 |
+| Ultra Performance | -0.1 | -5.5 | -0.5 | -6.0 |
+
+(percent.) The shrink loses nothing, and shrinking in light instead of in the encoded picture changes the answer by half a percent either way. The network sees less detail and lights the dark less.
+
+**A curve for each level**, fitted on two games and checked on the third; shift under 1 nit before and after, percent:
+
+| checked on | Quality | Balanced | Performance | Ultra Performance |
+| --- | --- | --- | --- | --- |
+| RDR, by darkness | -0.6 to +0.3 | -1.3 to -1.4 | -2.8 to -1.1 | -8.3 to -4.4 |
+| Gears, by darkness | -0.6 to +0.3 | +0.5 to +2.0 | -1.2 to **+3.3** | -3.7 to **+7.2** |
+| Black Flag, by darkness | -2.6 to -2.1 | -2.4 to -2.5 | -5.9 to -4.5 | -7.8 to -3.6 |
+| RDR, by darkness and by how far the network moved the place | -0.6 to +1.0 | -1.3 to -0.8 | -2.8 to **-0.4** | -8.3 to -1.2 |
+| Gears, the same | -0.6 to +0.1 | +0.5 to +1.3 | -1.2 to +1.1 | -3.7 to +1.2 |
+| Black Flag, the same | -2.6 to -2.9 | -2.4 to -2.7 | -5.9 to -3.3 | -7.8 to -1.1 |
+
+The gate is 0.5 on every level. The games do not agree: what RDR and Black Flag need is too much for Gears. The second form brings Ultra Performance to about 1 % in all three, does little at Quality and Balanced, and leaves Black Flag at -3.3 % at
+Performance. It was only worked out on finished frames, not built, and its effect on local contrast was not measured. No code stays.
