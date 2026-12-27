@@ -147,7 +147,8 @@ struct Probe::State {
     VkSampler sampler = VK_NULL_HANDLE; VkDescriptorSetLayout set_layout = VK_NULL_HANDLE; VkPipelineLayout layout = VK_NULL_HANDLE; VkPipeline pipe[3] = {}; VkDescriptorPool pool = VK_NULL_HANDLE;
     bool broken = false; int gw = 0, gh = 0; VkExtent2D screen{};
     uint64_t frame = 0; uint32_t lost[2] = {}, gone[2] = {}, locks[2] = {}; double lost_at[2] = {-1, -1};   // when the image in use was destroyed
-    std::string log_to, dump_to; std::ofstream log; int dumps = 0, burst = 0; Clock::time_point dump_at{}, start = Clock::now(), line_at = start, frame_at{};
+    std::string log_to, dump_to; double survey = -1; std::ofstream log;   // survey: from this second on whatever is read is dumped, found or not
+    int dumps = 0, burst = 0; Clock::time_point dump_at{}, start = Clock::now(), line_at = start, frame_at{};
     std::vector<float> times; double cpu = 0, gpu = 0; int gpus = 0; bool wanted[2] = {};   // of the last second; wanted: Edge guard and Game motion are on
     std::thread worker; std::condition_variable wake; std::deque<Shot*> work; bool quit = false;
 
@@ -460,6 +461,7 @@ std::shared_ptr<Probe> Probe::make(VkDevice device, VkPhysicalDevice physical, P
     reinterpret_cast<PFN_vkGetPhysicalDeviceMemoryProperties>(gipa(instance, "vkGetPhysicalDeviceMemoryProperties"))(physical, &s.memory);
     if (const char* e = env_of("GAME_DATA_LOG")) { s.log_to = e; s.log.open(e, std::ios::app); }
     if (const char* e = env_of("GAME_DATA_DUMP")) s.dump_to = e;
+    if (const char* e = env_of("GAME_DATA_SURVEY")) s.survey = std::atof(e);
     if (const char* e = env_of("GAME_DATA_CLIP")) s.clip.to = e;
     if (s.log) s.log << "start game=" << game_name() << " probe=" << (on() ? 1 : 0) << std::endl;
     if (on()) { s.worker = std::thread([&s] { s.run(); }); std::unique_lock g(g_lock); g_probes[key(device)] = &s; ++g_generation; }
@@ -587,15 +589,15 @@ void Probe::picture(VkCommandBuffer cmd, VkImage image, VkFormat format, VkExten
         p.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 1, h);
     }
     // a set for the bench, kBurst frames in a row: the picture as the game left it now, the candidates in compare()
-    const bool best = (c[0] && (c[0]->locked || c[0]->above > 30)) || (c[1] && (c[1]->locked || c[1]->above > 30));
-    if (!p.burst && !p.dump_to.empty() && p.dumps < 10 && best && Clock::now() - p.dump_at > std::chrono::seconds(20) && (!c[0] || c[0]->locked || std::none_of(p.all.begin(), p.all.end(), [](const auto& k) { return k.second.kind == kDepth && k.second.locked; }))) { p.burst = kBurst; p.dump_at = Clock::now(); ++p.dumps; }
+    const bool all_ = p.survey >= 0 && p.seconds() >= p.survey, best = all_ || (c[0] && (c[0]->locked || c[0]->above > 30)) || (c[1] && (c[1]->locked || c[1]->above > 30));
+    if (!p.burst && !p.dump_to.empty() && p.dumps < (p.survey >= 0 ? 20 : 10) && best && Clock::now() - p.dump_at > std::chrono::seconds(all_ ? 8 : 20) && (all_ || !c[0] || c[0]->locked || std::none_of(p.all.begin(), p.all.end(), [](const auto& k) { return k.second.kind == kDepth && k.second.locked; }))) { p.burst = kBurst; p.dump_at = Clock::now(); ++p.dumps; }
     if (p.burst) {
         const uint32_t bpp = format == VK_FORMAT_R16G16B16A16_SFLOAT ? 8 : 4; void* map = nullptr;
         x->sizes[0] = VkDeviceSize(e.width) * e.height * bpp; for (int i = 0; i < 2; ++i) if (c[i]) { x->dw[i] = c[i]->w; x->dh[i] = c[i]->h; x->sizes[1 + i] = VkDeviceSize(c[i]->w) * c[i]->h * (i ? 8 : 4); }
         if (p.buffer(x->sizes[0] + x->sizes[1] + x->sizes[2], VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, x->dump, x->dump_memory, &map)) {
             x->dumped = static_cast<char*>(map); x->dump_format = format; x->set_no = p.dumps; x->part = kBurst - p.burst--; x->shown = p.frame;
             VkBufferImageCopy r{}; r.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}; r.imageExtent = {e.width, e.height, 1}; p.CmdCopyImageToBuffer(cmd, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, x->dump, 1, &r);
-        } else { if (x->dump) p.DestroyBuffer(p.device, x->dump, nullptr); if (x->dump_memory) p.FreeMemory(p.device, x->dump_memory, nullptr); x->dump = VK_NULL_HANDLE; x->dump_memory = VK_NULL_HANDLE; p.dumps = 10; p.burst = 0; }
+        } else { if (x->dump) p.DestroyBuffer(p.device, x->dump, nullptr); if (x->dump_memory) p.FreeMemory(p.device, x->dump_memory, nullptr); x->dump = VK_NULL_HANDLE; x->dump_memory = VK_NULL_HANDLE; p.dumps = 1000; p.burst = 0; }
     }
     b[0].srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT; b[0].dstAccessMask = any; std::swap(b[0].oldLayout, b[0].newLayout);
     b[1].srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT; b[1].dstAccessMask = VK_ACCESS_SHADER_READ_BIT; b[1].oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL; b[1].newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;

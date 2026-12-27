@@ -1779,4 +1779,5 @@ Depth "none" after 183 s and 1912 checks; motion still learning after 10 minutes
 - The log has `live=` (used lately) and `pushed=` (out of the full list). "None" is looked into again (probe 5).
 
 New in `probe.sh`: `many`, 150 more images of each kind, drawn once and left: before, both lists 32 and nothing found, as in the game; now both are found. `trust_test` has four cases more. 47/47.
-Not known: whether the motion can be read. RG16F 0.669 covers 94 % of the picture and scores 0.10. The next session dumps images (`EVERLIT_GAME_DATA_DUMP`).
+Not known: whether the motion can be read. RG16F 0.669 covers 94 % of the picture and scores 0.10. The next session dumps images: `EVERLIT_GAME_DATA_DUMP` with `EVERLIT_GAME_DATA_SURVEY=<second>`,
+from which on whatever is read is written, found or not (20 sets of 4 frames in a row, 8 s apart); alone, the dump takes only what already passes. 47/47 with it.
