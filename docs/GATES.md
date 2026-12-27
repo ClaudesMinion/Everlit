@@ -2017,3 +2017,17 @@ A row in the Look page's Advanced view, with the game's depth in use: up to half
 - **A game with HDR of its own:** only paper white is asked for; its peak is the game's.
 
 Not checked: whether the box really stops getting brighter at the panel's peak. That takes the owner's eyes, and depends on the desktop clipping there.
+
+## Picture ideas, 6: highlight guard stills (2026-12-27): **made; off as before, the owner decides**
+
+`EVERLIT_KEEP_LIGHTS=1` off and on, Performance, Steady, 1/2 a frame. In the test set's bright pictures it gives lights their colour back, not their brightness. Colour strength of the bright places, in %: game, guard off, guard on.
+
+| picture | HDR10 | SDR | what changed |
+|---|---|---|---|
+| rdr_tree_backlit | 11.7, 11.2, 11.7 | 22.0, 20.5, 22.0 | the pale sky is a touch bluer |
+| rdr_horseback_sunset | 25.8, 21.7, 26.2 | 55.2, 52.1, 55.2 | the sunset's yellow is as deep as the game's |
+| acbf_beach_cave | 8.0, 6.3, 7.2 | 9.8, 6.7, 9.8 | the sand and the wood in the sun are warmer, less white |
+| gears_firelight | 26.1, 23.2, 25.9 | 52.0, 47.6, 51.5 | the shine of the fire on the pipes is more orange |
+| acbf_jungle_falls_far | 50.4, 45.7, 51.0 | 57.4, 51.0, 57.4 | the blue sky is as blue as the game's |
+
+Most in any pixel: 12 of 255 in HDR10 (PQ codes over 4), 49 in SDR. The brightness of those places moves by 0.1 points or less, in the SDR jungle by 1.1. No muzzle flash is in the set.
