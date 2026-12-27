@@ -1985,3 +1985,22 @@ Lowering it means taking away from the network's own light beside edges, which m
 - **Looked at:** the three with the most steps (RDR's skies) show no bands, even with contrast raised. The largest steps (RDR's shed, two of Gears) are the game's own, on dark wood and armour, and show only with contrast raised many times over.
 
 What this cannot say: the stills are SDR captures of HDR games. A game made in SDR with a smooth, very bright sky could still show steps under Auto HDR; none was at hand.
+
+## Picture ideas, 4: Subject (2026-12-27): **built, 100 % by default; one figure missed at outlines; the owner decides whether the row stays**
+
+A row in the Look page's Advanced view, with the game's depth in use: up to half again of the network's change on what is nearest. All of it up to 2.5 doublings of distance before the place where Distance begins, none from one doubling before it. Same pass and same depth as Distance.
+
+`clip_test <clip> --near 1`, 40 frames of RDR, Gears and Black Flag, Performance, HDR10 and scRGB. Change and flicker at 150 %, against 100 %:
+
+| places | RDR change, flicker | Gears | Black Flag |
+|---|---|---|---|
+| near | 1.498, 1.495 | 1.418, 1.273 | 1.499, 1.502 |
+| near, at an outline | 1.460, **1.535** | 1.390, 1.350 | 1.475, **1.624** |
+| behind, beside a near outline | 1.028, 1.261 | 1.024, 1.247 | 1.053, 1.572 |
+
+- **At 100 %:** 40 of 40 frames the same to the bit, in all three.
+- **Far field:** untouched (0 pixels, but for those within seven pixels of something near).
+- **Flicker on near parts:** no faster than the change, on 94 to 98 % of them. **Missed at outlines** in RDR (5 % faster) and Black Flag (10 %): the game's depth moves with its jitter there, and the gain with it.
+- **Halo:** the background beside a near outline changes 2 to 5 % more, the near side 39 to 48 %.
+- **Tried:** the gain by the nearest depth alone. RDR's outlines then pass (1.495, 1.497), Black Flag's do not (1.498, 1.617), and the background beside them flickers more (1.26 to 1.60 in RDR). Not kept.
+- **Cost:** 0.1 ms or less, the depth's preparation included. Validation with synchronization: 0 errors.

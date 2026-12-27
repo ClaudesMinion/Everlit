@@ -184,12 +184,13 @@ AmdnrResult amdnr_set_sharpen(AmdnrContext ctx, float amount);
  *     edge_guard 0 .. 1: how strictly places that have just come into view take their change from what is as far away.
  *     sky_less, far_less 0 .. 1: how much of the network's change is taken back in the sky (the far end of the depth buffer) and in the
  *     distance, more and more over the 3.5 doublings of distance from far_from on (log2 of near plane distances).
+ *     near_more 0 .. 0.5: how much more of it on what is nearest: all of that up to 2.5 doublings before far_from, none from 1 before it on.
  *   motion: (value - motion_zero) * motion_x/y is where the pixel was one frame ago less where it is, in parts of the frame.
  *     game_motion 0 .. 1: how far those vectors take the place of the search, where they cover the pixel and the picture agrees. */
 typedef struct AmdnrGameData {
     VkImageView depth; VkImageLayout depth_layout; uint32_t near_end; float edge_guard;
     VkImageView motion; VkImageLayout motion_layout; float motion_x, motion_y, motion_zero, game_motion;
-    float sky_less, far_less, far_from;
+    float sky_less, far_less, far_from, near_more;
 } AmdnrGameData;
 AmdnrResult amdnr_set_game_data(AmdnrContext ctx, const AmdnrGameData* data);
 

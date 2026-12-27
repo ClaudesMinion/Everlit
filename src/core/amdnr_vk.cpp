@@ -281,7 +281,7 @@ struct AmdnrContext_T {
 
     // The game's depth and motion (amdnr_set_game_data): only in a context made for them
     static constexpr uint32_t kLayers = 8, kGuideSets = 32;   // frames kept (amdnr_reuse.comp); sets of `game` images, one a frame, no two frames in flight share
-    AmdnrGameData game{}; bool guiding = false; float guard = 0.0f, follow = 0.0f, sky_less = 0.0f, far_less = 0.0f;
+    AmdnrGameData game{}; bool guiding = false; float guard = 0.0f, follow = 0.0f, sky_less = 0.0f, far_less = 0.0f, near_more = 0.0f;
     Image guide; VkImageView gu_views[2] = {};   // read and written
     uint64_t depth_at[kLayers] = {}, motion_at[kLayers] = {}; bool gu_fresh = true;   // the tick each layer holds
     VkPipeline gu_pipe = VK_NULL_HANDLE, sp_guided = VK_NULL_HANDLE; VkPipelineLayout gu_pipe_layout = VK_NULL_HANDLE; VkDescriptorSetLayout gu_layout = VK_NULL_HANDLE;
@@ -336,7 +336,7 @@ struct AmdnrContext_T {
             vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
             gu_fresh = false;
         } else settle(cmd);   // the last frame may still be reading them
-        const uint32_t layer = uint32_t(tick % kLayers); const bool deep = guard > 0.0f || sky_less > 0.0f || far_less > 0.0f, moves = follow > 0.0f;
+        const uint32_t layer = uint32_t(tick % kLayers); const bool deep = guard > 0.0f || sky_less > 0.0f || far_less > 0.0f || near_more > 0.0f, moves = follow > 0.0f;
         const struct { int32_t w, h, layer; uint32_t form; float x, y, zero; uint32_t have; float shown_w, shown_h; } k{int32_t(w), int32_t(h), int32_t(layer), game.near_end, game.motion_x * float(w),
             game.motion_y * float(h), game.motion_zero, (deep ? 1u : 0u) | (moves ? 2u : 0u), float(W), float(H)};
         const VkDescriptorImageInfo depth{hdr_sampler, game.depth, game.depth_layout}, motion{hdr_sampler, game.motion, game.motion_layout};
@@ -1308,7 +1308,7 @@ AMDNR_API AmdnrResult amdnr_set_sharpen(AmdnrContext ctx, float amount) {
 }
 
 AMDNR_API AmdnrResult amdnr_set_game_data(AmdnrContext ctx, const AmdnrGameData* k) {
-    if (!ctx || (k && (!(k->edge_guard >= 0.0f && k->edge_guard <= 1.0f) || !(k->game_motion >= 0.0f && k->game_motion <= 1.0f) || !(k->sky_less >= 0.0f && k->sky_less <= 1.0f) || !(k->far_less >= 0.0f && k->far_less <= 1.0f) || k->near_end > 2))) return AMDNR_ERROR_INVALID_ARGUMENT;
+    if (!ctx || (k && (!(k->edge_guard >= 0.0f && k->edge_guard <= 1.0f) || !(k->game_motion >= 0.0f && k->game_motion <= 1.0f) || !(k->sky_less >= 0.0f && k->sky_less <= 1.0f) || !(k->far_less >= 0.0f && k->far_less <= 1.0f) || !(k->near_more >= 0.0f && k->near_more <= 0.5f) || k->near_end > 2))) return AMDNR_ERROR_INVALID_ARGUMENT;
     if (!ctx->config.game_data) { ctx->error = "the context was not made for game data (AmdnrConfig.game_data)"; return AMDNR_ERROR_UNSUPPORTED; }
     ctx->game = k ? *k : AmdnrGameData{};
     return AMDNR_OK;
@@ -1565,8 +1565,8 @@ AMDNR_API AmdnrResult amdnr_record_dispatch(AmdnrContext ctx, VkCommandBuffer cm
         if (!frame.image) frame = c.make_image(c.W, c.H, kF16, AmdnrContext_T::kUsage);
         if (track) c.need_spread();
         if (c.config.game_data) c.need_guide();
-        c.guard = c.game.depth ? c.game.edge_guard : 0.0f; c.follow = c.game.motion ? c.game.game_motion : 0.0f; c.sky_less = c.game.depth ? c.game.sky_less : 0.0f; c.far_less = c.game.depth ? c.game.far_less : 0.0f;
-        c.guiding = track && (c.guard > 0.0f || c.follow > 0.0f || c.sky_less > 0.0f || c.far_less > 0.0f);
+        c.guard = c.game.depth ? c.game.edge_guard : 0.0f; c.follow = c.game.motion ? c.game.game_motion : 0.0f; c.sky_less = c.game.depth ? c.game.sky_less : 0.0f; c.far_less = c.game.depth ? c.game.far_less : 0.0f; c.near_more = c.game.depth ? c.game.near_more : 0.0f;
+        c.guiding = track && (c.guard > 0.0f || c.follow > 0.0f || c.sky_less > 0.0f || c.far_less > 0.0f || c.near_more > 0.0f);
         collect(c);
         if (steady) c.need_steady();
         if (compose) c.need_network_images();
@@ -1684,8 +1684,8 @@ AMDNR_API AmdnrResult amdnr_record_dispatch(AmdnrContext ctx, VkCommandBuffer cm
                 if (hdr) barrier(cmd, frame.image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL, cs, srw, cs, srw);
                 else barrier(cmd, frame.image, in(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL), VK_IMAGE_LAYOUT_GENERAL, kXfer, VK_ACCESS_TRANSFER_READ_BIT, cs, srw);
                 if (sharp) c.sharpen_pass(cmd, c.flip ? 1 : 0);
-                const bool less = c.guiding && (c.sky_less > 0.0f || c.far_less > 0.0f);
-                if (less) { constants.guide_width = uint32_t(c.tick % AmdnrContext_T::kLayers); constants.mv_scale_x = c.sky_less; constants.mv_scale_y = c.far_less; std::memcpy(&constants.guide_height, &c.game.far_from, 4); }
+                const bool less = c.guiding && (c.sky_less > 0.0f || c.far_less > 0.0f || c.near_more > 0.0f);
+                if (less) { constants.guide_width = uint32_t(c.tick % AmdnrContext_T::kLayers); constants.mv_scale_x = c.sky_less; constants.mv_scale_y = c.far_less; constants.compare_split = c.near_more; std::memcpy(&constants.guide_height, &c.game.far_from, 4); }
                 c.hdr_pass(cmd, less ? 3 : 2, constants, sharp ? 4 : c.flip ? 3 : 0);
             } else {
             c.answers = 0; c.sp_fresh = true;   // `edit` is this path's own: what the last tracked frame showed is gone
