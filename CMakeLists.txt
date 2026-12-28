@@ -368,6 +368,30 @@ add_test(NAME auto_hdr_colours COMMAND expand_test)
 add_test(NAME auto_hdr COMMAND bash ${CMAKE_SOURCE_DIR}/tests/auto_hdr.sh ${CMAKE_BINARY_DIR})
 add_test(NAME calibrate COMMAND bash ${CMAKE_SOURCE_DIR}/tests/calibrate.sh ${CMAKE_BINARY_DIR})
 set_tests_properties(auto_hdr calibrate PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120 RUN_SERIAL ON)
+# The file for a game's folder (src/gamefile), a Windows library: built only when asked for, by mingw-w64
+option(EVERLIT_GAME_FILE "build the game data file, which stands in for a game's upscaler" OFF)
+if(EVERLIT_GAME_FILE)
+  find_program(MINGW x86_64-w64-mingw32-g++ REQUIRED)
+  find_program(WINDRES x86_64-w64-mingw32-windres REQUIRED)
+  set(GF ${CMAKE_BINARY_DIR}/gamefile)
+  file(MAKE_DIRECTORY ${GF})
+  set(PE -std=c++20 -O2 -static -s)
+  add_custom_command(OUTPUT ${GF}/amd_fidelityfx.dll
+    COMMAND ${MINGW} ${PE} -Wall -Wno-attributes -shared -I${UPSTREAM}/toolchain/Vulkan-Headers/include -o ${GF}/amd_fidelityfx.dll ${CMAKE_SOURCE_DIR}/src/gamefile/ffx.cpp -lversion
+    DEPENDS src/gamefile/ffx.cpp src/gamefile/hand.hpp src/gamefile/share.h)
+  add_custom_command(OUTPUT ${GF}/game.exe COMMAND ${MINGW} ${PE} -o ${GF}/game.exe ${CMAKE_SOURCE_DIR}/tests/gamefile/game.cpp -ld3d12 -ldxgi -ld3dcompiler -luser32 DEPENDS tests/gamefile/game.cpp)
+  set(GF_FILES ${GF}/amd_fidelityfx.dll ${GF}/game.exe)
+  foreach(v 2 9)
+    add_custom_command(OUTPUT ${GF}/original${v}.dll
+      COMMAND ${WINDRES} -DMAJOR=${v} ${CMAKE_SOURCE_DIR}/tests/gamefile/original.rc ${GF}/v${v}.o
+      COMMAND ${MINGW} ${PE} -shared -o ${GF}/original${v}.dll ${CMAKE_SOURCE_DIR}/tests/gamefile/original.cpp ${GF}/v${v}.o -ld3d12 -ld3dcompiler
+      DEPENDS tests/gamefile/original.cpp tests/gamefile/original.rc)
+    list(APPEND GF_FILES ${GF}/original${v}.dll)
+  endforeach()
+  add_custom_target(gamefile ALL DEPENDS ${GF_FILES})
+  add_test(NAME game_file COMMAND bash ${CMAKE_SOURCE_DIR}/tests/gamefile.sh ${CMAKE_BINARY_DIR})
+  set_tests_properties(game_file PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300 RUN_SERIAL ON)
+endif()
 add_executable(trust_test tests/trust_test.cpp)
 add_test(NAME game_data_trust COMMAND trust_test)
 if(ZSTD_FOUND)
