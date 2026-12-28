@@ -23,7 +23,7 @@ struct MenuInfo {              // what the layer tells the menu each frame
     bool by_fg = false;        // set by Auto FG
     float work_ms = 0, gpu_busy = 0, missed = 0;   // the pacer's numbers: a frame's need, and shares 0..1
     struct Level { uint32_t w = 0, h = 0; bool fovea = true; } levels[5];   // each quality's work size on this screen, and whether Foveated does anything for it
-    bool game_data = false, depth = false, motion = false, carried = false;   // asked for (EVERLIT_GAME_DATA=1); found and trusted; the network's light is carried between frames, which both work on
+    bool game_data = false, data_file = false, depth = false, motion = false, carried = false;   // asked for (EVERLIT_GAME_DATA=1); found and trusted; the network's light is carried between frames, which both work on
     const char* data_word = "none";   // how it stands with them (Probe::Status)
     bool data_decided = false;   // the game has been learned, if only that it has none
     int data_learned[2] = {-1, -1}, data_cuts = 0, data_cuts_needed = 0;   // depth and motion: how far learning is, %, -1: not learning

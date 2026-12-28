@@ -85,7 +85,7 @@ struct Device {
     int spread = 0; bool played = false;   // the schedule last logged; its file has this start's time
     std::shared_ptr<Probe> probe;   // null unless asked for (probe.hpp)
     Expand expand; bool expand_failed = false, expand_repace = false; int expand_missed = 0;   // Auto HDR
-    PFN_vkSetHdrMetadataEXT SetHdrMetadataEXT = nullptr; float told_peak = 0;
+    PFN_vkSetHdrMetadataEXT SetHdrMetadataEXT = nullptr; float told_peak = 0; int file_told = 0;
     float refresh = 0;                 // the display's, 0: unknown
     int upto(int fps) const { return refresh > 0 ? std::min(fps, int(std::lround(refresh))) : fps; }   // more than the display shows is no use
     // The frame limiter. All but pacer.pace() under queue_mutex
@@ -114,7 +114,7 @@ struct Device {
 
 std::mutex g_lock;
 std::unordered_map<void*, Instance> g_instances;
-std::unordered_map<void*, std::shared_ptr<Device>> g_devices;
+auto& g_devices = *new std::unordered_map<void*, std::shared_ptr<Device>>;   // never freed: many games end without destroying their device, and then its work is still under way and nothing of it may be touched
 
 Instance instance_of(const void* h) { std::lock_guard g(g_lock); const auto i = g_instances.find(key(h)); return i == g_instances.end() ? Instance{} : i->second; }
 std::shared_ptr<Device> device_of(const void* h) { std::lock_guard g(g_lock); const auto i = g_devices.find(key(h)); return i == g_devices.end() ? nullptr : i->second; }
@@ -647,7 +647,7 @@ bool process(Device& d, Swapchain& s, uint32_t index, VkQueue q, uint32_t family
             }
             MenuInfo i; i.extent = s.extent; i.space = space; i.signal = s.space; i.hdr = pq || scrgb; i.running = run; i.building = d.busy; i.limit_fps = float(d.limit_now()); i.by_fg = d.fg_auto(); i.refresh = d.refresh; i.expanding = s.expand; if (told) { i.desk_peak = desk.peak; i.desk_white = desk.white; i.peak = lights().peak; i.paper_white = lights().white; } i.hdr_offered = s.hdr_offered && !d.expand_failed;
             { const Pacer::Stats p = d.pacer.stats(); i.work_ms = p.work_ms; i.gpu_busy = p.busy; i.missed = p.missed; }
-            if (d.probe && Probe::on()) { const Probe::Status t = d.probe->status(); i.game_data = true; i.depth = t.depth; i.motion = t.motion; i.data_word = t.word; i.data_decided = t.decided; for (int k = 0; k < 2; ++k) i.data_learned[k] = t.learned[k]; i.data_cuts = t.cuts; i.data_cuts_needed = t.cuts_needed; i.carried = d.settings.spread > 1 || d.settings.steady || d.settings.sharpen > 0; }
+            if (d.probe && Probe::on()) { const Probe::Status t = d.probe->status(); i.game_data = true; i.data_file = t.file; i.depth = t.depth; i.motion = t.motion; i.data_word = t.word; i.data_decided = t.decided; for (int k = 0; k < 2; ++k) i.data_learned[k] = t.learned[k]; i.data_cuts = t.cuts; i.data_cuts_needed = t.cuts_needed; i.carried = d.settings.spread > 1 || d.settings.steady || d.settings.sharpen > 0; }
             i.problem = !known ? "This game's colour format isn't supported." : d.problem;
             if (run) { i.gpu_ms = amdnr_get_last_gpu_time_ms(d.now.ctx); amdnr_get_last_gpu_split_ms(d.now.ctx, i.split); amdnr_get_work_extent(d.now.ctx, &i.work_w, &i.work_h); amdnr_get_pass2_extent(d.now.ctx, &i.pass2_w, &i.pass2_h); }
             if (d.menu.open()) {   // what each quality works at here: once for a screen
@@ -662,7 +662,7 @@ bool process(Device& d, Swapchain& s, uint32_t index, VkQueue q, uint32_t family
             menu = d.menu.frame(in, i, d.settings, dt); input().hold(s.surface, d.menu.open()); if (d.menu.take_search() && d.probe) d.probe->forget();
         }
     }
-    const bool probing = d.probe && s.handle == d.menu_on && d.probe->wants(s.extent);
+    const bool probing = d.probe && s.handle == d.menu_on && d.probe->wants(s.extent, Probe::shows() || (menu && d.menu.show), q, family);
     if (!run && !menu && !s.expand && !probing) return false;
     const DisplayLight light = lights();
 
@@ -709,6 +709,7 @@ bool process(Device& d, Swapchain& s, uint32_t index, VkQueue q, uint32_t family
             AmdnrGameData u = d.probe->take(x.cmd, q, family, x.fence, d.settings.edge_guard > 0 || d.settings.sky < 1 || d.settings.distance < 1 || d.settings.subject > 1, d.settings.game_motion); d.probe->cost(amdnr_get_last_gpu_time_ms(d.now.ctx)); u.sky_less = u.edge_guard * (1 - d.settings.sky); u.far_less = u.edge_guard * (1 - d.settings.distance); u.near_more = u.edge_guard * (d.settings.subject - 1); u.edge_guard *= d.settings.edge_guard; u.game_motion *= d.settings.game_motion ? 1.0f : 0.0f; amdnr_set_game_data(d.now.ctx, &u);
             std::string now[2] = {d.probe->remembered(0), d.probe->remembered(1)}; const std::string note = d.probe->note();
             if (note != d.settings.game_data_note || now[0] != d.settings.depth_image || now[1] != d.settings.motion_image) { d.settings.depth_image = now[0]; d.settings.motion_image = now[1]; d.settings.game_data = d.probe->about(); d.settings.game_data_note = note; d.settings.save_game(); }
+            if (const int w = d.probe->file_word(); w > d.file_told) { d.file_told = w; edit_toml(Settings::game_file(), "# Everlit, settings of this game (written by its menu)", {{"game_file_state", w == 2 ? "\"used\"" : "\"silent\""}}); }   // the desktop app's hint goes by it
         }
         AmdnrFrame f{}; f.image = x.image; f.view = x.whole; f.format = s.format; f.width = s.extent.width; f.height = s.extent.height;
         f.layout_before = at; f.layout_after = VK_IMAGE_LAYOUT_GENERAL;

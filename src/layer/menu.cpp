@@ -688,7 +688,7 @@ void Menu::window(const MenuInfo& i, Settings& s) {
         ImGui::Dummy(ImVec2(gw, gh));
         std::snprintf(line, sizeof line, "Network %.1f  ·  Enlarge %.1f  ·  Prepare %.1f  ·  Copies %.1f", i.split[2], i.split[3], i.split[1], i.split[0] + i.split[4]);
         if (i.running && s.on) muted(line, small);
-        if (i.game_data) { std::snprintf(line, sizeof line, "Game data: %s%s%s%s", i.depth ? "depth" : "", i.depth && i.motion ? ", " : "", i.motion ? "motion" : "", i.depth || i.motion ? "  ·  " : ""); muted((std::string(line) + i.data_word).c_str(), small);
+        if (i.game_data) { std::snprintf(line, sizeof line, "Game data: %s%s%s%s", i.depth ? "depth" : "", i.depth && i.motion ? ", " : "", i.motion ? "motion" : "", i.data_file ? " (file)" : i.depth || i.motion ? "  ·  " : ""); muted((std::string(line) + (i.data_file ? "" : i.data_word)).c_str(), small);
             if (i.data_learned[0] >= 0 || i.data_learned[1] >= 0) {
                 std::string t = "Learning"; for (int n = 0; n < 2; ++n) if (i.data_learned[n] >= 0) t += (n ? "  ·  motion " : "  ·  depth ") + std::to_string(i.data_learned[n]) + "%";
                 if (i.data_cuts < i.data_cuts_needed) t += "  ·  scene changes " + std::to_string(i.data_cuts) + " of " + std::to_string(i.data_cuts_needed);

@@ -13,11 +13,16 @@
 #include <mutex>
 #include <shared_mutex>
 #include <string>
+#include <string_view>
+#include <sys/syscall.h>
+#include <sys/uio.h>
 #include <thread>
 #include <tuple>
+#include <unistd.h>
 #include <unordered_map>
 #include "probe_score.hpp"
 #include "profile.hpp"
+#include "../gamefile/share.h"
 #include "amdnr_probe0_spv.h"
 #include "amdnr_probe1_spv.h"
 #include "amdnr_probe2_spv.h"
@@ -28,6 +33,7 @@ using Clock = std::chrono::steady_clock;
 void* key(const void* h) { return *reinterpret_cast<void* const*>(h); }
 constexpr int kGrid = 208;          // cells across the screen
 constexpr size_t kMost = 96;        // of each kind. Black Flag has more than 32 at once, and made 700 in ten minutes
+constexpr size_t kMostNamed = 512;  // with the game's file at work, which may name any of them
 constexpr uint64_t kIdle = 60;      // frames without a use after which the others are read first
 constexpr uint32_t kShots = 8;
 
@@ -35,10 +41,10 @@ constexpr uint32_t kShots = 8;
     X(GetDeviceImageMemoryRequirements) X(GetDeviceImageMemoryRequirementsKHR) X(CreateImageView) X(DestroyImageView) X(CreateRenderPass) X(CreateRenderPass2) \
     X(CreateRenderPass2KHR) X(DestroyRenderPass) X(CreateFramebuffer) X(DestroyFramebuffer) X(BeginCommandBuffer) X(CmdExecuteCommands) X(CmdPipelineBarrier) \
     X(CmdPipelineBarrier2) X(CmdPipelineBarrier2KHR) X(CmdWaitEvents) X(CmdWaitEvents2) X(CmdWaitEvents2KHR) X(CmdBeginRenderPass) X(CmdBeginRenderPass2) \
-    X(CmdBeginRenderPass2KHR) X(CmdBeginRendering) X(CmdBeginRenderingKHR)
+    X(CmdBeginRenderPass2KHR) X(CmdBeginRendering) X(CmdBeginRenderingKHR) X(CreateShaderModule)
 #define OWN_FUNCTIONS(X) X(GetImageMemoryRequirements) X(CreateBuffer) X(DestroyBuffer) X(GetBufferMemoryRequirements) X(BindBufferMemory) X(MapMemory) \
     X(InvalidateMappedMemoryRanges) X(CreateSampler) X(DestroySampler) X(CreateDescriptorSetLayout) X(DestroyDescriptorSetLayout) X(CreatePipelineLayout) \
-    X(DestroyPipelineLayout) X(CreateDescriptorPool) X(DestroyDescriptorPool) X(AllocateDescriptorSets) X(UpdateDescriptorSets) X(CreateShaderModule) \
+    X(DestroyPipelineLayout) X(CreateDescriptorPool) X(DestroyDescriptorPool) X(AllocateDescriptorSets) X(UpdateDescriptorSets) \
     X(DestroyShaderModule) X(CreateComputePipelines) X(DestroyPipeline) X(CmdBindPipeline) X(CmdBindDescriptorSets) X(CmdPushConstants) X(CmdDispatch) \
     X(CmdBlitImage) X(CmdCopyImageToBuffer) X(WaitForFences)
 
@@ -74,12 +80,25 @@ struct Candidate {
     VkImage image; uint32_t id; Kind kind; VkFormat format; uint32_t w, h; VkDeviceMemory memory = VK_NULL_HANDLE; VkImageView view = VK_NULL_HANDLE;
     VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED, stencil = VK_IMAGE_LAYOUT_UNDEFINED;   // UNDEFINED: not known
     VkQueue queue = VK_NULL_HANDLE; uint32_t owner = VK_QUEUE_FAMILY_IGNORED; bool cleared = false;   // the last pass to use it began with a clear
-    uint64_t touched = 0, read = 0, made = 0; uint32_t scored = 0, above = 0, failed = 0, flat = 0, reads = 0; bool locked = false; float mean = 0, covered = 0, plane = 0, lean = 0, mid = 0, distance = 0, low = 0, high = 1; int unit = 0, flip = 0;
+    uint64_t touched = 0, read = 0, made = 0, call = 0; uint32_t scored = 0, above = 0, failed = 0, flat = 0, reads = 0; bool locked = false; float mean = 0, covered = 0, plane = 0, lean = 0, mid = 0, distance = 0, low = 0, high = 1; int unit = 0, flip = 0;
     float agrees = 0, we_do = 0, parallax = 0; uint32_t told = 0, moved = 0;   // step 1.2's tests: means, and of how many
     VkImageUsageFlags usage = 0; int near_end = 0;   // near_end: Tally's
     Clock::time_point read_at{}; float last = 0;   // of the one in use: the last check, its score
 };
-struct Use { VkImage image; VkImageLayout layout, stencil; uint32_t owner; bool cleared; };   // UNDEFINED: says nothing about it
+struct Use { VkImage image; VkImageLayout layout, stencil; uint32_t owner; bool cleared; uint64_t call = 0; };   // UNDEFINED: says nothing about it. call: no image, but the upscaler's work of that number (share.h)
+// The file in the game's folder (src/gamefile): what the game itself told its upscaler
+std::atomic<const EverlitFileBlock*> g_file{nullptr};
+constexpr double kSilent = 10;   // seconds of play without a word from it, then the probe works as if it were not there
+constexpr float kFar = 11.3f;   // metres: where Distance begins, as 3.5 doublings from what stands closest, about a metre away
+struct Named {
+    uint64_t call = 0, at = 0; EverlitFileFrame said{}; VkImage image[2] = {}; const char* why = "";   // call: the upscaler's last that went to a queue, in frame `at`. image: this frame's, null: cannot be used
+    bool active = false; float weight[2] = {}; double silent = 0; uint64_t used = 0, without = 0, seen = 0; std::string told;
+    void scale(const Candidate& c, float& x, float& y) const {   // to parts of the frame, as FSR reads them
+        (void)c; const uint32_t* const of = said.flags & kFileShownMotion ? said.shown : said.render; x = said.scale[0] / float(std::max(of[0], 1u)); y = said.scale[1] / float(std::max(of[1], 1u)); }
+    int near_end() const { return said.flags & kFileInverted ? 0 : 1; }
+    float far_from() const { const float n = said.near_ * (said.metres > 1e-5f && said.metres < 1e5f ? said.metres : 1.0f); return n > 1e-6f && n < 1e4f ? std::clamp(std::log2(kFar / n), 1.0f, 24.0f) : 9.0f; }
+};
+bool named();
 struct Pass { struct A { VkImageLayout layout, stencil; bool clear; }; std::vector<A> all; };
 const Need& need() {   // EVERLIT_GAME_DATA_LEARN=checks,seconds,cuts[,every]: for the tests
     static const Need n = [] { Need x; if (const char* e = own_env("GAME_DATA_LEARN")) { x.every = 0; std::sscanf(e, "%u,%lf,%u,%lf", &x.checks, &x.seconds, &x.cuts, &x.every); } return x; }(); return n;
@@ -155,6 +174,31 @@ struct Probe::State {
     Clip clip; bool clip_begin(VkFormat format, int space); void clip_free(); void clip_run();
     VkImage panel = VK_NULL_HANDLE; VkDeviceMemory panel_memory = VK_NULL_HANDLE; VkImageView panel_view = VK_NULL_HANDLE; VkExtent2D panel_size{}; std::array<VkDescriptorSet, kPanels> panel_set{}; std::array<VkFence, kPanels> panel_used{}; size_t panel_at = 0;   // Show
     std::vector<Taken> taken; Taken lent{}; bool lending = false;
+    Named file; bool ask = false;   // ask: EVERLIT_GAME_DATA=1, the probe itself
+    bool by_file() const { return file.active && !marks(); }   // then the probe rests
+    static bool marks() { static const bool y = own_env("GAME_FILE_MARK") != nullptr; return y; }   // both at work, and the log says where they differ
+    void name(VkQueue q, uint32_t family) {   // once a frame of ours: what the file said of it. With `m`
+        const EverlitFileBlock* const b = g_file.load(std::memory_order_acquire); Named& f = file; f.image[0] = f.image[1] = VK_NULL_HANDLE; if (!b) return;
+        if (!f.call || f.at != frame) { f.why = "the upscaler did not run in this frame"; ++f.without; return; }
+        const EverlitFileFrame& r = b->ring[f.call % kFileRing]; if (r.seq != f.call) { f.why = "its record was written over"; ++f.without; return; }
+        f.said = r; std::atomic_thread_fence(std::memory_order_acquire); if (r.seq != f.call) { f.why = "its record was written over"; ++f.without; return; }
+        ++f.seen; f.why = "";
+        for (int k = 0; k < 2; ++k) {
+            const auto i = all.find(reinterpret_cast<VkImage>(k ? f.said.motion : f.said.depth));
+            if (i == all.end()) { f.why = k ? "its motion image is of a kind that is not followed" : "its depth image is of a kind that is not followed"; continue; }
+            Candidate& c = i->second; const uint32_t* const of = k && f.said.flags & kFileShownMotion ? f.said.shown : f.said.render;
+            if (c.kind != k) f.why = k ? "its motion image has another kind of format" : "its depth image has another kind of format";
+            else if (c.call >= f.call) f.why = "an image made since";   // the old one's handle, used again
+            else if (c.w != of[0] || c.h != of[1]) f.why = "only a part of its image is drawn";
+            else if (!ready(c, q, family)) f.why = c.layout ? c.queue != q ? "its image is used on another queue" : "its image cannot be read here" : "its image's layout is not known yet";
+            else f.image[k] = c.image;
+        }
+        if (f.image[0] || f.image[1]) { ++f.used; f.silent = 0; if (!f.active) { f.active = true; for (int k = 0; k < 2; ++k) f.weight[k] = ask && !marks() ? health[k].weight : 0; if (log.is_open()) log << "file: in use t=" << int(seconds()) << std::endl; } } else ++f.without;
+        if (log.is_open() && *f.why && f.told != f.why) { f.told = f.why; log << "file: not this frame, " << f.why << " (call " << f.call << ", " << f.said.render[0] << "x" << f.said.render[1] << ")" << std::endl; }
+        if (f.said.flags & kFileReset && f.image[0]) cut = frame;
+        static const bool trace = own_env("GAME_FILE_TRACE") != nullptr;   // for the tests: which record every frame was given
+        if (trace && log.is_open()) { const auto id = [&](int k) { const auto i = all.find(f.image[k]); return f.image[k] && i != all.end() ? i->second.id : 0u; }; log << "trace shown=" << frame << " call=" << f.call << " depth=#" << id(0) << " motion=#" << id(1) << " cut=" << (cut == frame) << " latest=" << b->latest << std::endl; }
+    }
     Health health[2]; Clock::time_point stepped{}; std::string note_; bool was_tired = false, tired = false;   // how far each kind is let in; too many failures in the session before, and in this one
     double played = 0, used[2] = {};   // seconds with the network at work, and of them with this kind in use
     std::string known[2]; uint64_t cut = 0, shown_at = 0; std::vector<float> scene; uint64_t scene_at = 0;   // cut: the frame the last one was seen in; shown_at: the last with the network's work
@@ -259,8 +303,17 @@ struct Probe::State {
         const int k = c.kind; ++gone[k]; c.locked = false; health[k].resting = true; health[k].weight = 0; health[k].fading = health[k].waiting = false; health[k].good = 0; lost_at[k] = seconds();
         if (log.is_open()) log << "gone t=" << int(seconds()) << (k ? " motion #" : " depth #") << c.id << std::endl;
     }
+    void upscaling(VkCommandBuffer cmd, const EverlitFileBlock* b) {   // is this thread inside a call of the upscaler? Then this is the command buffer that call goes to
+        unsigned long teb = 0; if (syscall(SYS_arch_prctl, 0x1004 /*ARCH_GET_GS: Wine keeps its TEB there*/, &teb) || !teb) return;
+        for (const EverlitFileOpen& o : b->open) if (o.thread == teb) {
+            const uint64_t n = o.seq; Shard& s = shard(cmd); std::lock_guard g(s.m); auto& v = s.cmds[cmd];
+            for (auto i = v.rbegin(); i != v.rend(); ++i) if (i->call) { if (i->call == n) return; break; }
+            v.push_back({VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_UNDEFINED, VK_QUEUE_FAMILY_IGNORED, false, n}); return;
+        }
+    }
     void note(VkCommandBuffer cmd, const Use& u) { Shard& s = shard(cmd); std::lock_guard g(s.m); s.cmds[cmd].push_back(u); }
     template <class B> void barriers(VkCommandBuffer cmd, uint32_t n, const B* b) {
+        if (const EverlitFileBlock* const f = g_file.load(std::memory_order_acquire); f && f->opened > 0) upscaling(cmd, f);
         for (uint32_t i = 0; i < n; ++i) {
             if (!images.has(uint64_t(b[i].image))) continue;
             const auto& r = b[i].subresourceRange;
@@ -340,6 +393,9 @@ Probe::State* of(const void* h) {   // asked on every barrier of the game: remem
 }
 using P = Probe::State;
 thread_local int t_own = 0;
+bool named() {   // the desktop app has put its file into this game's folder
+    static const bool y = [] { if (const char* e = own_env("GAME_FILE")) return *e == '1'; const Toml t = read_toml(Settings::game_file()); const auto i = t.find("game_file"); return i != t.end() && i->second == "true"; }(); return y;
+}
 
 VKAPI_ATTR VkResult VKAPI_CALL CreateImage(VkDevice h, const VkImageCreateInfo* ci, const VkAllocationCallbacks* a, VkImage* out) {
     P* p = of(h);
@@ -351,14 +407,24 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateImage(VkDevice h, const VkImageCreateInfo* 
     std::lock_guard g(p->m);
     const Kind k = kind_of(ci->format);
     std::vector<Candidate*> same; for (auto& [i, c] : p->all) if (c.kind == k) same.push_back(&c);
-    if (same.size() >= kMost) {   // one of another shape than the screen goes first, then the one the game has not used for longest
+    if (same.size() >= (named() ? kMostNamed : kMost)) {   // one of another shape than the screen goes first, then the one the game has not used for longest
         Candidate* old = nullptr; const auto worth = [&](const Candidate& c) { return std::tuple(p->shape(c), std::max(c.touched, c.made), c.id); };
         for (Candidate* c : same) if (!c->locked && (!old || worth(*c) < worth(*old))) old = c;
         if (old) { ++p->pushed[k]; p->wait_for(old->image, VK_NULL_HANDLE); if (old->view) p->DestroyImageView(h, old->view, nullptr); p->all.erase(old->image); p->images.only(p->all); }
     }
-    p->all[*out] = Candidate{*out, p->next_id++, k, ci->format, ci->extent.width, ci->extent.height}; p->all[*out].usage = ci->usage; p->all[*out].read = p->all[*out].made = p->frame;   // to the back of the queue: one made anew every frame would hold up the rest
+    p->all[*out] = Candidate{*out, p->next_id++, k, ci->format, ci->extent.width, ci->extent.height}; p->all[*out].usage = ci->usage; if (const EverlitFileBlock* const f = g_file.load(std::memory_order_acquire)) p->all[*out].call = f->latest; p->all[*out].read = p->all[*out].made = p->frame;   // to the back of the queue: one made anew every frame would hold up the rest
     p->images.add(uint64_t(*out));
     return r;
+}
+VKAPI_ATTR VkResult VKAPI_CALL CreateShaderModule(VkDevice h, const VkShaderModuleCreateInfo* ci, const VkAllocationCallbacks* a, VkShaderModule* out) {
+    if (ci->codeSize <= 256 && !g_file.load(std::memory_order_relaxed)) {   // the file's greeting: the address of its block. Read the first time as a stranger's
+        const std::string_view all(reinterpret_cast<const char*>(ci->pCode), ci->codeSize); const size_t at = all.find(EVERLIT_FILE_TEXT);
+        if (const size_t from = at + sizeof EVERLIT_FILE_TEXT - 1; at != std::string_view::npos && from + 16 <= all.size()) {
+            const uintptr_t to = std::strtoull(std::string(all.substr(from, 16)).c_str(), nullptr, 16); EverlitFileBlock b; const iovec mine{&b, sizeof b}, its{reinterpret_cast<void*>(to), sizeof b};
+            if (to % 8 == 0 && process_vm_readv(getpid(), &mine, 1, &its, 1, 0) == ssize_t(sizeof b) && !std::memcmp(b.magic, EVERLIT_FILE_MAGIC, 8) && b.version == kFileVersion && b.size == sizeof b) g_file.store(reinterpret_cast<const EverlitFileBlock*>(to), std::memory_order_release);
+        }
+    }
+    P* p = of(h); return p->CreateShaderModule(h, ci, a, out);
 }
 VKAPI_ATTR void VKAPI_CALL DestroyImage(VkDevice h, VkImage image, const VkAllocationCallbacks* a) {
     P* p = of(h);
@@ -432,7 +498,8 @@ VKAPI_ATTR void VKAPI_CALL CmdBeginRendering(VkCommandBuffer c, const VkRenderin
 const char* env_of(const char* n) { const char* e = own_env(n); return e && *e ? e : nullptr; }
 }  // namespace
 
-bool Probe::on() { static const bool y = [] { const char* e = env_of("GAME_DATA"); return e && *e == '1'; }(); return y; }
+static bool asked() { static const bool y = [] { const char* e = env_of("GAME_DATA"); return e && *e == '1'; }(); return y; }
+bool Probe::on() { static const bool y = asked() || named(); return y; }
 bool Probe::logs() { static const bool y = env_of("GAME_DATA_LOG") != nullptr; return y; }
 PFN_vkVoidFunction Probe::hook(const char* n) {
     if (!on()) return nullptr;
@@ -440,6 +507,7 @@ PFN_vkVoidFunction Probe::hook(const char* n) {
     X(CreateImage) X(DestroyImage) X(BindImageMemory) X(BindImageMemory2) X(FreeMemory) X(GetDeviceImageMemoryRequirements) X(CreateImageView) X(DestroyImageView)
     X(CreateRenderPass) X(CreateRenderPass2) X(DestroyRenderPass) X(CreateFramebuffer) X(DestroyFramebuffer) X(BeginCommandBuffer) X(CmdExecuteCommands)
     X(CmdPipelineBarrier) X(CmdPipelineBarrier2) X(CmdWaitEvents) X(CmdWaitEvents2) X(CmdBeginRenderPass) X(CmdBeginRenderPass2) X(CmdBeginRendering)
+    if (named()) X(CreateShaderModule)
 #undef X
 #define X(f) if (!std::strcmp(n, "vk" #f "KHR")) return reinterpret_cast<PFN_vkVoidFunction>(&f);
     X(BindImageMemory2) X(GetDeviceImageMemoryRequirements) X(CreateRenderPass2) X(CmdPipelineBarrier2) X(CmdWaitEvents2) X(CmdBeginRenderPass2) X(CmdBeginRendering)
@@ -453,7 +521,7 @@ Probe::Probe() : s(new State) {}
 std::shared_ptr<Probe> Probe::make(VkDevice device, VkPhysicalDevice physical, PFN_vkGetDeviceProcAddr gdpa, VkInstance instance, PFN_vkGetInstanceProcAddr gipa) {
     if (!on() && !logs()) return nullptr;
     std::shared_ptr<Probe> p(new Probe); State& s = *p->s;
-    s.device = device; s.physical = physical;
+    s.device = device; s.physical = physical; s.ask = asked();
 #define X(f) s.f = reinterpret_cast<PFN_vk##f>(gdpa(device, "vk" #f));
     PROBE_FUNCTIONS(X) OWN_FUNCTIONS(X)
 #undef X
@@ -500,7 +568,7 @@ void Probe::submitted(VkQueue q, uint32_t family, const VkCommandBuffer* cmds, u
         std::vector<Use> u; { State::Shard& x = p.shard(cmds[i]); std::lock_guard g(x.m); if (const auto f = x.cmds.find(cmds[i]); f != x.cmds.end()) u = f->second; }
         if (u.empty()) continue;
         std::lock_guard g(p.m);
-        for (const Use& x : u) if (const auto c = p.all.find(x.image); c != p.all.end()) {
+        for (const Use& x : u) if (x.call) { p.file.call = x.call; p.file.at = p.frame; } else if (const auto c = p.all.find(x.image); c != p.all.end()) {
             Candidate& k = c->second; if (x.layout) k.layout = x.layout; if (x.stencil) k.stencil = x.stencil;
             k.queue = q; k.owner = x.owner == VK_QUEUE_FAMILY_IGNORED ? family : x.owner; k.cleared = x.cleared; k.touched = p.frame;
         }
@@ -539,16 +607,18 @@ bool Probe::State::prepare() {
     broken = false;
     return true;
 }
-bool Probe::wants(VkExtent2D e) {
+bool Probe::wants(VkExtent2D e, bool shown, VkQueue q, uint32_t family) {
     if (!on()) return false;
     State& p = *s; std::lock_guard g(p.m);
-    p.screen = e;
+    p.screen = e; p.name(q, family);
+    if (p.by_file()) return shown || p.clip.asked || p.clip.busy;   // the probe rests, and costs nothing
+    if (!p.ask) return false;
     for (const auto& [i, c] : p.all) if (p.shape(c)) return !p.broken;
     return false;
 }
 void Probe::picture(VkCommandBuffer cmd, VkImage image, VkFormat format, VkExtent2D e, VkQueue q, uint32_t family, VkFence fence) {
-    State& p = *s; std::lock_guard g(p.m); p.open = nullptr; p.adopt();
-    if (!p.prepare()) return;
+    State& p = *s; std::lock_guard g(p.m); p.open = nullptr; if (p.ask) p.adopt();
+    if (!p.prepare() || p.by_file() || !p.ask) return;
     const int gw = kGrid, gh = std::min(kGrid, int(std::lround(double(kGrid) * e.height / e.width)));
     if (gh < 32) return;
     if (p.gh != gh) {   // another shape: every reading of the old one has to be over
@@ -691,7 +761,19 @@ AmdnrGameData Probe::take(VkCommandBuffer cmd, VkQueue q, uint32_t family, VkFen
     AmdnrGameData u{}; if (!on()) return u;
     State& p = *s; std::lock_guard g(p.m);
     const auto now = Clock::now(); const float dt = p.stepped.time_since_epoch().count() ? std::min(std::chrono::duration<float>(now - p.stepped).count(), 0.1f) : 0.f; p.stepped = now;
-    p.adopt(dt); const bool first = p.shown_at + 2 < p.frame; p.shown_at = p.frame; p.lending = false; p.played += dt; p.lent = {fence, {}}; p.wanted[0] = depth; p.wanted[1] = motion;
+    if (p.ask) p.adopt(dt);
+    const bool first = p.shown_at + 2 < p.frame; p.shown_at = p.frame; p.lending = false; p.played += dt; p.lent = {fence, {}}; p.wanted[0] = depth; p.wanted[1] = motion;
+    if (p.file.active && !p.file.image[0] && !p.file.image[1] && (p.file.silent += dt) > kSilent) { p.file.active = false; p.file.silent = 0; if (p.log.is_open()) p.log << "file: silent for " << int(kSilent) << " s, the probe takes over t=" << int(p.seconds()) << std::endl; }
+    if (p.by_file()) {
+        for (int i = 0; i < 2; ++i) {
+            float& w = p.file.weight[i]; const auto f = p.all.find(p.file.image[i]); if (!p.file.image[i] || f == p.all.end() || !(i ? motion : depth)) continue;
+            w = first || p.cut == p.frame ? 1.0f : std::min(1.0f, w + dt / Health::kSlow); p.used[i] += dt;   // let in as slowly as the probe's, or behind a cut
+            Candidate& c = f->second; p.turn(cmd, c, true); p.lent.image[i] = c.image; p.lending = true;
+            if (!i) { u.depth = c.view; u.depth_layout = State::reading(c); u.near_end = uint32_t(p.file.near_end()); u.edge_guard = w; u.far_from = p.file.far_from(); }
+            else { p.file.scale(c, u.motion_x, u.motion_y); u.motion = c.view; u.motion_layout = State::reading(c); u.game_motion = w; }
+        }
+        return u;
+    }
     for (int i = 0; i < 2; ++i) {
         const Candidate* held = nullptr; for (const auto& [im, c] : p.all) if (c.kind == i && c.locked) held = &c;
         Health& h = p.health[i]; if (!held) continue;
@@ -732,7 +814,9 @@ void Probe::show(VkCommandBuffer cmd, VkImage to, VkExtent2D e, int space, VkQue
         if (p.BindImageMemory(p.device, p.panel, p.panel_memory, 0) || p.CreateImageView(p.device, &vi, nullptr, &p.panel_view)) { p.panel_view = VK_NULL_HANDLE; p.no_panel(); return; }
         p.panel_size = size;
     }
-    Candidate* c[2] = {p.current(kDepth, q, family), p.current(kMotion, q, family)};
+    Candidate* c[2] = {}; const bool filed = p.by_file();
+    if (filed) { for (int i = 0; i < 2; ++i) if (const auto f = p.all.find(p.file.image[i]); p.file.image[i] && f != p.all.end()) c[i] = &f->second; }
+    else { c[0] = p.current(kDepth, q, family); c[1] = p.current(kMotion, q, family); }
     if (const char* want = env_of("SHOW_GAME_DATA"); want && *want == '#') for (const char* at = want; at; at = std::strchr(at + 1, '#')) {
         const auto id = uint32_t(std::atoi(at + 1)); for (auto& [i, k] : p.all) if (k.id == id && k.kind != kNone) c[k.kind] = p.ready(k, q, family) ? &k : nullptr;
     }
@@ -753,11 +837,13 @@ void Probe::show(VkCommandBuffer cmd, VkImage to, VkExtent2D e, int space, VkQue
         k.form = s_->locked ? s_->near_end : s_->distance > 0.5f ? 2 : s_->mid < 0.5f ? 0 : 1;
         const auto z = [&](float d) { return k.form == 0 ? -std::log2(std::clamp(d, 1e-7f, 1e7f)) : k.form == 1 ? -std::log2(std::clamp(1 - d, 1e-7f, 1e7f)) : std::log2(std::clamp(d, 1e-7f, 1e7f)); };
         const float a = z(s_->low), b = z(s_->high), closest = std::min(a, b); k.lo = closest; k.hi = std::min(std::max(a, b), closest + 7);   // the sky does not take all the grey
+        if (filed) { k.form = uint32_t(p.file.near_end()); k.lo = p.file.far_from() - 3.5f; k.hi = k.lo + 7; }
     }
     if (c[1]) {
         const Candidate* s_ = c[1]; if (!s_->scored) for (const auto& [i, x] : p.all) if (x.kind == kMotion && x.locked) s_ = &x;
         const float x = s_->unit == 0 ? 1.f : s_->unit == 1 ? .5f : 1.f / float(c[1]->w), y = s_->unit == 0 ? 1.f : s_->unit == 1 ? .5f : 1.f / float(c[1]->h);
         k.x = (s_->flip & 1 ? -x : x) * float(e.width); k.y = (s_->flip & 2 ? -y : y) * float(e.height); k.zero = c[1]->format == VK_FORMAT_R16G16_UNORM ? 0.5f : 0.f;
+        if (filed) { p.file.scale(*c[1], k.x, k.y); k.x *= float(e.width); k.y *= float(e.height); k.zero = 0; }
     }
     const VkAccessFlags all_ = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
     VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, nullptr, all_, VK_ACCESS_SHADER_WRITE_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL, VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, p.panel, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
@@ -864,6 +950,8 @@ void Probe::record(VkCommandBuffer cmd, VkImage image, VkFormat format, int spac
 Probe::Status Probe::status() {
     State& p = *s; std::lock_guard g(p.m); Status o;
     bool any = false, used = false, rests = false; for (const auto& [i, c] : p.all) { any |= p.shape(c); used |= c.locked && p.health[c.kind].weight > 0; rests |= p.health[c.kind].resting; if (c.locked && c.kind) o.motion_used = p.health[1].weight; }
+    if (p.by_file()) { o.file = o.depth = o.motion = o.decided = true; o.word = p.clip.busy ? "recording a clip" : "in use"; o.motion_used = p.file.weight[1]; return o; }
+    if (!p.ask) { o.decided = true; return o; }
     o.depth = p.found(0); o.motion = p.found(1);
     o.word = p.clip.busy ? "recording a clip" : !any ? "none" : used ? "in use" : rests ? "resting" : p.found(0) || p.found(1) ? "known" : p.known[0].empty() || p.known[1].empty() ? "learning" : "none"; o.decided = !p.known[0].empty() && !p.known[1].empty();
     for (int k = 0; k < 2; ++k) if (p.known[k].empty()) { const Need& n = need(); o.learned[k] = int(100 * std::min({1.0, p.learner[k].told / double(std::max(n.checks, 1u)), p.learner[k].seconds / std::max(n.seconds, 0.01)})); }
@@ -875,6 +963,7 @@ void Probe::remember(const std::string& depth, const std::string& motion, const 
     const bool old = about.find(std::string(", probe ") + kProbe) == std::string::npos;   // "none" by an older version's tests is looked into again; what was found stays
     p.known[0] = whole(depth, " near") && !(old && depth == "none") ? depth : ""; p.known[1] = whole(motion, " way") && !(old && motion == "none") ? motion : ""; p.about = p.known[0].empty() && p.known[1].empty() ? "" : about; p.was_tired = !note.empty();   // a session without trouble leaves the word out of the file again
 }
+int Probe::file_word() const { if (!named()) return 0; State& p = *s; std::lock_guard g(p.m); return p.file.used ? 2 : p.played > kSilent ? 1 : 0; }
 std::string Probe::note() { State& p = *s; std::lock_guard g(p.m); return p.note_; }
 std::string Probe::about() { State& p = *s; std::lock_guard g(p.m); return p.about; }
 void Probe::forget() {
@@ -969,7 +1058,7 @@ void Probe::State::line(bool last) {   // with `m`
     std::sort(times.begin(), times.end()); double sum = 0; for (const float t : times) sum += t;
     char b[256]; std::snprintf(b, sizeof b, "%s t=%.0f frames=%zu mean=%.3f p99=%.2f score_ms=%.2f", last ? "end" : "sec", std::chrono::duration<double>(Clock::now() - start).count(), times.size(), times.empty() ? 0 : sum / double(times.size()), times.empty() ? 0.f : times[(times.size() - 1) * 99 / 100], cpu);
     log << b;
-    if (on()) for (int k = 0; k < 2; ++k) {
+    if (ask) for (int k = 0; k < 2; ++k) {
         int n = 0, use = 0; for (const auto& [i, c] : all) if (c.kind == k && shape(c)) { ++n; use += c.touched && c.touched + kIdle >= frame; }
         log << (k ? " | motion n=" : " | depth n=") << n << " locks=" << locks[k] << " lost=" << lost[k] << " gone=" << gone[k] << " live=" << use << " pushed=" << pushed[k];
         std::vector<const Candidate*> v; for (const auto& [i, c] : all) if (c.kind == k && shape(c)) v.push_back(&c);
@@ -980,6 +1069,17 @@ void Probe::State::line(bool last) {   // with `m`
             log << b; }
     }
     if (on() && shown_at + 2 >= frame && shown_at) { std::snprintf(b, sizeof b, " | in use depth=%.2f motion=%.2f used=%.0f%%/%.0f%%", health[0].weight, health[1].weight, 100 * used[0] / std::max(played, 0.01), 100 * used[1] / std::max(played, 0.01)); log << b; }
+    if (g_file.load()) {
+        const Named& f = file; std::snprintf(b, sizeof b, " | file %s call=%llu seen=%llu used=%llu without=%llu weight=%.2f/%.2f near=%s %g..%g far_from=%.2f", f.active ? "ACTIVE" : "silent", (unsigned long long)f.call, (unsigned long long)f.seen, (unsigned long long)f.used, (unsigned long long)f.without, f.weight[0], f.weight[1], f.near_end() ? "low" : "high", f.said.near_, f.said.far_, f.far_from()); log << b;
+        for (int k = 0; k < 2; ++k) {   // and where the probe says otherwise
+            const auto i = all.find(f.image[k]); if (!f.image[k] || i == all.end()) continue;
+            const Candidate& c = i->second; const Candidate* held = nullptr; for (const auto& [im, x] : all) if (x.kind == k && x.locked) held = &x;
+            log << (k ? " motion=#" : " depth=#") << c.id << " " << name_of(c.format) << " " << c.w << "x" << c.h; if (held) log << (held == &c ? " as the probe" : alike(*held, c) ? " the probe's pair" : " PROBE DIFFERS #" + std::to_string(held->id));
+            if (!k) { if (held) { const float close = held->near_end == 0 ? held->high : 1 - held->low; std::snprintf(b, sizeof b, " near %s, far_from %.2f by the probe", held->near_end == f.near_end() ? "alike" : "DIFFERS", -std::log2(std::clamp(close, 1e-7f, 1.f)) + 3.5f); log << b; } continue; }
+            float x, y; f.scale(c, x, y); std::snprintf(b, sizeof b, " scale %.6g,%.6g jitter %.3f,%.3f", x, y, f.said.jitter[0], f.said.jitter[1]); log << b;
+            if (held) { const float px = (held->flip & 1 ? -1.f : 1.f) * (held->unit == 0 ? 1.f : held->unit == 1 ? .5f : 1.f / float(c.w)), py = (held->flip & 2 ? -1.f : 1.f) * (held->unit == 0 ? 1.f : held->unit == 1 ? .5f : 1.f / float(c.h)); std::snprintf(b, sizeof b, " by the probe %.6g,%.6g", px, py); log << b; }
+        }
+    }
     if (gpus) { std::snprintf(b, sizeof b, " | ours %.2f ms, edge guard %s, game motion %s", gpu / gpus, wanted[0] ? "on" : "off", wanted[1] ? "on" : "off"); log << b; }
     log << std::endl; times.clear(); cpu = gpu = 0; gpus = 0;
 }
