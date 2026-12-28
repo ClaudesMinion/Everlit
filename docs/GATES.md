@@ -2219,3 +2219,44 @@ Flicker against the neighbour below: Performance and Balanced **met** (5 to 11, 
 - 2560x1600 and 2560x1440 are untouched.
 
 For the owner: the laptop at 1920x1200, RDR at Performance and Balanced, by eye.
+
+## The default path stays as fast as it is (2026-12-28): **`ctest -R default_cost`**
+
+`BRIEF-controller-input-file-1200.md`, part E. `tests/default_cost.cpp`: 2560x1600, HDR10, the settings as `Settings` starts them (Performance, 1/2, no game data), a made-up moving scene, each run a process of its own, the best of 5 (up to 15 while it is over).
+Pinned for the Legion (83V9, Radeon 8060S, Mesa 26.3.3) in `tests/default_cost.txt`:
+
+| | pinned | fails over |
+| --- | --- | --- |
+| GPU time a frame | 3.561 ms | 3.668 ms |
+| start to the first finished frame, shaders compiled before | 865.5 ms | 891.5 ms |
+| GPU memory | 603.3 MB | 621.4 MB |
+
+Checked: passes as it is; fails with the time pinned 4.5 % lower; on a machine without a line it reports and passes; on battery, in another profile or with a busy GPU it is skipped, not passed. The start is the engine's own, not the game's or the layer's. `default_cost --pin` writes the line anew, for a change that is meant.
+The frames at the default are the same to the bit as with the version installed (f360516), SDR and HDR10, 8 pictures.
+
+**What each option costs when it is on** (`default_cost --options`: each by itself, turn about with the default, 4 rounds, median; 2560x1600, HDR10, Performance, 1/2):
+
+| Option | GPU ms a frame | more | GPU memory |
+| --- | --- | --- | --- |
+| Default | 3.62 | | 595 MB |
+| All per frame | 6.09 | +2.47 | 595 MB |
+| Steady lighting off | 3.61 | -0.02 | 595 MB |
+| Protect HUD | 3.94 | +0.32 | 644 MB |
+| Style Natural | 3.78 | +0.16 | 595 MB |
+| Style Cinematic | 3.65 | +0.03 | 595 MB |
+| Light, details, Colour, Strength moved | 3.63 | +0.01 | 595 MB |
+| Sharpen 30 % | 3.68 | +0.06 | 603 MB |
+| **Grain** | 4.32 | **+0.70** | 644 MB |
+| **Highlights** | 3.65 | **+0.03** | 595 MB |
+| Grain and Highlights | 4.33 | +0.71 | 644 MB |
+| 2 passes | 5.81 | +2.19 | 1118 MB |
+| 2 passes, Multi-Pass Performance | 5.28 | +1.66 | 1059 MB |
+| Game motion (game data on) | 3.89 | +0.27 | 627 MB |
+| Game motion and Edge guard | 3.98 | +0.36 | 627 MB |
+| Game motion and Sky | 4.04 | +0.42 | 627 MB |
+| Game motion and Distance | 4.01 | +0.39 | 627 MB |
+| Game motion and Subject | 4.68 | +1.06 | 675 MB |
+| 1/3, Game motion | 2.99 | -0.63 | 627 MB |
+| 1/4, Game motion | 2.60 | -1.02 | 626 MB |
+
+Differences under about 0.05 ms are within the spread. **Grain and Subject are the dear ones:** both look for the HUD, so as to leave it alone, which is the 0.32 ms of Protect HUD.
