@@ -221,6 +221,8 @@ public:
         row("Skin detail", percent(&s_.skin, 0, 100, 5), "Its fine texture on faces, arms and hands, which it finds itself.");
         row("Colour", percent(&s_.colour, 0, 100, 5), "0% keeps the game's own colours and takes only light and detail.");
         row("Sharpen", percent(&s_.sharpen, 0, int(100 * Settings::kMaxSharpen + 0.5f), 5), "Sharpens what the network adds. The game's own picture stays as it is.");
+        row("Grain", percent(&s_.grain, 0, 100, 5), "Fine grain over the network's change. Hides flicker at small sizes.");
+        row("Highlights", toggle(&s_.keep_lights), "Keeps the game's own colour in bright lights.");
 
         section("Multi-pass");
         row("Passes", pills({"1", "2", "3"}, [this] { return s_.passes - 1; }, [this](int v) { s_.passes = v + 1; }), "The network runs again on its own answer: more texture, light and shadow, for more GPU time.");

@@ -458,6 +458,8 @@ void Menu::window(const MenuInfo& i, Settings& s) {
         percent("Skin detail", &s.skin, 100, "Its fine texture on faces, arms and hands, which it finds itself.");
         percent("Colour", &s.colour, 100, "0% keeps the game's own colours and takes only light and detail.");
         percent("Sharpen", &s.sharpen, 100 * Settings::kMaxSharpen, "Sharpens what the network adds. The game's own picture stays as it is.");
+        percent("Grain", &s.grain, 100, "Fine grain over the network's change. Hides flicker at small sizes.");
+        if (switch_row("Highlights", "lights", &s.keep_lights, full, k, "Keeps the game's own colour in bright lights.")) changed();
         }
     } else if (page_ == 2) {
         static const char* const kPasses[3] = {"1", "2", "3"};
@@ -607,7 +609,7 @@ void Menu::window(const MenuInfo& i, Settings& s) {
         row("Open menu", 1, s.key_menu); row("On or off", 2, s.key_toggle);
     }
     // One height for all pages, so nothing jumps: Look, the tallest, sets it
-    const float body = 350 * k, used = ImGui::GetCursorPosY() - top;
+    const float body = 427 * k, used = ImGui::GetCursorPosY() - top;
     if (used < body) ImGui::Dummy(ImVec2(0, body - used - ImGui::GetStyle().ItemSpacing.y));
 
     space(12); rule(); space(12);
@@ -623,7 +625,7 @@ void Menu::window(const MenuInfo& i, Settings& s) {
         const float bw = std::ceil(ImGui::CalcTextSize(reset).x + 28 * k);
         ImGui::SetCursorPos(ImVec2(full - 20 * k - bw - 14 * k - ImGui::CalcTextSize(hint).x, y + (bh - th) / 2)); text(kMuted, hint);
         ImGui::SetCursorPos(ImVec2(full - 20 * k - bw, y));
-        if (pill(reset, false, ImVec2(bw, bh), k)) { const Settings def; if (page_ == 1 && advanced_) { s.edge_guard = def.edge_guard; s.sky = def.sky; s.distance = def.distance; s.subject = def.subject; s.game_motion = def.game_motion; } else if (page_ == 1) { s.style = def.style; s.strength = def.strength; s.light = def.light; s.detail = def.detail; s.skin = def.skin; s.colour = def.colour; s.sharpen = def.sharpen; } else if (page_ == 2) { s.passes = def.passes; s.pass2_performance = def.pass2_performance; s.pass2_strength = def.pass2_strength; s.pass2_colours = def.pass2_colours; } else if (page_ == 3) { s.fg_multiplier = def.fg_multiplier; s.fg_flow = def.fg_flow; s.fg_performance = def.fg_performance; s.fg_auto = def.fg_auto; s.fg_target = def.fg_target; s.fg_target_own = false; s.fg_own = save_fg_ = true; } else if (page_ == 4) { s.auto_hdr = def.auto_hdr; s.desktop_light = def.desktop_light; s.peak = def.peak; s.paper_white = def.paper_white; } else if (page_ == 5) { s.limit = def.limit; s.smooth = def.smooth; custom_ = false; } else { s.quality = def.quality; s.steady = def.steady; s.spread = def.spread; s.foveated = def.foveated; s.hud = def.hud; s.paper_white = def.paper_white; compare = 0; } changed(); }
+        if (pill(reset, false, ImVec2(bw, bh), k)) { const Settings def; if (page_ == 1 && advanced_) { s.edge_guard = def.edge_guard; s.sky = def.sky; s.distance = def.distance; s.subject = def.subject; s.game_motion = def.game_motion; } else if (page_ == 1) { s.style = def.style; s.strength = def.strength; s.light = def.light; s.detail = def.detail; s.skin = def.skin; s.colour = def.colour; s.sharpen = def.sharpen; s.grain = def.grain; s.keep_lights = def.keep_lights; } else if (page_ == 2) { s.passes = def.passes; s.pass2_performance = def.pass2_performance; s.pass2_strength = def.pass2_strength; s.pass2_colours = def.pass2_colours; } else if (page_ == 3) { s.fg_multiplier = def.fg_multiplier; s.fg_flow = def.fg_flow; s.fg_performance = def.fg_performance; s.fg_auto = def.fg_auto; s.fg_target = def.fg_target; s.fg_target_own = false; s.fg_own = save_fg_ = true; } else if (page_ == 4) { s.auto_hdr = def.auto_hdr; s.desktop_light = def.desktop_light; s.peak = def.peak; s.paper_white = def.paper_white; } else if (page_ == 5) { s.limit = def.limit; s.smooth = def.smooth; custom_ = false; } else { s.quality = def.quality; s.steady = def.steady; s.spread = def.spread; s.foveated = def.foveated; s.hud = def.hud; s.paper_white = def.paper_white; compare = 0; } changed(); }
         ImGui::PopFont();
     }
     space(12);

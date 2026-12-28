@@ -48,14 +48,14 @@ int main() {
     CHECK(!fs::exists(p.string() + ".tmp"));
     // The menu's own save: unknown lines stay, and everything comes back as it was set
     Settings s; s.load("Keep.exe"); CHECK(s.quality == 0 && s.on && !s.fg_own);
-    s.quality = 4; s.style = 1; s.detail = 0.6f; s.skin = 0.35f; s.sharpen = 0.25f; s.edge_guard = 0.5f; s.sky = 0.4f; s.distance = 0.75f; s.subject = 1.25f; s.game_motion = false; s.depth_image = "D32F 1.000"; s.limit = 75; s.spread = 3;
+    s.quality = 4; s.style = 1; s.detail = 0.6f; s.skin = 0.35f; s.sharpen = 0.25f; s.grain = 0.35f; s.keep_lights = true; s.edge_guard = 0.5f; s.sky = 0.4f; s.distance = 0.75f; s.subject = 1.25f; s.game_motion = false; s.depth_image = "D32F 1.000"; s.limit = 75; s.spread = 3;
     s.fg = s.fg_own = true; s.fg_multiplier = 3; s.fg_v4 = false;
     CHECK(s.save_game("Keep.exe"));
     const std::string t = text(p); CHECK(t.find("# my notes\n") == 0); CHECK(t.find("some_day = \"what = this # is\"\n") != std::string::npos); CHECK(t.find("fg_target = 160\n") != std::string::npos);
     Settings r; r.load("Keep.exe"); CHECK(r.lines() == [&] { Settings w = s; w.fg_target = 160; w.fg_target_own = true; return w.lines(); }());
     CHECK(Settings{}.edge_guard == 0 && Settings{}.game_motion);   // Edge guard is off until asked for
-    s.sharpen = 0; s.edge_guard = 0; s.sky = s.distance = s.subject = 1; s.game_motion = true; CHECK(s.save_game("Keep.exe"));   // back at their defaults: gone again
-    for (const char* k : {"sharpen", "edge_guard", "sky", "distance", "subject", "game_motion"}) CHECK(!read_toml(p).count(k));
+    s.sharpen = 0; s.grain = 0; s.keep_lights = false; s.edge_guard = 0; s.sky = s.distance = s.subject = 1; s.game_motion = true; CHECK(s.save_game("Keep.exe"));   // back at their defaults: gone again
+    for (const char* k : {"sharpen", "grain", "keep_lights", "edge_guard", "sky", "distance", "subject", "game_motion"}) CHECK(!read_toml(p).count(k));
     // The keys of every game beside the switch
     CHECK(s.save_keys()); CHECK(everywhere()); every(false); r.load("none"); CHECK(r.key_menu == s.key_menu && r.key_toggle == s.key_toggle);
     file("Auto.exe", "enabled = true\nframe_generation = true\nfg_multiplier = 3\nfg_auto = true\nfg_target = 160\n"); { Settings a; a.load("Auto.exe"); CHECK(a.fg_auto == kAutoFg && a.multiplier() == (kAutoFg ? a.fg_now : 3)); }   // shelved: at its fixed multiplier
