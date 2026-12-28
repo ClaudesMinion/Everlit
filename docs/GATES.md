@@ -2104,3 +2104,49 @@ and a loaded machine made this test wait longer than that between two. With the 
 LSFG's own rows are grey there, without its files in the test's folder. Also: Show for 30 frames of 30 with A held, Calibrate left by B with its values unchanged and the mark back on its button, a pad's button bound and used, settings saved.
 
 **Found by the tests:** a leaning stick gave two directions; Calibrate opened on its second control; Show lasted one frame, since ImGui's Enter is a press only (A is its Space now).
+
+## Controller, B: input kept from the game while the menu is open (2026-12-28): **works for pads, and for keyboard and mouse under X11 and XWayland; not for keyboard and mouse in native Wayland windows. RDR and a second game wait for the owner**
+
+**The proof,** in an X server of its own (gamescope without a screen), with a stand-in and then a Windows program under Proton's Wine (GE-Proton 11-17) that reads keys, clicks, movement and raw input with the pointer clipped:
+
+| what is taken | keys, clicks, movement | raw input (looking round) | the game's focus | while the game holds the pointer |
+|---|---|---|---|---|
+| the master pointer and keyboard (the brief's lead) | stopped | **still comes**: XInput 2.1 and later give it to everyone | lost | refused |
+| the slave devices that work them | stopped | **stopped** | kept | works |
+| a pad, EVIOCGRAB | - | stopped for every other reader | - | - |
+
+- **So the slave devices are taken.** The Windows program saw nothing at all in the 2.5 s they were held, and was not deactivated. A program that asks for raw events of *all* devices, not of the masters, still gets raw ones.
+- **Native Wayland windows (`PROTON_ENABLE_WAYLAND=1`): keyboard and mouse reach the game as before.** We are a guest on the game's own connection; libwayland gives no way to find its keyboard and pointer or to hold an event back.
+  A surface of ours that takes the keyboard would take the focus from the game. The pad is kept from the game there too, as it does not come over Wayland.
+- **Something held as the taking starts stays down for good** (A repeated for 5 s in the Windows program). A pad's buttons and sticks are therefore let go on its behalf first, which every reader gets; keyboard and mouse
+  cannot be, so each is taken once nothing on it is down: with W held the game goes on walking, and hears it end.
+
+**Built** (`input.cpp`, `pads.cpp`): taken on the opening frame, given back on closing once what closed it is let go (half a second at most); at once when the window loses the keyboard; a second after the last frame, by a thread
+that sleeps while no menu is open; by the system when the game dies. Alt+Tab and the Super key give keyboard and mouse back first, for an X11 desktop that could not hear them. `EVERLIT_INPUT_GRAB=0` turns it off. libxcb-xinput is loaded when it is there, not needed.
+
+`ctest -R pad_and_keys_grab`, all pass: nothing while open and the menu worked by it, shared before and after, W and A held while opening, no key left down, another window taking the keyboard, killed with it open (a window behind
+gets the same 3 keys and 6 raw events as after a kill with it closed), no frame for 1.5 s and taken again after, the switch.
+**Found by the tests:** a program that had opened the menu hung as it exited: the C++ runtime waits for the thread that watches. What that thread uses is never destroyed now.
+
+**Not covered:** keyboard and mouse in native Wayland windows; pads read past evdev, by hidraw (PlayStation and Switch pads with SDL's own drivers, in Proton for some) or by Steam's own interface (games built on Steam Input): from how they work, not measured.
+With Steam Input on, the virtual pad is an evdev one like any other. The owner's GameSir pad has no hidraw.
+
+## Game data file, C1: the test game (2026-12-28): **Black Flag**
+
+All installed games with an FSR 3.1 or later or XeSS file for Direct3D 12, in the Steam libraries and beside them (files only looked at):
+
+| Game | FSR | XeSS | Anti-cheat in the folder |
+|---|---|---|---|
+| **AC Black Flag Resynced** | loader 2.1.0, upscaler 4.0.3 | 2.0.2 | none seen |
+| Gears of War E-Day | loader 2.3.0, upscaler 4.1.2 | 2.0.2 | **Easy Anti-Cheat** |
+| GTA 6 | upscaler 3.1.5, Xbox files, not Direct3D 12 ones | - | none seen |
+| Alien Rogue Incursion | 1.0.1.41314 (one file) | - | none seen |
+| Blades of Fire | 1.0.1.39157 (one file) | 1.3.1 | none seen |
+| Control Resonant | loader 2.3.0, upscaler 4.1.1 | - | none seen |
+| Kingdom Come Deliverance 2 | loader 1.0.2, upscaler 4.0.2 | 2.0.1 | none seen |
+| Metro 2033 Redux | 1.0.1.41314 (one file) | - | none seen |
+| Mortal Shell II | upscaler 4.0.3 | - | none seen |
+| Resident Evil Requiem | loader 2.1.0, upscaler 4.0.3 | 2.0.2 | none seen |
+| The Blood of Dawnwalker | loader 2.3.0, upscaler 4.1.1 | 2.0.2 | none seen |
+
+NVIDIA's files only, or none: 007 First Light, Aliens Fireteam Elite 2, Dead Space, Red Dead Redemption, Uncharted, and the rest. Of the owner's test games Gears is out for its anti-cheat and GTA 6 for its files; Black Flag has the file to stand in for, `amd_fidelityfx_loader_dx12.dll`.
