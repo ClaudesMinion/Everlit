@@ -109,12 +109,18 @@ void snap_extent(uint32_t W, uint32_t H, float scale, uint32_t* ow, uint32_t* oh
 
 // Faster: the smallest extents that still answer like native as well as Fast, Foveated does. Fastest: the smallest that still does a
 // useful part of it; below, the time hardly falls (docs/GATES.md). The same on every screen they are at most half as wide as. Balanced and
-// High, on screens around 2560 wide: even steps between Fast and Native. None is ever foveated: squeezing them further only loses. False: another preset or shape, or a small frame.
+// High, on screens around 2560 wide and at 1920: even steps between Fast and Native. None is ever foveated: squeezing them further only loses. False: another preset or shape, or a small frame.
 bool fixed_extent(AmdnrPreset p, uint32_t W, uint32_t H, uint32_t* ow, uint32_t* oh) {
     const auto shape = [&](double s) { return std::fabs(double(W) / double(H) / s - 1.0) <= 0.015; };
     const bool tall = shape(1.6), wide = shape(16.0 / 9.0);
     if ((p == AMDNR_PRESET_BALANCED || p == AMDNR_PRESET_HIGH) && (tall || wide) && W >= 2560 && W <= 2880) {
         const Extent e = p == AMDNR_PRESET_HIGH ? Extent{1472, 1040, 0} : Extent{1344, 832, 0};
+        *ow = e.w; *oh = e.h;
+        return true;
+    }
+    if (W == 1920 && (tall || wide) && (p == AMDNR_PRESET_HIGH || p == AMDNR_PRESET_BALANCED || p == AMDNR_PRESET_FASTER)) {   // measured there by themselves (docs/GATES.md)
+        const Extent e = tall ? p == AMDNR_PRESET_HIGH ? Extent{1344, 896, 0} : p == AMDNR_PRESET_BALANCED ? Extent{1152, 816, 0} : Extent{960, 576, 0}
+                              : p == AMDNR_PRESET_HIGH ? Extent{1408, 816, 0} : p == AMDNR_PRESET_BALANCED ? Extent{1152, 640, 0} : Extent{960, 544, 0};
         *ow = e.w; *oh = e.h;
         return true;
     }
@@ -129,7 +135,8 @@ bool fixed_extent(AmdnrPreset p, uint32_t W, uint32_t H, uint32_t* ow, uint32_t*
 // What the network runs at when the borders of w x h are squeezed, on a screen W wide; the middle has to stay pixel to pixel
 bool fovea_fits(uint32_t w, uint32_t h, uint32_t nw, uint32_t nh) { return !((w - nw) % 2 || (h - nh) % 2 || nw > w || nh > h); }
 void squeezed_extent(uint32_t w, uint32_t h, float share, uint32_t W, uint32_t* nw, uint32_t* nh) {
-    snap_extent(w, h, share, nw, nh, W);
+    if (w == 1920 && h == 1200 && share == 0.85f) { *nw = 1664; *nh = 1184; }   // Native there: 90 % of Native's change where 1728x1088 gives 87 %
+    else snap_extent(w, h, share, nw, nh, W);
     if (!fovea_fits(w, h, *nw, *nh)) { *nw = w; *nh = h; }
 }
 

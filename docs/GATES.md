@@ -2180,3 +2180,42 @@ Found on the way: a game that ends without closing its device had the layer's im
 Not covered: an image larger than what is drawn into it (dynamic resolution in one fixed image; the log says "only a part of its image is drawn" and nothing is used), depth or motion in a format the probe does not follow (motion in four channels), an upscaler on a queue of its own, 32-bit games, Direct3D 11. The jitter is handed over but not used.
 
 Open, needs the owner: the same in Black Flag (its folder gets the file by the app's switch), with the probe marked against it there.
+
+## Quality sizes for 1920x1200, and 1920x1080 looked at (2026-12-28): **new sizes; by eye in RDR waits for the owner**
+
+`BRIEF-controller-input-file-1200.md`, part D. `tests/level_test.cpp` (match, time and frames through the public interface). The 23 stills and 14 sections of clips from three games, **shrunk from 2560x1600 with a Lanczos filter**: finer and sharper than a game drawn at 1920x1200, so the numbers
+compare sizes with each other. HDR10. Match: whole network every frame, Steady off. Flicker: as in "Performance goes to 896x560", 1/2, Steady on. GPU ms: 48 frames, two rounds, mains, performance profile.
+
+All 651 extents from Ultra Performance's cost to Native (shape within 1.2 % of the screen's, or 13 % narrower to 5 % wider with zero padding) were matched, 23 were timed and 28 looked at for flicker. Unlike at 2560x1600 the match climbs almost evenly with the size.
+
+**What was wrong:** Balanced and Quality ran Foveated, squeezed from 1408x888 to 1136x704 and from 1552x960 to 1408x888. Squeezing costs more than it saves: 1136x704 answers 77 % by itself and 69 % as a squeezed 1408x888, no better than 896x560. They are now fixed and never foveated, as at 2560x1600.
+
+| Level | before | match | flicker | 1/2 | now | match, RDR / Gears / Black Flag | flicker | 1/2 |
+|---|---|---|---|---|---|---|---|---|
+| Native, Foveated | 1728x1088 | 87 % | +9 % | 10.7 | **1664x1184** | 90 %: 93 / 88 / 90 | +16 % | 11.0 |
+| Quality | 1552x960 > 1408x888 | 81 % | +9 % | 7.0 | **1344x896** | 83 %: 87 / 81 / 82 | +5 % | 6.4 |
+| Balanced | 1408x888 > 1136x704 | 69 % | +18 % | 5.0 | **1152x816** | 80 %: 83 / 77 / 79 | +3 % | 5.3 |
+| Performance | 832x528 | 65 % | 0 | 3.1 | **960x576** | 71 %: 73 / 69 / 71 | +5 % | 3.4 |
+| Ultra Performance | 640x384 | 52 % | +11 % | 2.2 | 640x384 | 52 %: 56 / 44 / 57 | +11 % | 2.2 |
+
+Match and flicker: the mean of the three games; flicker against 832x528. Every rate, HDR10, no game data (as in "Every quality level at every rate"; match there is the mean of the 23 pictures):
+
+| | match | All | 1/2 | 1/3 | 1/4 | SDR, All | SDR, 1/2 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Native | 100 % | 20.8 | 11.9 | 8.7 | 7.1 | 21.1 | 12.2 |
+| Native, Foveated | 90 % | 19.1 | 11.0 | 8.1 | 6.6 | 19.4 | 11.3 |
+| Quality | 83.9 % | 11.4 | 6.4 | 4.7 | 3.8 | 11.4 | 6.6 |
+| Balanced | 80.4 % | 9.3 | 5.3 | 3.9 | 3.2 | 9.4 | 5.3 |
+| Performance | 71.2 % | 6.0 | 3.4 | 2.6 | 2.1 | 6.0 | 3.4 |
+| Ultra Performance | 53.9 % | 3.8 | 2.2 | 1.7 | 1.4 | 3.7 | 2.1 |
+
+**Gate.** Match against the same level at 2560x1600, same measure (mean of the 23): Native Foveated 90 to 86 %, Quality 84 to 82, Balanced 80 to 77, Performance 71 to 63, Ultra Performance 54 to 46: **met by all**.
+Flicker against the neighbour below: Performance and Balanced **met** (5 to 11, 3 to 5). **Quality is 1.5 points over Balanced** (4.5 to 3.0), and Native, Foveated 12 over Quality: the network changes more there and so there is more to flicker; Native itself is at +14 %. In RDR alone Balanced is 3 points over Performance (6.6 to 3.7); every size between the two and Native is, this one least.
+
+- **Quality could be larger:** 1552x960 answers 88 % for 8.2 ms at 1/2, flicker +8 %; 1408x944 86 % for 7.3 ms, +14 %. 1344x896 was taken for its flicker and time. The owner may prefer 1552x960.
+- **Outside the network** at 1/2: preparation 0.07 to 0.08 ms (Native 0.12), enlargement with carry and Steady 0.44 (Ultra Performance), 0.64, 0.92, 1.16, 2.2 ms (Native); copies in and out 0 to 0.003, Native 0.05. It grows with the working size more than with the screen.
+- **1920x1080** had the same fault, so its two squeezed levels were changed too; 244 sizes matched, 11 looked at for flicker. Quality 1600x896 > 1408x800 (83 %, 6.7 ms) is now 1408x816 (86 %, 6.4 ms), flicker -2 to -4 % against Performance; Balanced 1408x800 > 1152x640 (73 %, 4.7 ms) is now 1152x640 (81 %, 4.3 ms), +4 to +2 %.
+  Performance 960x544 (73 %, 3.4 ms) and Ultra Performance are plainly fine and stay. Native, Foveated stays at 1600x896 (84 %, 8.5 of 11.3 ms).
+- 2560x1600 and 2560x1440 are untouched.
+
+For the owner: the laptop at 1920x1200, RDR at Performance and Balanced, by eye.

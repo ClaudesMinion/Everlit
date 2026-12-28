@@ -86,10 +86,12 @@ New in the same update:
 |---|---|
 | **Quality** | The size the network works at: Native, Quality, Balanced, Performance, Ultra Performance. Ultra Performance is clearly weaker, for when time matters most |
 | **Per frame** | How much of the network runs each frame: All, 1/2, 1/3 or 1/4. Its light is carried along with the motion in between. 1/2 nearly halves the cost; 1/3 and 1/4 take a little more off, and their light follows a little later. 1/3 is best from about 60 fps, 1/4 from about 120. Both need the game's motion data (see Game data) and are greyed without it. What you choose stays, at any frame rate |
-| **Foveated** | Works a little coarser towards the edges of the screen, at full detail in the middle. For Native, and for Quality and Balanced on screens that are not around 2560 wide; greyed where it has no effect |
+| **Foveated** | Works a little coarser towards the edges of the screen, at full detail in the middle. For Native, and for Quality and Balanced on screens that are neither around 2560 nor 1920 wide; greyed where it has no effect |
 | **Steady lighting** | Keeps the network's light from flickering, on still and moving surfaces |
 | **Protect HUD** | Off by default. Keeps the game's own map, text and bars: it finds what stands still in the corners and along the top and bottom while you move. About 0.2 ms at 2560×1600. Text over a sky that does not move at all is missed, and the middle of the screen is never protected |
 | **Compare** | A line across the screen: the game's own picture on its left |
+| **Grain** | On the Advanced page, off by default. Fine grain over the network's change; it can hide flicker at the small sizes |
+| **Highlights** | On the Advanced page, off by default. Bright lights keep the game's own colour, where the network makes them paler |
 
 **A new game starts with NR off.** Turn it on with Delete or in the menu; the choice is kept for that game. The other settings
 start at Performance, 100 % strength, with Per frame at 1/2, and Foveated and Steady lighting on. While NR is off the network isn't loaded.
@@ -144,8 +146,21 @@ Where it finds them, an **Advanced** button appears on the Look page:
 
 - **Edge guard** (off by default) fills places that have just come into view with light from things equally far away. It helps little
 - **Game motion** carries the light along with the game's own motion instead of a measured one
+- **Sky**, **Distance** and **Subject** (all neutral by default) take some of the change back in the sky or far away, or add to it on what is closest
 
 They work from 1/2 per frame on. Game motion does most and costs about 0.2 ms, Edge guard about 0.1 ms. Not every game has images it can use; "No game data" then stands in the button's place, and everything else works as usual.
+
+#### Game data file
+
+Finding the images takes play time, and in some games they are never found. A game with FSR 3.1 or later, or XeSS, under Direct3D 12 can hand them over directly. Its page in the
+desktop app then has the switch **Game data file**, off by default:
+
+- On, it puts one file of ours in the game's folder, under the name of the game's own FSR or XeSS file. The original stays beside it as `<name>.everlit-original.dll` and does all the work as before; ours only notes which images it was given
+- Turn FSR or XeSS on in the game, and restart it
+- Off, the original goes back and the folder is as it was. If an update has replaced the file since, the game's new one stays
+- Not offered in games with anti-cheat. Don't use it in online games either way
+
+It has to be built in: add `-DEVERLIT_GAME_FILE=ON` to the `cmake` call (it needs `mingw-w64`) and run `tools/install_layer.sh` again. So far it is tested with a small program of our own and with AMD's and Intel's real files, not yet in a game.
 
 ### Multi-pass, for games with time to spare
 
@@ -187,8 +202,17 @@ Native with Foveated off takes 21.1 ms in HDR10 at 1/2.
 
 1/3 (and 1/4) need the game's motion data, which is off unless you start the game with `EVERLIT_GAME_DATA=1`: until then you are on All or 1/2.
 
-Bold: the default settings. At 1920×1200, where Performance is 832×528, they took 3.0 ms in SDR with the version before this one (All 5.3 ms, 1/3 2.6 ms). A still test picture on mains power; a game that
-fills the GPU itself can make them longer.
+Bold: the default settings. A still test picture on mains power; a game that fills the GPU itself can make them longer.
+
+At 1920×1200, which has sizes of its own, and how much of Native's change they reproduce in HDR10 (the 23 pictures described below, made smaller):
+
+| Quality | HDR10, All | HDR10, 1/2 | HDR10, 1/3 | SDR, All | SDR, 1/2 | Red Dead Redemption | Gears of War: E-Day | Black Flag Resynced |
+|---|---|---|---|---|---|---|---|---|
+| Native, Foveated | 19.1 ms | 11.0 ms | 8.1 ms | 19.4 ms | 11.3 ms | 93 % | 88 % | 90 % |
+| Quality (1344×896) | 11.4 ms | 6.4 ms | 4.7 ms | 11.4 ms | 6.6 ms | 87 % | 81 % | 82 % |
+| Balanced (1152×816) | 9.3 ms | 5.3 ms | 3.9 ms | 9.4 ms | 5.3 ms | 83 % | 77 % | 79 % |
+| Performance (960×576) | 6.0 ms | **3.4 ms** | 2.6 ms | 6.0 ms | **3.4 ms** | 73 % | 69 % | 71 % |
+| Ultra Performance (640×384) | 3.8 ms | 2.2 ms | 1.7 ms | 3.7 ms | 2.1 ms | 56 % | 44 % | 57 % |
 
 How much of Native's change each size reproduces in 23 still pictures from three games at 2560×1600, SDR, Standard style, with the whole network run every frame:
 
@@ -240,7 +264,7 @@ This fetches the pinned sources it builds on, compiles the shaders, makes the we
 against known checksums) and installs the layer for your user. No root. It downloads about 1 GB and took about 8 minutes here, most of it
 downloading. It can be run again; finished steps are skipped.
 
-To remove the layer: `tools/install_layer.sh --remove`. Weights and shaders stay in `~/.local/share/everlit`, settings in `~/.config/everlit`.
+To remove the layer: first **Remove all** on the app's General page, if you have placed a Game data file in any game, then `tools/install_layer.sh --remove`. Weights and shaders stay in `~/.local/share/everlit`, settings in `~/.config/everlit`.
 
 To update: close your games, then `git pull` and run `tools/setup.sh` with the DLL again. When the kernels have changed, as in this update, it compiles the shaders again,
 and the first start afterwards takes about a minute to show NR.
@@ -266,6 +290,16 @@ Without the app (it needs Qt 6), or for one game only:
 | Delete | NR on or off |
 | `[` `]` | Menu pages |
 | Arrows, Enter | Move and change |
+
+| Controller | |
+|---|---|
+| Select and Start, held for half a second | Menu (or Select alone: Hotkeys page) |
+| LB, RB | Menu pages |
+| D-pad or left stick, A | Move and change |
+| B | Back, close |
+
+While the menu is open the game gets none of it: not the controller, nor keyboard and mouse under X11 and XWayland. With `PROTON_ENABLE_WAYLAND=1` the game
+still hears keyboard and mouse; only the controller is kept from it.
 
 The keys can be changed in the menu. **The very first start takes about a minute to show NR:** the driver compiles the
 network's shaders while you see the game's own picture. After that they are kept.
