@@ -2,6 +2,7 @@
 //   ~/.config/everlit/config.toml          hotkeys (evdev key names); everywhere: on in every game (the desktop app's switch)
 //   ~/.config/everlit/games/<exe>.toml     enabled, nr, quality, strength, paper_white, limit, smoothing, auto_hdr, peak_nits; frame_generation, fg_* (fg_auto, fg_target: Auto FG) once set in the menu
 #pragma once
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -46,6 +47,18 @@ inline std::string game_name() {
         return exe;
     }();
     return name;
+}
+
+// Where that .exe lies, for the desktop app; empty: a program of Linux, or not known
+inline fs::path game_folder() {
+    std::ifstream f("/proc/self/cmdline", std::ios::binary); std::string arg; const std::string name = game_name(); std::error_code ec;
+    for (int i = 0; i < 4 && std::getline(f, arg, '\0'); ++i) {
+        std::replace(arg.begin(), arg.end(), '\\', '/'); if (arg.size() < name.size() || arg.compare(arg.size() - name.size(), name.size(), name)) continue;
+        fs::path p = arg;
+        if (arg.size() > 2 && arg[1] == ':') p = fs::path(env("WINEPREFIX")) / "dosdevices" / std::string{char(std::tolower(static_cast<unsigned char>(arg[0]))), ':'} / fs::path(arg.substr(2)).relative_path();
+        const fs::path whole = fs::canonical(p, ec); if (!ec && fs::is_regular_file(whole, ec)) return whole.parent_path();
+    }
+    return {};
 }
 
 using Toml = std::map<std::string, std::string>;

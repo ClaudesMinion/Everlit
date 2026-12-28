@@ -81,6 +81,37 @@ int main(int argc, char** argv) {
     flip("Open menu"); press(KEY_F10); Settings s; s.load("none"); CHECK(s.key_menu == KEY_F10 && s.key_toggle == KEY_DELETE);
     flip("On or off"); press(KEY_F10); s.load("none"); CHECK(s.key_menu == KEY_DELETE && s.key_toggle == KEY_F10);
     flip("On or off"); press(KEY_ESC); s.load("none"); CHECK(s.key_toggle == KEY_F10); CHECK(amdnr::everywhere());
+#ifdef GAMEFILE_DIR
+    if (const fs::path built = GAMEFILE_DIR; fs::exists(built / "original2.dll")) {   // the game data file: the folder is as before to the byte, whatever happens in between
+        setenv("EVERLIT_DATA", (fs::path(dir) / "data").c_str(), 1); fs::create_directories(fs::path(dir) / "data/gamefile"); fs::copy_file(built / "amd_fidelityfx.dll", fs::path(dir) / "data/gamefile/amd_fidelityfx.dll");
+        const fs::path root = fs::path(dir) / "steamapps/common/Test Game", folder = root / "Test/Binaries/Win64", dll = root / "Engine/Plugins/FSR/amd_fidelityfx_loader_dx12.dll"; fs::create_directories(folder); fs::create_directories(dll.parent_path());
+        std::ofstream(folder / "Test Game.exe") << "x"; fs::copy_file(built / "original2.dll", dll); fs::last_write_time(dll, fs::file_time_type::clock::now() - std::chrono::hours(999));
+        file("Test Game.exe", ("enabled = true\ngame_folder = \"" + folder.string() + "\"\n").c_str(), 0);
+        const auto all = [&] { std::string s; std::vector<fs::path> v; for (const auto& i : fs::recursive_directory_iterator(root)) if (i.is_regular_file()) v.push_back(i.path()); std::sort(v.begin(), v.end()); for (const auto& p : v) s += p.string() + gamefile::sum(p) + std::to_string(fs::last_write_time(p).time_since_epoch().count()) + "\n"; return s; };
+        const auto rows = [&](const char* name) { int n = 0; for (QWidget* x : w.findChildren<QWidget*>()) n += x->property("row") == name; return n; };
+        const auto button = [&](const char* what) { for (auto* b : w.findChildren<QPushButton*>()) if (b->text() == what && !b->isHidden()) return b; std::printf("no button %s\n", what); ++bad; return static_cast<QPushButton*>(nullptr); };
+        const auto low = [&](const char* n) { settle(); auto* b = w.findChildren<QScrollArea*>()[0]; for (auto* x : w.findChildren<QScrollArea*>()) if (x->verticalScrollBar()->maximum() > b->verticalScrollBar()->maximum()) b = x; b->verticalScrollBar()->setValue(b->verticalScrollBar()->maximum()); shot(n); };
+        const auto notes = [&] { std::string s; for (auto* l : w.findChildren<QLabel*>()) if (l->property("note").toBool()) s += l->text().toStdString(); return s; };
+        const std::string before = all(); w.show_list(); settle(); CHECK(rows("In 1 game") == 0); open("RDR.exe"); CHECK(rows("Game data file") == 0);   // it has none
+        for (int turn = 0; turn < 2; ++turn) {
+            open("Test Game.exe"); CHECK(rows("Game data file") == 1); flip("Game data file"); settle(); CHECK(all() == before);   // asks first
+            button("Cancel")->click(); CHECK(all() == before && !gamefile::placed("Test Game.exe")); flip("Game data file"); low("place"); button("Place file")->click(); settle();
+            CHECK(gamefile::placed("Test Game.exe") && gamefile::sum(dll) == gamefile::sum(built / "amd_fidelityfx.dll") && gamefile::sum(gamefile::kept_as(dll)) == gamefile::sum(built / "original2.dll")); CHECK(read("Test Game.exe")["game_file"] == "true"); CHECK(all() != before);
+            amdnr::edit_toml(Settings::game_file("Test Game.exe"), "", {{"game_file_state", "\"silent\""}}); open("Test Game.exe"); CHECK(notes() == "Turn on FSR or XeSS in the game."); low("placed");
+            flip("Game data file"); settle(); CHECK(all() == before && !fs::exists(gamefile::record())); CHECK(!read("Test Game.exe").count("game_file") && !read("Test Game.exe").count("game_file_state") && notes().empty());
+        }
+        const auto on = [&] { open("Test Game.exe"); flip("Game data file"); button("Place file")->click(); settle(); CHECK(gamefile::placed("Test Game.exe")); };
+        on(); fs::remove(dll); fs::copy_file(built / "original9.dll", dll); const std::string updated = gamefile::sum(dll); open("Test Game.exe"); CHECK(!row("Game data file")->findChild<QAbstractButton*>()->isChecked());   // the game was updated: shown as off, and can go on again
+        { const std::string said = gamefile::remove("Test Game.exe"); CHECK(said.find("replaced") != std::string::npos && gamefile::sum(dll) == updated && !fs::exists(gamefile::kept_as(dll)) && gamefile::all().empty()); }
+        on(); CHECK(gamefile::sum(gamefile::kept_as(dll)) == updated); w.show_list(); settle(); CHECK(rows("In 1 game") == 1); shot("remove_all"); button("Remove all")->click(); settle(); CHECK(gamefile::sum(dll) == updated && gamefile::all().empty() && rows("In 1 game") == 0);
+        on(); fs::remove(gamefile::kept_as(dll)); CHECK(!gamefile::remove("Test Game.exe").empty() && gamefile::all().size() == 1);   // nothing to put back: said, and nothing touched
+        fs::remove(dll); fs::copy_file(built / "original2.dll", dll); CHECK(gamefile::remove("Test Game.exe") != "?" && gamefile::all().empty());
+        fs::permissions(dll.parent_path(), fs::perms::owner_read | fs::perms::owner_exec); { const std::string was = all(); CHECK(!gamefile::place("Test Game.exe", gamefile::look(folder)).empty() && all() == was && gamefile::all().empty()); } fs::permissions(dll.parent_path(), fs::perms::owner_all);
+        { std::ofstream(dll) << "not a library"; const std::string was = all(); CHECK(!gamefile::place("Test Game.exe", gamefile::look(folder)).empty() && all() == was); }
+        fs::remove(dll); fs::copy_file(built / "original2.dll", dll); fs::create_directories(root / "EasyAntiCheat"); std::ofstream(root / "EasyAntiCheat/EasyAntiCheat_EOS_Setup.exe") << "x";
+        open("Test Game.exe"); CHECK(!row("Game data file")->findChild<QAbstractButton*>()->isEnabled() && row("Game data file")->toolTip().contains("anti-cheat")); low("guarded"); CHECK(!gamefile::place("Test Game.exe", gamefile::look(folder)).empty());
+    }
+#endif
     w.close(); fs::remove_all(dir);
     std::printf(bad ? "%d wrong\n" : "ok\n", bad); return bad != 0;
 }

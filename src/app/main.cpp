@@ -4,6 +4,7 @@
 #include "../layer/input.hpp"
 #include "../layer/lsfg.hpp"
 #include "../layer/profile.hpp"
+#include "gamefile.hpp"
 #include <algorithm>
 #include <cmath>
 #include <functional>
@@ -192,10 +193,20 @@ public:
 
         section("Hotkeys");
         hotkey("Open menu", 1); hotkey("On or off", 2);
+        if (const auto placed = gamefile::all(); !placed.empty()) {
+            section("Game data files");
+            auto* remove = named(new QPushButton("Remove all"), "flat"); remove->setCursor(Qt::PointingHandCursor);
+            connect(remove, &QPushButton::clicked, this, [this] {
+                QString said; for (const auto& e : gamefile::all()) { const std::string s = gamefile::remove(e.game); drop(e.game); if (!s.empty()) said += shown(e.game) + ": " + QString::fromStdString(s) + "\n"; }
+                QTimer::singleShot(0, this, [this, said] { show_list(); if (!said.isEmpty()) note(said.trimmed()); });
+            });
+            QStringList in; for (const auto& e : placed) in += shown(e.game);
+            row(QString("In %1 %2").arg(placed.size()).arg(placed.size() == 1 ? "game" : "games"), remove, "Puts every game's own file back: " + in.join(", ") + ". Do this before uninstalling Everlit.");
+        }
         finish();
     }
     void show_game(const std::string& g) {
-        flush(); page(); game_ = g; fg_ = amdnr::Lsfg(); fg_.look(g); s_ = Settings(); fg_.load(s_, g); was_ = s_; stamp_ = stamp();
+        flush(); page(); game_ = g; fg_ = amdnr::Lsfg(); fg_.look(g); s_ = Settings(); fg_.load(s_, g); was_ = s_; stamp_ = stamp(); { const auto t = amdnr::read_toml(Settings::game_file(g)); const auto f = t.find("game_file"), u = t.find("game_file_state"); file_used_ = f != t.end() && f->second == "true" && u != t.end() && u->second == "used"; }
         custom_ = s_.limit != 0 && s_.limit != 30 && s_.limit != 60 && s_.limit != 90 && s_.limit != 120;
         list_games(); heading(shown(g), "Changes apply when the game next starts.")->setToolTip("The game's own menu wins if it saves later.");
 
@@ -266,6 +277,7 @@ public:
         paper_ = row("Paper white", slider(80, 500, 1, " nits", [this] { return int(std::lround(desk() ? 203.0f : s_.paper_white)); }, [this](int v) { s_.paper_white = float(v); }),
             "The same value as the game's own paper white or menu brightness. Used when the game runs in HDR. With Auto HDR: how bright the game's white is.");
 
+        data_file(g);
         all_->addSpacing(12);
         auto* foot = new QWidget; auto* fl = new QHBoxLayout(foot); fl->setContentsMargins(0, 0, 0, 0); fl->setSpacing(10);
         auto* remove = named(new QPushButton("Remove"), "muted"); remove->setCursor(Qt::PointingHandCursor); remove->setToolTip("Deletes this game's settings.");
@@ -273,7 +285,7 @@ public:
         for (QWidget* w : {static_cast<QWidget*>(sure), static_cast<QWidget*>(yes), static_cast<QWidget*>(no)}) w->hide();
         const auto ask = [remove, sure, yes, no](bool on) { remove->setVisible(!on); sure->setVisible(on); yes->setVisible(on); no->setVisible(on); };
         connect(remove, &QPushButton::clicked, this, [ask] { ask(true); }); connect(no, &QPushButton::clicked, this, [ask] { ask(false); });
-        connect(yes, &QPushButton::clicked, this, [this, g] { wait_.stop(); std::error_code ec; fs::remove(Settings::game_file(g), ec); was_ = s_; QTimer::singleShot(0, this, [this] { show_list(); }); });
+        connect(yes, &QPushButton::clicked, this, [this, g] { wait_.stop(); std::error_code ec; if (const std::string s = gamefile::remove(g); gamefile::of(gamefile::all(), g)) { note(QString::fromStdString(s)); return; } fs::remove(Settings::game_file(g), ec); was_ = s_; QTimer::singleShot(0, this, [this] { show_list(); }); });
         fl->addWidget(remove); fl->addWidget(sure); fl->addStretch(1); fl->addWidget(no); fl->addWidget(yes); all_->addWidget(foot);
         dim(); finish();
     }
@@ -325,6 +337,30 @@ private:
         if (!amdnr::edit_toml(p, "# Everlit, settings of this game (written by its menu)", c)) return false;
         if (there) fs::last_write_time(p, t, ec);
         return true;
+    }
+    static void drop(const std::string& g) { if (std::error_code ec; !gamefile::of(gamefile::all(), g) && fs::exists(Settings::game_file(g), ec)) write(g, {{"game_file", std::nullopt}, {"game_file_state", std::nullopt}}); }
+    void note(const QString& t) { auto* n = named(new QLabel(t), "detail"); n->setProperty("note", true); n->setWordWrap(true); n->setContentsMargins(0, 12, 0, 12); card_->rows->addWidget(n); }
+    // Only where the game has a file ours can stand in for
+    void data_file(const std::string& g) {
+        const auto t = amdnr::read_toml(Settings::game_file(g)); const auto get = [&](const char* k) { const auto i = t.find(k); return i == t.end() ? std::string() : i->second; };
+        const auto records = gamefile::all(); const bool ours = gamefile::of(records, g), on = ours && gamefile::placed(g); const gamefile::Seen s = gamefile::look(get("game_folder")); std::error_code ec;
+        if (!ours && (s.file.empty() || !fs::exists(gamefile::source(s.kind), ec))) return;
+        section("Game data");
+        auto* b = new Switch; b->setChecked(on); b->setEnabled(on || !s.guarded);
+        row("Game data file", b, !b->isEnabled() ? "Not available: this game uses anti-cheat." : "Places one file in the game's folder so Everlit can read depth and motion from the game itself. The original is kept and put back when this is switched off. Restart the game after changing it.");
+        if (on && get("game_file_state") == "silent") note("Turn on FSR or XeSS in the game.");
+        auto* sure = new QWidget; auto* l = new QHBoxLayout(sure); l->setContentsMargins(0, 8, 0, 12); l->setSpacing(10); auto *yes = named(new QPushButton("Place file"), "flat"), *no = named(new QPushButton("Cancel"), "flat"); yes->setProperty("place", true);
+        auto* ask = named(new QLabel(QString("Places %1 in %2. The game's own is kept beside it.").arg(QString::fromStdString(s.file.filename().string()), QString::fromStdString(s.file.parent_path().string()))), "detail"); ask->setWordWrap(true);
+        l->addWidget(ask, 1); l->addWidget(no); l->addWidget(yes); sure->hide(); card_->rows->addWidget(sure);
+        const auto again = [this, g](const std::string& say) { QTimer::singleShot(0, this, [this, g, say] { show_game(g); if (!say.empty() && card_) note(QString::fromStdString(say)); }); };
+        connect(b, &QAbstractButton::clicked, this, [this, g, b, sure, on, again](bool v) {
+            if (v && !on) { sure->show(); b->setChecked(false); return; }
+            sure->hide(); flush(); const std::string say = gamefile::remove(g); drop(g); again(say);
+        });
+        connect(no, &QPushButton::clicked, this, [sure] { sure->hide(); });
+        connect(yes, &QPushButton::clicked, this, [this, g, s, again] {
+            flush(); const std::string say = gamefile::place(g, s); if (gamefile::placed(g)) failed(!write(g, {{"game_file", "true"}, {"game_file_state", std::nullopt}})); again(say);
+        });
     }
     void failed(bool yes) { setWindowTitle(yes ? "Everlit: couldn't save" : "Everlit"); }
     bool desk() const { return s_.auto_hdr && s_.desktop_light && desk_.light.peak > 0 && desk_.light.white > 0; }   // then as the layer has it: white at 203 nits, the peak as far above it as the display's
@@ -430,7 +466,7 @@ private:
                 p[n]->setToolTip(QString("%1%2×%3").arg(n == 4 ? "Ultra Performance\n" : "").arg(w).arg(h)); if (n == s_.quality) fovea_->setEnabled(f);
             }
         }
-        const auto shares = share_->findChildren<QPushButton*>(); const bool sparse = !s_.motion_image.empty();   // found in this game before
+        const auto shares = share_->findChildren<QPushButton*>(); const bool sparse = !s_.motion_image.empty() || file_used_;   // found in this game before
         for (int n : {2, 3}) { shares[n]->setEnabled(sparse); shares[n]->setToolTip(!sparse ? "Needs the game's motion data." : n == 2 ? "Best from about 60 fps." : "Best from about 120 fps, and with Game motion on."); }
         for (QWidget* w : passes_) w->setEnabled(s_.passes > 1);
         const bool can = fg_.look_problem().empty(), by_fg = can && s_.fg && s_.fg_auto;   // Auto sets the limit itself
@@ -445,7 +481,7 @@ private:
     static constexpr int kSide = 256;
     QScrollArea *area_, *games_; QPushButton* home_; QVBoxLayout* all_ = nullptr; Card* card_ = nullptr; QTimer wait_;
     std::string game_; std::vector<std::string> listed_; fs::file_time_type stamp_;
-    Settings s_, was_, keys_; amdnr::Lsfg fg_; bool custom_ = false; int bind_ = 0;
+    Settings s_, was_, keys_; amdnr::Lsfg fg_; bool custom_ = false, file_used_ = false; int bind_ = 0;
     std::vector<std::function<void()>> refresh_; QList<QWidget*> passes_, fg_rows_;
     QWidget *quality_ = nullptr, *share_ = nullptr, *model_ = nullptr, *fast_ = nullptr, *fovea_ = nullptr, *limit_ = nullptr, *custom_row_ = nullptr, *smooth_ = nullptr, *target_ = nullptr, *automatic_ = nullptr, *peak_ = nullptr, *paper_ = nullptr;
 };

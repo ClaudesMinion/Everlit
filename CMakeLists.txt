@@ -357,6 +357,7 @@ if(Qt6_FOUND)   # the desktop app's window, clicked through without a screen
   add_executable(app_test tests/app_test.cpp src/core/extent.cpp)
   target_include_directories(app_test PRIVATE ${CORE} ${CMAKE_SOURCE_DIR}/include)
   target_link_libraries(app_test PRIVATE everlit_input nr_upstream_core_int4 Qt6::Widgets)
+  target_compile_definitions(app_test PRIVATE GAMEFILE_DIR="${CMAKE_BINARY_DIR}/gamefile")
   add_test(NAME app COMMAND app_test)
   set_tests_properties(app PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
 endif()

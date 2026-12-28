@@ -471,6 +471,10 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateSwapchain(VkDevice h, const VkSwapchainCrea
     s->hdr_offered = offered; s->game_format = ci->imageFormat;
     if (expand) { s->expand = true; s->format = Expand::kFormat; s->space = VK_COLOR_SPACE_HDR10_ST2084_EXT; s->pictures = std::move(pictures); d->told_peak = 0; d->expand_missed = 0; }
     d->refresh = display_refresh();
+    if (!d->played) if (const std::string in = game_folder().string(); !in.empty() && in.find('"') == std::string::npos) {   // for the desktop app, written once
+        const fs::path f = Settings::game_file(); std::error_code ec; const Toml g = read_toml(f); const auto i = g.find("game_folder");
+        if (i == g.end() || i->second != in) { if (!fs::exists(f, ec)) d->settings.save_game(); edit_toml(f, "", {{"game_folder", "\"" + in + "\""}}); }
+    }
     { std::error_code ec; const fs::path f = Settings::game_file(); if (!fs::exists(f, ec)) d->settings.save_game(); else if (!d->played) fs::last_write_time(f, fs::file_time_type::clock::now(), ec); d->played = true; }   // it shows pictures: from now on it is in the desktop app's list, the last played first
     if (expand) display_light();   // asks now, not while a frame is made
     // Wine's Wayland driver asks for "pass through" in place of scRGB and HDR10, and only of those: it tells the compositor
