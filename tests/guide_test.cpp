@@ -65,6 +65,7 @@ struct Shown { std::vector<uint8_t> rgba, edge, fresh;   // near an object's edg
     std::vector<float> depth, true_motion; std::vector<uint16_t> motion; };
 
 int main(int argc, char** argv) try {
+    setenv("EVERLIT_STALE_MS", "60000", 0);   // frames come slower here than in a game
     uint32_t W = 1920, H = 1200; int frames = 40, only = 0; bool jitter = false, moving = false, wrong = false, gate = false; std::string preset = "performance", out, what, root = std::string(std::getenv("HOME")) + "/.local/share/everlit/root";
     for (int i = 1; i < argc; ++i) { const std::string a = argv[i];
         if (a == "--size") { W = uint32_t(atoi(argv[++i])); H = uint32_t(atoi(argv[++i])); } else if (a == "--frames") frames = atoi(argv[++i]); else if (a == "--preset") preset = argv[++i]; else if (a == "--spread") only = atoi(argv[++i]); else if (a == "--jitter") jitter = true;
