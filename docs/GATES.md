@@ -2047,3 +2047,43 @@ In the enlargement pass, on the signal (PQ in HDR, as encoded in SDR), on the li
 Not covered: the game's HUD stays free of grain only with Protect HUD on, or where the network leaves it alone. In scRGB only validated, not measured.
 
 Recordings for the owner, SDR as the clips are: 10 seconds of RDR and of Gears' fire, Performance and Ultra Performance, at 0, 25, 50 and 100 %. If they are liked: a Grain slider on the Look page, 0 % by default. If not: the switch goes.
+
+## Picture ideas: the owner's decisions (2026-12-28): **all three kept pending his review on a large screen, nothing on by default**
+
+`NOTE-picture-decisions.md`. **Grain** (0 %) and **Highlights** (off) are rows at the end of the Look page and in the desktop app, `grain` and `keep_lights` in a game's file, `amdnr_set_finish` in the
+library. **Subject** (100 %) stays in the Advanced view. `EVERLIT_GRAIN` is gone; `EVERLIT_KEEP_LIGHTS` 0 or 1 goes over the setting. All pages of the menu are 77 px higher at 1200 rows, for the two rows.
+
+- **At their defaults the frames are the same to the bit** (70 frames of each clip; HDR10 and scRGB stills), and the default shader has no trial code left in it: grain and the HUD's marks are two variants of their own.
+- **HUD left alone by Subject and Grain.** With Protect HUD off, its finder (standing still, lettering, the game's motion) runs unseen while either is on and marks the HUD (`amdnr_hud.comp`, MARKS). A tile that has
+  had some of it for a dozen frames counts whole, with the tile beside it: the inside of a map, the gaps between words, a key's box. With Protect HUD on the game's own pixels are there anyway.
+
+Difference of Subject at 150 % to 100 %, on the HUD, codes of 1023:
+
+| | before the change's own mark | tiles too, frame 40 | once settled |
+|---|---|---|---|
+| RDR minimap | whole map changed | 19 at most, 33 % of it | **0** (frame 44) |
+| RDR "Ride horse" | gaps and box changed | 0 | **0** |
+| Gears subtitle | its backing changed | 0 | **0** |
+| Black Flag "Cancel Follow" / top bar | gaps changed | 15 at most, 4.5 % of it / 32, 16.5 % (frame 44) | **0** (frame 90) |
+
+- **Not from the first frame:** lettering is exact at once, the rest takes about a second to be known. A subtitle that has just come up has the change between its letters for a dozen frames.
+- **The scene keeps it:** change on near parts at 150 % x1.45 (RDR, whose map lies on the nearest rider), 1.41 (Gears), 1.50 (Black Flag), over 44 frames. Flicker there x1.63, 1.23, 1.51: RDR's is above its change (1.50 before), as the map's place is learned in those frames.
+- **Tried:** tiles from their first frame on. Paving in Havana was taken for HUD for a moment and left dark squares in the change. Dropped for the dozen frames.
+- **Cost:** 0.1 to 0.35 ms for Subject, 0.23 to 0.28 ms for Grain, the finder in both.
+- **Found on the way:** with depth in use, very strong colours were cut at BT.709's edge even where nothing was taken or added (35 of 1023 in RDR's red menu; Sky and Distance too). Fixed: far places changed 0.77 -> 0.0000 %.
+
+**Grain in scRGB, measured as HDR10 was** (8 stills, both in PQ codes of 255):
+
+| | HDR10 | scRGB |
+|---|---|---|
+| spread at 100 % (50 %), over the 8 | 0.85 to 2.82 (0.43 to 1.41) | 0.94 to 2.72 (0.47 to 1.36) |
+| where the network changed 2 to 4 / 6 to 10 / 16 to 30 | 1.4 to 1.5 / 3.5 to 3.9 / 2.7 to 7.7 | 1.4 to 1.5 / 3.5 to 3.8 / 2.7 to 7.6 |
+| mean brightness, most | 0.002 | 0.003 |
+| unchanged places / true black, most | 0.25 (one code) / 0 | 0.19 / 0.01 |
+
+Validation with synchronization: 0 messages in HDR10 and SDR, with and without Protect HUD, Subject and Grain and Highlights on. For the owner's eyes: all three, on the large screen.
+
+**The suite, 49 tests in three parts at once:** `guide_fast_third` and `guide_fourth` failed ("no data: DIFFERENT"), and so they did with the version before. The carry step starts over after 250 ms without a frame,
+and a loaded machine made this test wait longer than that between two. With the limit at 25 ms it fails alone too, at 60 s it passes with three at once: `guide_test` and `clip_test` set it now, as `chain_test` did. All pass.
+
+**Dropped by the owner:** the network on the picture only where a film's black bars are (part 1 of `BRIEF-hud-bars-auto-quality.md`). It would make the load step when bars come and go.
