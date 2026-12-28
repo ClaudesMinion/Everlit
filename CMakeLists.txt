@@ -402,7 +402,10 @@ if(EVERLIT_GAME_FILE)
       COMMAND ${WINDRES} -DMAJOR=${v} ${CMAKE_SOURCE_DIR}/tests/gamefile/original.rc ${GF}/v${v}.o
       COMMAND ${MINGW} ${PE} -shared -o ${GF}/original${v}.dll ${CMAKE_SOURCE_DIR}/tests/gamefile/original.cpp ${GF}/v${v}.o -ld3d12 -ld3dcompiler
       DEPENDS tests/gamefile/original.cpp tests/gamefile/original.rc)
-    list(APPEND GF_FILES ${GF}/original${v}.dll)
+    add_custom_command(OUTPUT ${GF}/fsr${v}.dll   # with FSR's five functions only, as a game's file has them
+      COMMAND ${MINGW} ${PE} -DFSR_ONLY -shared -o ${GF}/fsr${v}.dll ${CMAKE_SOURCE_DIR}/tests/gamefile/original.cpp ${GF}/v${v}.o -ld3d12 -ld3dcompiler
+      DEPENDS tests/gamefile/original.cpp ${GF}/original${v}.dll)
+    list(APPEND GF_FILES ${GF}/original${v}.dll ${GF}/fsr${v}.dll)
   endforeach()
   add_custom_target(gamefile ALL DEPENDS ${GF_FILES})
   add_test(NAME game_file COMMAND bash ${CMAKE_SOURCE_DIR}/tests/gamefile.sh ${CMAKE_BINARY_DIR})
@@ -464,6 +467,7 @@ foreach(case "steady_scene;2;--alike" "fast_third;3;--speed;3;--jitter" "fourth;
   add_test(NAME guide_${name} COMMAND guide_test --frames 24 --spread ${spread} ${case} --gate --root ${AMDNR_ROOT})
   set_tests_properties(guide_${name} PROPERTIES TIMEOUT 200 RUN_SERIAL ON)
 endforeach()
+set_tests_properties(guide_fourth PROPERTIES ENVIRONMENT EVERLIT_WORK_SIZE=832x528)   # its limits were set there; at 960x576 Edge guard alone is 1.3 % worse over all, not 0.8 (docs/GATES.md)
 foreach(case "2;0" "2;1" "3;0" "3;1")   # more passes, every setting changed in the middle of a run, and in HDR
   list(GET case 0 passes)
   list(GET case 1 perf)

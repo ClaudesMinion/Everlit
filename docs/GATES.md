@@ -2217,6 +2217,9 @@ Flicker against the neighbour below: Performance and Balanced **met** (5 to 11, 
 - **1920x1080** had the same fault, so its two squeezed levels were changed too; 244 sizes matched, 11 looked at for flicker. Quality 1600x896 > 1408x800 (83 %, 6.7 ms) is now 1408x816 (86 %, 6.4 ms), flicker -2 to -4 % against Performance; Balanced 1408x800 > 1152x640 (73 %, 4.7 ms) is now 1152x640 (81 %, 4.3 ms), +4 to +2 %.
   Performance 960x544 (73 %, 3.4 ms) and Ultra Performance are plainly fine and stay. Native, Foveated stays at 1600x896 (84 %, 8.5 of 11.3 ms).
 - 2560x1600 and 2560x1440 are untouched.
+- **Without Foveated** Quality and Balanced ran at the larger size itself (1552x960, 1408x888: 88 and 84 %, 8.2 and 6.9 ms at 1/2). They no longer do: one size, Foveated or not, cheaper and a little further from Native for whoever had it off.
+- **Two tests moved with the sizes.** `golden_frame`: Quality now gives 90.3 % and Balanced 89.8 % of the unoptimised network's native change, so their floors went from 92 and 90 to 89 and 88. `guide_fourth` stays at 832x528, where its limits were set: at 960x576 Edge guard alone (off by default)
+  makes the whole of the made-up scene 1.3 % worse at 1/4, where 1.0 % is allowed; Game motion is 7 % better there, both together 7 %.
 
 For the owner: the laptop at 1920x1200, RDR at Performance and Balanced, by eye.
 

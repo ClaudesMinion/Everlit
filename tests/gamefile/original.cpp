@@ -38,6 +38,7 @@ API ffxConfigure(void**, const Header* d) { say("configure", &d->type, 8); retur
 API ffxQuery(void**, Header* d) { say("query", &d->type, 8); return 2; }
 static uint32_t work(const Upscale& u);
 API ffxDispatch(void**, const Header* d) { say("dispatch", &d->type, 8); return d->type == 0x00010001 ? work(*reinterpret_cast<const Upscale*>(d)) : 7; }
+#ifndef FSR_ONLY
 // and XeSS's
 struct Init { uint32_t shown[2]; int32_t quality; uint32_t flags; }; static Init g_init; static float g_scale[2];
 struct Execute { ID3D12Resource *colour, *motion, *depth, *exposure, *mask, *output; float jitter[2], exposed; uint32_t reset, render[2]; };
@@ -49,6 +50,7 @@ API xessDestroyContext(void*) { say("xess.destroy", "", 0); return 0; }
 API xessD3D12Execute(void*, ID3D12GraphicsCommandList* list, const Execute* p) {
     Upscale u = {}; u.list = list; u.colour.resource = p->colour; u.depth.resource = p->depth; u.motion.resource = p->motion; u.output.resource = p->output; memcpy(u.jitter, p->jitter, 8); memcpy(u.scale, g_scale, 8); memcpy(u.render, p->render, 8); memcpy(u.shown, g_init.shown, 8); u.reset = p->reset; return work(u);
 }
+#endif
 static uint32_t work(const Upscale& u) { say("dispatch.said", u.jitter, sizeof u - offsetof(Upscale, jitter)); say("dispatch.colour", &u.colour.kind, 36);
     ID3D12Device* dev = nullptr; if (FAILED(u.list->GetDevice(IID_PPV_ARGS(&dev)))) return 3; dev->Release(); if (!ready(dev)) return 3;
     const UINT step = dev->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV); const int at = g_at++ % 64 * 4; D3D12_CPU_DESCRIPTOR_HANDLE h = g_heap->GetCPUDescriptorHandleForHeapStart(); h.ptr += SIZE_T(at) * step;
