@@ -640,7 +640,7 @@ bool process(Device& d, Swapchain& s, uint32_t index, VkQueue q, uint32_t family
         if (d.menu.same(s.format, space)) {
             const auto t = std::chrono::steady_clock::now();
             const float dt = d.last.time_since_epoch().count() ? std::chrono::duration<float>(t - d.last).count() : 0.016f; d.last = t;
-            InputFrame in; input().poll(s.surface, in);
+            InputFrame in; input().poll(s.surface, in, d.settings.pad_open == 1);
             if (d.probe && Probe::on()) {   // a clip for the bench (probe.hpp)
                 static const int key = [] { const char* e = own_env("GAME_DATA_CLIP_KEY"); const int k = e ? key_code(e) : 0; return k ? k : key_code("F9"); }();
                 for (const auto& [code, down] : in.keys) if (down && code == key) d.probe->clip();

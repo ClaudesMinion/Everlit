@@ -2087,3 +2087,20 @@ Validation with synchronization: 0 messages in HDR10 and SDR, with and without P
 and a loaded machine made this test wait longer than that between two. With the limit at 25 ms it fails alone too, at 60 s it passes with three at once: `guide_test` and `clip_test` set it now, as `chain_test` did. All pass.
 
 **Dropped by the owner:** the network on the picture only where a film's black bars are (part 1 of `BRIEF-hud-bars-auto-quality.md`). It would make the load step when bars come and go.
+
+## Controller, A: the menu by a pad (2026-12-28): **built and tested by simulated pads; the check by hand in RDR waits for the owner**
+
+`BRIEF-controller-input-file-1200.md`, part A. `src/layer/pads.cpp` reads every pad from evdev on a thread of its own; a frame only takes what has come in (0.03 ms at most). No new library.
+
+- **Several pads are one:** a button is down while it is down on any of them, so Steam's virtual pad beside the real one it copies does not press twice. A pad pulled out lets go of what it held.
+- **Stick:** a direction from 60 % of the way, until it is back under 40 %; one at a time; both axes judged once a report is whole.
+- **Moves go over the controls as drawn,** row by row, not by ImGui's own choice, which can pass over a switch at the right when it comes from a button at the left. Left and right change a slider by one step at once; held for half a second it runs, all of it in 2.5 s.
+- **One mark for pad and keyboard:** a white line round the control and one at the start of its row. The hint in the footer follows what was used last.
+- **Hotkeys page:** "Open by pad", Select + Start or Select (`pad_menu = "select"` in config.toml). "Open menu" and "On or off" take a pad's button too: X, Y, stick clicks, Guide, paddles; not those the menu is worked with.
+- A pad is read whoever has the keyboard, so presses count only while the game's window has it. Buttons held as the menu opens do nothing until let go.
+
+`ctest -R pad`: **pad_reader** (24 checks against pads made with uinput: late plugging, trembling stick, each button of the gesture alone, too short, once per hold, two pads, pulled out while held, back in) and
+**pad_menu** (validation with synchronization, 0 messages): controls reached Picture 21 of 21, Look 21, Advanced 18, Multi-Pass 16, LSFG 10, HDR 15, Calibrate 3, Limiter 18 with Custom, Performance 10, Hotkeys 14.
+LSFG's own rows are grey there, without its files in the test's folder. Also: Show for 30 frames of 30 with A held, Calibrate left by B with its values unchanged and the mark back on its button, a pad's button bound and used, settings saved.
+
+**Found by the tests:** a leaning stick gave two directions; Calibrate opened on its second control; Show lasted one frame, since ImGui's Enter is a press only (A is its Space now).

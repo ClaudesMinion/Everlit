@@ -127,6 +127,7 @@ struct Settings {
     bool auto_hdr = false, desktop_light = true; float peak = 600;   // Auto HDR: an SDR game shown in HDR10, its brightest white in nits; desktop_light: as bright as the desktop's settings say
     bool smooth = false;      // Framerate smoothing: the limit is chosen from the frame time
     int key_menu = 110, key_toggle = 111;   // Insert, Delete
+    int pad_open = 0;         // the menu by pad: held for half a second, 0: Select and Start, 1: Select alone
 
     static fs::path game_file(const std::string& game = game_name()) { return config_dir() / "games" / (game + ".toml"); }
     static float number(const Toml& t, const char* k, float d, float lo, float hi) {
@@ -163,6 +164,7 @@ struct Settings {
         }
         const auto key = [&](const char* k, int& code) { const auto i = c.find(k); if (i != c.end()) if (const int v = key_code(i->second)) code = v; };
         key("menu", key_menu); key("toggle", key_toggle);
+        if (const auto i = c.find("pad_menu"); i != c.end()) pad_open = i->second == "select" ? 1 : 0;
     }
     // Everything the menu shows, as it is written
     Changes lines() const {
@@ -185,7 +187,7 @@ struct Settings {
     }
     bool save_game(const std::string& game = game_name()) const { return edit_toml(game_file(game), "# Everlit, settings of this game (written by its menu)", lines()); }
     bool save_keys() const {
-        return edit_toml(config_dir() / "config.toml", "# Everlit, for every game", {{"menu", "\"" + key_name(key_menu) + "\""}, {"toggle", "\"" + key_name(key_toggle) + "\""}});
+        return edit_toml(config_dir() / "config.toml", "# Everlit, for every game", {{"menu", "\"" + key_name(key_menu) + "\""}, {"toggle", "\"" + key_name(key_toggle) + "\""}, {"pad_menu", pad_open ? std::optional<std::string>("\"select\"") : std::nullopt}});
     }
 };
 

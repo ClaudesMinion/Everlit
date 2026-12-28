@@ -1,6 +1,7 @@
 // The in-game menu (Dear ImGui): top right, 10 px from the edges. Draws into the swapchain image with dynamic rendering.
 #pragma once
 #include <functional>
+#include <set>
 #include <string>
 #include <vulkan/vulkan.h>
 #include <vulkan/vk_layer.h>
@@ -58,12 +59,18 @@ private:
     void toast(const Settings& s);
     void calibrate(const MenuInfo& i, Settings& s);
     void changed(bool keys = false);
+    void pad(const InputFrame& in, Settings& s, float dt);
+    void walk();                      // the pad's move, over what this frame drew; the mark round what has the focus
     bool ready_ = false, search_ = false, sure_ = false, open_ = false, context_ = false;
     VkFormat format_ = VK_FORMAT_UNDEFINED; int space_ = 0; float scale_ = 0;
     bool custom_ = false;             // the limit is being chosen on the slider
     bool advanced_ = false;           // the Look page shows its advanced rows
     bool tuning_ = false, white_ = false, peaked_ = false; float try_peak_ = 0, try_white_ = 0;   // the calibration screen: which picture it shows, whether peak is asked for, and the values so far
     int page_ = 0, bind_ = 0;         // bind_: 1 menu key, 2 on/off key being chosen
+    bool by_pad_ = false, enter_ = false;              // worked by pad last; to the page's first control
+    std::set<int> down_, stale_;                       // the pad's buttons that are down, and those that were as the menu opened: nothing until let go
+    int dir_ = 0; float dir_t_ = 0, dir_next_ = 0;     // the direction held, for how long, and when it counts again
+    uint32_t back_to_ = 0;                             // the control to return to once the calibration closes
     float toast_ = 0, save_ = 0, saved_note_ = 0;
     bool save_fg_ = false, repace_ = false, hdr_was_ = false, fg_was_ = false, fg_seen_ = false;
     bool save_game_ = false, save_keys_ = false, failed_save_ = false;

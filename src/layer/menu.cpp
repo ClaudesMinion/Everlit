@@ -1,4 +1,5 @@
 #include "menu.hpp"
+#include "../env.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -8,6 +9,7 @@
 #include "imgui.h"
 #include "imgui_internal.h"
 #include "imgui_impl_vulkan.h"
+#include "pads.hpp"
 #include "roboto_font.h"
 #include "ui_frag_0.h"
 #include "ui_frag_1.h"
@@ -46,6 +48,18 @@ void tip(const char* t, float k) {
     if (ImGui::BeginTooltip()) { ImGui::PushTextWrapPos(300 * k); text(kSoft, t); ImGui::PopTextWrapPos(); ImGui::EndTooltip(); }
     ImGui::PopFont(); ImGui::PopStyleVar(2);
 }
+// The controls as they are drawn, for the pad: it moves from row to row over exactly these, so none can be out of its reach.
+struct Spot { ImGuiID id; ImRect r; bool slider; };
+struct Walk {
+    std::vector<Spot> spots;   // this frame's
+    int move = 0;              // BTN_DPAD_* that counts in this frame
+    float held = 0;            // for how long it has been held
+    ImRect last;               // where the focus was: what is nearest gets it when that is gone
+} walk_;
+void spot(bool slider = false) {   // after each control
+    const ImGuiContext& g = *ImGui::GetCurrentContext();
+    if (!(g.LastItemData.ItemFlags & ImGuiItemFlags_Disabled)) walk_.spots.push_back({g.LastItemData.ID, g.LastItemData.Rect, slider});
+}
 }  // namespace
 
 // A pill: never narrower than its text plus padding, the text's own box centred in it.
@@ -54,7 +68,7 @@ static bool pill(const char* label, bool on, ImVec2 size, float k, ImU32 fill = 
     size.x = std::max(size.x, t.x + (pad > 0 ? pad * 2 - 1 : 28 * k)); size.y = std::max(size.y, t.y + 14 * k);
     size.x = std::ceil(size.x); size.y = std::ceil(size.y);
     const ImVec2 p = ImGui::GetCursorScreenPos();
-    const bool hit = ImGui::InvisibleButton(label, size, ImGuiButtonFlags_EnableNav);
+    const bool hit = ImGui::InvisibleButton(label, size, ImGuiButtonFlags_EnableNav); spot();
     const bool hot = ImGui::IsItemHovered() || ImGui::IsItemFocused();
     ImDrawList* d = ImGui::GetWindowDrawList();
     const ImVec2 q(p.x + size.x, p.y + size.y);
@@ -118,6 +132,7 @@ static int tabs(const char* const* names, int n, int on, float k) {
         ImGui::SetCursorPosX(left + x0);
         const ImVec2 p = ImGui::GetCursorScreenPos(), size(std::round(at) - x0, h);
         if (ImGui::InvisibleButton(names[i], size, ImGuiButtonFlags_EnableNav)) hit = i;
+        spot();
         const bool hot = ImGui::IsItemHovered() || ImGui::IsItemFocused();
         d->AddText(ImVec2(std::round(p.x + (size.x - t.x) * 0.5f), std::round(p.y + (h - t.y) * 0.5f)), i == on ? IM_COL32_WHITE : hot ? kText : kMuted, names[i]);
         if (i == on) d->AddRectFilled(ImVec2(std::round(p.x + (size.x - t.x) * 0.5f), p.y + h - std::round(2 * k)), ImVec2(std::round(p.x + (size.x + t.x) * 0.5f), p.y + h), kAccent);
@@ -126,7 +141,7 @@ static int tabs(const char* const* names, int n, int on, float k) {
 }
 static bool toggle(const char* id, bool* v, float k) {
     const ImVec2 p = ImGui::GetCursorScreenPos(), size(44 * k, 24 * k);
-    const bool hit = ImGui::InvisibleButton(id, size, ImGuiButtonFlags_EnableNav);
+    const bool hit = ImGui::InvisibleButton(id, size, ImGuiButtonFlags_EnableNav); spot();
     if (hit) *v = !*v;
     const bool off = ImGui::GetItemFlags() & ImGuiItemFlags_Disabled;   // greyed, as its name is
     ImDrawList* d = ImGui::GetWindowDrawList();
@@ -156,9 +171,15 @@ static bool slider(const char* label, float* v, float lo, float hi, const char* 
     ImDrawList* d = ImGui::GetWindowDrawList();
     d->ChannelsSplit(2); d->ChannelsSetCurrent(1);
     const float before = *v;
-    const bool hit = ImGui::SliderFloat("##v", v, lo, hi, "", ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_NoInput);
+    bool hit = ImGui::SliderFloat("##v", v, lo, hi, "", ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_NoInput);
     // An arrow key moves ImGui's slider by a hundredth of its range: where every value counts, by one step instead
     if (hit && step > 0 && ImGui::GetCurrentContext()->ActiveIdSource == ImGuiInputSource_Keyboard) *v = std::clamp(before + (*v > before ? step : -step), lo, hi);
+    spot(true);
+    if (const int way = walk_.move == BTN_DPAD_LEFT ? -1 : walk_.move == BTN_DPAD_RIGHT ? 1 : 0; way && ImGui::IsItemFocused() && !(ImGui::GetItemFlags() & ImGuiItemFlags_Disabled)) {
+        // A push is one step. Held for half a second it runs: the whole of it in two and a half seconds, whatever its steps
+        const float one = step > 0 ? step : 1, many = walk_.held > 0.5f ? std::max(1.0f, std::round((hi - lo) / one / 50)) : 1;
+        *v = std::clamp(std::round(before / one + float(way) * many) * one, lo, hi); hit = *v != before;
+    }
     ImGui::PopID();
     tip(what, k);
     // our own look over ImGui's: a thin track, filled up to a round grab
@@ -230,7 +251,7 @@ void Menu::style(float k) {
     const auto col = [&](ImGuiCol i, ImU32 c) { s.Colors[i] = ImGui::ColorConvertU32ToFloat4(c); };
     col(ImGuiCol_WindowBg, kBack); col(ImGuiCol_Border, kLine); col(ImGuiCol_Text, kText);
     col(ImGuiCol_FrameBg, kKey); col(ImGuiCol_FrameBgHovered, kLine); col(ImGuiCol_FrameBgActive, kLine);
-    col(ImGuiCol_SliderGrab, kAccent); col(ImGuiCol_SliderGrabActive, kAccent); col(ImGuiCol_NavCursor, kSoft); col(ImGuiCol_PopupBg, kKey);
+    col(ImGuiCol_SliderGrab, kAccent); col(ImGuiCol_SliderGrabActive, kAccent); col(ImGuiCol_NavCursor, 0);   /* walk() draws it */ col(ImGuiCol_PopupBg, kKey);
 }
 void Menu::flush(const Settings& s) {
     failed_save_ = false;
@@ -263,6 +284,7 @@ bool Menu::frame(const InputFrame& in, const MenuInfo& info, Settings& s, float 
             bind_ = 0;
             continue;
         }
+        if (down) by_pad_ = false;
         if (down && code == s.key_menu) { open_ = !open_; cursor_ = false; bind_ = 0; advanced_ = tuning_ = false; compare = open_ ? compare : 0.0f; continue; }
         if (down && code == s.key_toggle) { s.on = !s.on; changed(); toast_ = open_ ? 0.0f : 2.0f; continue; }
         if (!open_) continue;
@@ -270,6 +292,7 @@ bool Menu::frame(const InputFrame& in, const MenuInfo& info, Settings& s, float 
         else if (down && !tuning_ && code == KEY_LEFTBRACE) page_ = (page_ + 7) % 8;
         else if (const ImGuiKey k = nav_key(code)) io.AddKeyEvent(k, down);
     }
+    pad(in, s, dt);
     if (save_ > 0 && (save_ -= dt) <= 0) {
         flush(s);
     }
@@ -281,6 +304,7 @@ bool Menu::frame(const InputFrame& in, const MenuInfo& info, Settings& s, float 
     // Sized for a 1200-row screen, but never wider or taller than this one has room for
     style(std::clamp(std::min(H / 1200.0f, (W - 2 * kMargin) / 640.0f), 0.55f, 3.0f));
     io.DisplaySize = ImVec2(W, H); io.DeltaTime = dt;
+    if (in.dx != 0 || in.dy != 0) by_pad_ = false;
     if (open_ && !cursor_ && (in.dx != 0 || in.dy != 0)) { cursor_ = true; cx_ = W - 320 * scale_; cy_ = 160 * scale_; }
     if (cursor_) {
         cx_ = std::clamp(cx_ + in.dx * scale_ * 1.2f, 0.0f, W - 2); cy_ = std::clamp(cy_ + in.dy * scale_ * 1.2f, 0.0f, H - 2);
@@ -289,11 +313,86 @@ bool Menu::frame(const InputFrame& in, const MenuInfo& info, Settings& s, float 
     io.MouseDrawCursor = open_ && cursor_;
 
     ImGui_ImplVulkan_NewFrame();
-    ImGui::NewFrame();
+    ImGui::NewFrame(); walk_.spots.clear();
     show = false;
     tuning_ = tuning_ && open_ && info.hdr; if (tuning_) calibrate(info, s); else if (open_) window(info, s); else toast(s);
     ImGui::Render();
     return true;
+}
+
+// The pad: what its buttons do. LB, RB, B and binding act at once; a direction is left for the controls (slider(), walk()), and A is ImGui's Space, which can be held (Show).
+void Menu::pad(const InputFrame& in, Settings& s, float dt) {
+    ImGuiIO& io = ImGui::GetIO();
+    const auto set_open = [&](bool v) { open_ = v; cursor_ = false; bind_ = 0; advanced_ = tuning_ = false; dir_ = 0; if (!v) compare = 0.0f; else { by_pad_ = enter_ = true; stale_ = down_; } };
+    for (const auto& [code, down] : in.pad) {
+        if (code == kPadOpen) { if (down) set_open(!open_); continue; }
+        if (down) down_.insert(code); else { down_.erase(code); if (stale_.erase(code)) continue; }
+        if (!down) { if (code == dir_) dir_ = 0; if (code == BTN_SOUTH) io.AddKeyEvent(ImGuiKey_Space, false); continue; }
+        if (open_) { by_pad_ = true; cursor_ = false; }
+        if (bind_) {
+            if (!key_name(code).empty()) {
+                int& mine = bind_ == 1 ? s.key_menu : s.key_toggle; int& other = bind_ == 1 ? s.key_toggle : s.key_menu;
+                if (code == other) other = mine;
+                mine = code; changed(true); bind_ = 0;
+            } else if (code == BTN_EAST) bind_ = 0;
+            continue;
+        }
+        if (code == s.key_menu) { set_open(!open_); continue; }
+        if (code == s.key_toggle) { s.on = !s.on; changed(); toast_ = open_ ? 0.0f : 2.0f; continue; }
+        if (!open_) continue;
+        const ImGuiContext& g = *ImGui::GetCurrentContext();
+        switch (code) {
+        case BTN_TL: case BTN_TR: if (!tuning_) { page_ = (page_ + (code == BTN_TR ? 1 : 7)) % 8; enter_ = true; } break;
+        case BTN_DPAD_LEFT: case BTN_DPAD_RIGHT: case BTN_DPAD_UP: case BTN_DPAD_DOWN: dir_ = code; dir_t_ = dir_next_ = 0; break;
+        case BTN_SOUTH: { bool slide = false; for (const Spot& x : walk_.spots) slide |= x.slider && x.id == g.NavId; if (!slide) io.AddKeyEvent(ImGuiKey_Space, true); break; }   // a slider has nothing to press
+        case BTN_EAST:
+            if (g.ActiveId && g.ActiveIdSource == ImGuiInputSource_Keyboard) ImGui::ClearActiveID();   // a slider in hand
+            else if (tuning_) tuning_ = false;
+            else if (page_ == 1 && advanced_) advanced_ = false;
+            else set_open(false);
+            break;
+        default: break;
+        }
+    }
+    walk_.move = 0;
+    if (!open_) { dir_ = 0; return; }
+    if (!dir_) return;
+    if (dir_t_ >= dir_next_) { walk_.move = dir_; walk_.held = dir_t_; dir_next_ = dir_t_ < 0.35f ? 0.35f : dir_t_ + (dir_t_ > 0.5f && (dir_ == BTN_DPAD_LEFT || dir_ == BTN_DPAD_RIGHT) ? 0.05f : 0.12f); }
+    dir_t_ += dt;
+}
+
+void Menu::walk() {
+    ImGuiContext& g = *ImGui::GetCurrentContext(); const std::vector<Spot>& all = walk_.spots; if (all.empty()) return;
+    int at = -1; for (size_t n = 0; n < all.size(); ++n) if (all[n].id == g.NavId) at = int(n);
+    const auto beside = [](const Spot& a, const Spot& b) { return a.r.Min.y < b.r.GetCenter().y && a.r.Max.y > b.r.GetCenter().y; };   // on one row
+    const auto apart = [](ImVec2 a, ImVec2 b) { return (a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y); };
+    int to = -1;
+    if (by_pad_) {
+        if (back_to_ && !tuning_) { for (size_t n = 0; n < all.size(); ++n) if (all[n].id == back_to_) to = int(n); back_to_ = 0; enter_ = false; }
+        if (to < 0 && enter_) to = tuning_ ? 0 : std::min(9, int(all.size()) - 1);   // after the switch and the eight pages
+        else if (to < 0 && at < 0) { float best = FLT_MAX; for (size_t n = 0; n < all.size(); ++n) if (const float d = apart(all[n].r.GetCenter(), walk_.last.GetCenter()); d < best) { best = d; to = int(n); } }
+        else if (to < 0 && walk_.move == BTN_DPAD_LEFT) { if (at > 0 && !all[size_t(at)].slider && beside(all[size_t(at) - 1], all[size_t(at)])) to = at - 1; }
+        else if (to < 0 && walk_.move == BTN_DPAD_RIGHT) { if (at + 1 < int(all.size()) && !all[size_t(at)].slider && beside(all[size_t(at) + 1], all[size_t(at)])) to = at + 1; }
+        else if (to < 0 && walk_.move) {   // the next row up or down, and on it what is closest
+            const Spot& from = all[size_t(at)]; const float way = walk_.move == BTN_DPAD_DOWN ? 1.0f : -1.0f; float row = FLT_MAX, best = FLT_MAX;
+            for (const Spot& x : all) if (!beside(x, from)) if (const float d = way * (x.r.GetCenter().y - from.r.GetCenter().y); d > 0 && d < row) row = d;
+            for (size_t n = 0; n < all.size(); ++n) if (!beside(all[n], from) && std::fabs(way * (all[n].r.GetCenter().y - from.r.GetCenter().y) - row) < 6 * scale_)
+                if (const float d = std::max({0.0f, all[n].r.Min.x - from.r.GetCenter().x, from.r.GetCenter().x - all[n].r.Max.x}); d < best) { best = d; to = int(n); }
+        }
+    }
+    enter_ = false;
+    if (to >= 0 && to != at) {
+        g.NavInitRequest = false; g.NavInitResult.ID = 0;   // ImGui's own first choice in a window that has just opened
+        ImGui::SetNavID(all[size_t(to)].id, ImGuiNavLayer_Main, g.CurrentFocusScopeId, ImGui::WindowRectAbsToRel(g.CurrentWindow, all[size_t(to)].r)); at = to;
+    }
+    if (by_pad_) ImGui::SetNavCursorVisibleAfterMove();
+    static const bool told = own_env("TEST_PAD") != nullptr;   // for tests/pad.sh: which control of how many has the focus
+    if (told) std::fprintf(stderr, "pad: page %d%s%s control %d of %zu%s\n", page_, advanced_ && page_ == 1 ? "a" : "", tuning_ ? "c" : "", at, all.size(), show ? " show" : "");
+    if (at < 0 || !g.NavCursorVisible || g.NavWindow != g.CurrentWindow) return;
+    // The mark, the same on every control: a line round it, and one at the row's start
+    const ImRect& r = all[size_t(at)].r; walk_.last = r; ImDrawList* d = ImGui::GetWindowDrawList(); const float k = scale_, x = ImGui::GetWindowPos().x, by = 3 * k;
+    d->AddRect(ImVec2(r.Min.x - by, r.Min.y - by), ImVec2(r.Max.x + by, r.Max.y + by), IM_COL32_WHITE, 9 * k, std::max(1.0f, 1.5f * k));
+    d->AddRectFilled(ImVec2(x + 7 * k, r.Min.y), ImVec2(x + 10 * k, r.Max.y), IM_COL32_WHITE, 1.5f * k);
 }
 
 void Menu::toast(const Settings& s) {
@@ -325,6 +424,7 @@ void Menu::calibrate(const MenuInfo& i, Settings& s) {
     if (pill("Done", true, ImVec2(100 * k, 36 * k), k)) {
         tuning_ = false; s.paper_white = try_white_; if (peaked_) { s.peak = try_peak_; s.desktop_light = false; } changed();
     }
+    if (tuning_) walk();
     ImGui::End(); ImGui::PopStyleVar();
     if (!tuning_) return;   // the game's picture again, from this frame on
     ImDrawList* d = ImGui::GetBackgroundDrawList();
@@ -550,7 +650,7 @@ void Menu::window(const MenuInfo& i, Settings& s) {
             { s.paper_white = std::round(p); changed(); }
         ImGui::EndDisabled();
         if (i.hdr) {
-            if (pill("Calibrate", false, ImVec2(120 * k, 36 * k), k, kKey)) { tuning_ = true; white_ = false; try_peak_ = std::clamp(desk ? i.peak : s.peak, 300.0f, 2000.0f); try_white_ = std::clamp(desk ? i.paper_white : s.paper_white, 80.0f, 500.0f); }
+            if (pill("Calibrate", false, ImVec2(120 * k, 36 * k), k, kKey)) { tuning_ = enter_ = true; back_to_ = ImGui::GetCurrentContext()->NavId; white_ = false; try_peak_ = std::clamp(desk ? i.peak : s.peak, 300.0f, 2000.0f); try_white_ = std::clamp(desk ? i.paper_white : s.paper_white, 80.0f, 500.0f); }
             tip("Set peak and paper white by eye.", k);
         }
         if (desk) { std::snprintf(line, sizeof line, "Desktop: white %.0f nits, peak %.0f nits", i.desk_white, i.desk_peak); muted(line, small); }
@@ -603,10 +703,14 @@ void Menu::window(const MenuInfo& i, Settings& s) {
             const float bw = std::max(130 * k, ImGui::CalcTextSize(label.c_str()).x + 28 * k);
             ImGui::SetCursorPos(ImVec2(full - 20 * k - std::ceil(bw), ImGui::GetCursorPosY() - 7 * k));
             if (pill(label.c_str(), bind_ == which, ImVec2(bw, 36 * k), k, kKey)) bind_ = bind_ == which ? 0 : which;
-            tip("Select, then press the new key. Esc cancels. The game sees these keys too.", k);
+            tip("Select, then press the new key or pad button. Esc or B cancels. The game sees these too.", k);
             ImGui::PopID();
         };
         row("Open menu", 1, s.key_menu); row("On or off", 2, s.key_toggle);
+        static const char* const kHold[2] = {"Select + Start", "Select"}; const float y = ImGui::GetCursorPosY();
+        ImGui::SetCursorPosY(y + (38 * k - ImGui::GetTextLineHeight()) / 2); text(kText, "Open by pad"); ImGui::SetCursorPos(ImVec2(130 * k, y));
+        static const char* const kHeld[2] = {"Held together for half a second.", "Held alone for half a second."};
+        if (const int hit = pills(kHold, 2, s.pad_open, k, nullptr, kHeld); hit >= 0 && hit != s.pad_open) { s.pad_open = hit; changed(true); }
     }
     // One height for all pages, so nothing jumps: Look, the tallest, sets it
     const float body = 427 * k, used = ImGui::GetCursorPosY() - top;
@@ -620,7 +724,7 @@ void Menu::window(const MenuInfo& i, Settings& s) {
         ImGui::SetCursorPosY(y + (bh - th) / 2);
         text(failed_save_ ? kWarn : kMuted, failed_save_ ? "Couldn't save" : save_ > 0 ? "Saving" : "Saved");
         ImGui::SameLine(0, 0);
-        const char* hint = "[ ]  pages   ·   Arrows, Enter";
+        const char* const hint = by_pad_ ? "LB RB  pages   ·   D-pad, A" : "[ ]  pages   ·   Arrows, Enter";
         const char* const reset = page_ == 1 ? "Reset look" : "Reset";
         const float bw = std::ceil(ImGui::CalcTextSize(reset).x + 28 * k);
         ImGui::SetCursorPos(ImVec2(full - 20 * k - bw - 14 * k - ImGui::CalcTextSize(hint).x, y + (bh - th) / 2)); text(kMuted, hint);
@@ -629,6 +733,7 @@ void Menu::window(const MenuInfo& i, Settings& s) {
         ImGui::PopFont();
     }
     space(12);
+    if (!tuning_) walk();   // else the calibration has just been opened: its own controls are next
     ImGui::End();
 }
 
