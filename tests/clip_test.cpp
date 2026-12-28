@@ -1,10 +1,11 @@
-// clip_test <folder> [--spread 2|3|4] [--scale X] [--frames N] [--root DIR] [--out DIR] [--min-explained X] [--hud 1] [--far 1] [--near 1]: a clip of real game data (EVERLIT_GAME_DATA_CLIP, probe.hpp)
+// clip_test <folder> [--spread 2|3|4] [--scale X] [--frames N] [--root DIR] [--out DIR] [--min-explained X] [--hud 1] [--far 1] [--near 1] [--grain 1]: a clip of real game data (EVERLIT_GAME_DATA_CLIP, probe.hpp)
 // replayed through the library as if it were the game. First whether its vectors explain its pictures, then the carry step without and with the game's data:
 // how far each is from the network run on every frame, in 8-bit steps of the signal, everywhere and within 4 pixels of a step in depth; and flicker, how much
 // the light it adds changes from frame to frame along the game's own motion, beside that of every frame.
 // --hud 1: HUD protection instead, learned from the picture and told by the game's motion: how much of what the learned one knows at the end
 // of the clip each has after 3 and more frames, and how much else.
 // --near 1: Subject at 125 and 150 %: change and flicker of what is nearest, beside edges too, and that nothing far changed.
+// --grain 1: Grain at 100 %: that at 0 the frames are the same to the bit; with --out the last frame of each, for a look at the HUD.
 // --far 1: Sky and Distance at 50 %: flicker of the far field, and that nothing near changed.
 #include "amdnr_vk.h"
 #include "nrvk.hpp"
@@ -25,9 +26,10 @@ static std::vector<char> load(const std::string& p, size_t want) {   // packed o
 }
 static float number(uint16_t h) { const int e = h >> 10 & 31; const float m = float(h & 1023) / 1024, v = e == 0 ? std::ldexp(m, -14) : e == 31 ? 65504.f : std::ldexp(1 + m, e - 15); return h & 0x8000 ? -v : v; }
 int main(int argc, char** argv) try {
+    setenv("EVERLIT_STALE_MS", "60000", 0);   // frames come slower here than in a game
     if (argc < 2) return 2;
-    const std::string in = argv[1]; std::string root = std::string(std::getenv("HOME")) + "/.local/share/everlit/root", out; int only = 0, most = 90, huds = 0, fars = 0, nears = 0; float scale = 0.7f, least = 0;
-    for (int i = 2; i + 1 < argc; i += 2) { const std::string a = argv[i]; if (a == "--spread") only = atoi(argv[i + 1]); else if (a == "--scale") scale = float(atof(argv[i + 1])); else if (a == "--frames") most = atoi(argv[i + 1]); else if (a == "--root") root = argv[i + 1]; else if (a == "--out") out = argv[i + 1]; else if (a == "--far") fars = atoi(argv[i + 1]); else if (a == "--near") nears = atoi(argv[i + 1]); else if (a == "--hud") huds = atoi(argv[i + 1]); else if (a == "--min-explained") least = float(atof(argv[i + 1])); else return 2; }
+    const std::string in = argv[1]; std::string root = std::string(std::getenv("HOME")) + "/.local/share/everlit/root", out; int only = 0, most = 90, huds = 0, fars = 0, nears = 0, grains = 0; float scale = 0.7f, least = 0;
+    for (int i = 2; i + 1 < argc; i += 2) { const std::string a = argv[i]; if (a == "--spread") only = atoi(argv[i + 1]); else if (a == "--scale") scale = float(atof(argv[i + 1])); else if (a == "--frames") most = atoi(argv[i + 1]); else if (a == "--root") root = argv[i + 1]; else if (a == "--out") out = argv[i + 1]; else if (a == "--far") fars = atoi(argv[i + 1]); else if (a == "--grain") grains = atoi(argv[i + 1]); else if (a == "--near") nears = atoi(argv[i + 1]); else if (a == "--hud") huds = atoi(argv[i + 1]); else if (a == "--min-explained") least = float(atof(argv[i + 1])); else return 2; }
     uint32_t W = 0, H = 0, dw = 0, dh = 0, mw = 0, mh = 0; int frames = 0, space = 0, near_end = 0, way = 0; float zero = 0; bool wide = false; std::string have;
     { std::ifstream f(in + "/clip.txt"); if (!f) throw std::runtime_error("no clip.txt in " + in); for (std::string l; std::getline(f, l);) { std::istringstream s(l); std::string w, t; s >> w; if (w == "screen") { int q; s >> q >> q >> t >> q >> t >> space; } else if (w == "picture") { s >> W >> H >> t; wide = t == "float16x4"; } else if (w == "depth") { s >> dw >> dh; while (s >> t) if (t == "near") s >> near_end; } else if (w == "motion") { s >> mw >> mh; while (s >> t) { if (t == "way") s >> way; if (t == "zero") s >> zero; } } else if (w == "frames") s >> frames; else if (w == "have") s >> have; } }
     if (!W || !frames) throw std::runtime_error("not a clip");
@@ -57,11 +59,11 @@ int main(int argc, char** argv) try {
     nrvk::Context ctx; ctx.create(); const VkFormat format = wide ? VK_FORMAT_R16G16B16A16_SFLOAT : VK_FORMAT_A2B10G10R10_UNORM_PACK32;
     auto image = ctx.image(W, H, format, true), di = ctx.image(std::max(dw, 1u), std::max(dh, 1u), VK_FORMAT_R32_SFLOAT, true), mi = ctx.image(std::max(mw, 1u), std::max(mh, 1u), VK_FORMAT_R16G16_SFLOAT, true);
     const std::string weights = std::string(std::getenv("HOME")) + "/.local/share/everlit/weights/310.9.16"; AmdnrDevice dev{}; dev.instance = ctx.instance; dev.physical_device = ctx.physical; dev.device = ctx.device; dev.queue = ctx.queue; dev.queue_family = ctx.family;
-    struct Way { const char* name; float guard, follow; int hud = 0; float sky = 1, distance = 1, subject = 1; };
+    struct Way { const char* name; float guard, follow; int hud = 0; float sky = 1, distance = 1, subject = 1, grain = -1; };
     const auto run = [&](uint32_t spread, const Way& w, float* ms) {
         AmdnrConfig cfg{}; cfg.weights_dir = weights.c_str(); cfg.shaders_dir = root.c_str(); cfg.temporal_cadence = 1; cfg.frame_format = format; cfg.game_data = true; cfg.preset = AMDNR_PRESET_CUSTOM; cfg.internal_scale = scale;
         AmdnrContext nr = nullptr; if (amdnr_create(&dev, &cfg, W, H, &nr)) throw std::runtime_error(amdnr_last_error(nullptr));
-        const AmdnrControls k{1.0f, 203.0f, spread > 1 ? 1.0f : 0.0f, spread, 1.0f, 1.0f}; amdnr_set_controls(nr, &k); if (w.hud) amdnr_set_hud(nr, w.hud); std::vector<std::vector<char>> r; double sum = 0; int got = 0;
+        const AmdnrControls k{1.0f, 203.0f, spread > 1 ? 1.0f : 0.0f, spread, 1.0f, 1.0f}; amdnr_set_controls(nr, &k); if (w.hud) amdnr_set_hud(nr, w.hud); if (const AmdnrFinish e{w.grain, 0}; w.grain >= 0 && amdnr_set_finish(nr, &e)) throw std::runtime_error("amdnr_set_finish"); std::vector<std::vector<char>> r; double sum = 0; int got = 0;
         for (int f = 0; f < frames; ++f) {
             ctx.upload(image, pic.data() + size_t(f) * n * bpp, n * bpp); const int h = have[size_t(f)] - '0'; const bool a = dn && (h & 1), b = mn && (h & 2); if (a) ctx.upload(di, depth.data() + size_t(f) * 4 * dn, 4 * dn); if (b) ctx.upload(mi, motion.data() + size_t(f) * 4 * mn, 4 * mn);
             AmdnrGameData g{}; if (a && (w.guard > 0 || w.sky < 1 || w.distance < 1 || w.subject > 1)) { g.depth = di.view; g.depth_layout = di.layout; g.near_end = decltype(g.near_end)(near_end); g.edge_guard = w.guard; g.sky_less = 1 - w.sky; g.far_less = 1 - w.distance; g.far_from = far_from; g.near_more = w.subject - 1; } if (b && w.follow > 0) { g.motion = mi.view; g.motion_layout = mi.layout; g.motion_x = ux; g.motion_y = uy; g.motion_zero = zero; g.game_motion = w.follow; }
@@ -86,6 +88,10 @@ int main(int argc, char** argv) try {
         std::printf("at 100 %%: %zu of %d frames the same to the bit\n", same, frames);
         for (int k = 0; k < 4; ++k) { const double m = double(std::max<size_t>(cnt[k], 1)); std::printf("%-18s %8zu places  change %.3f -> x%.3f, x%.3f   flicker %.4f -> x%.3f, x%.3f\n", k == 0 ? "near" : k == 1 ? "near, at an edge" : k == 2 ? "in between" : "behind, beside", cnt[k], ch[k][0] / m, ch[k][2] / ch[k][0], ch[k][3] / ch[k][0], fl[k][0] / m, fl[k][2] / fl[k][0], fl[k][3] / fl[k][0]); }
         std::printf("from %.1f, far places changed %.4f %% of %zu, cost %.2f ms\n", far_from, 100.0 * double(touched) / double(std::max<size_t>(far, 1)), far, t[3] - t[0]); for (int w : {0, 2, 3}) save(w ? w == 2 ? "subject_125" : "subject_150" : "subject_100", r[w].back()); save("subject_game", std::vector<char>(pic.begin() + long(size_t(frames - 1) * n * bpp), pic.begin() + long(size_t(frames) * n * bpp))); return same == size_t(frames) && !touched ? 0 : 1;
+    }
+    if (grains) {
+        float t[3]; const auto a = run(2, {"none", 0, 1}, &t[0]), b = run(2, {"at 0", 0, 1, 0, 1, 1, 1, 0}, &t[1]), c = run(2, {"at 100 %", 0, 1, 0, 1, 1, 1, 1}, &t[2]); size_t same = 0; for (int f = 0; f < frames; ++f) same += a[size_t(f)] == b[size_t(f)];
+        std::printf("at 0: %zu of %d frames the same to the bit; at 100 %%: %.2f ms more\n", same, frames, t[2] - t[0]); save("grain_0", b.back()); save("grain_100", c.back()); return same == size_t(frames) ? 0 : 1;
     }
     if (fars && dn) {
         float t[3]; const auto a = run(2, {"none", 0, 1}, &t[0]), c = run(2, {"at 50 %", 0, 1, 0, .5f, .5f}, &t[2]);

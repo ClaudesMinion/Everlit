@@ -176,6 +176,13 @@ AmdnrResult amdnr_set_hud(AmdnrContext ctx, int keep);
  * Never on a HUD that amdnr_set_hud keeps. */
 AmdnrResult amdnr_set_sharpen(AmdnrContext ctx, float amount);
 
+/* The last touch on the finished picture; both 0 [the default]: off, free, and the picture is the same to the bit.
+ *   grain 0 .. 1: fine grain over the network's change, as strong as that change is, new on every frame; hides flicker at small sizes.
+ *     None in black, and none on a HUD: that is looked for as amdnr_set_hud(3) does it, whether or not it is kept.
+ *   keep_lights 0 or 1: bright lights keep the game's own colour, where the network makes them paler. */
+typedef struct AmdnrFinish { float grain; uint32_t keep_lights; } AmdnrFinish;
+AmdnrResult amdnr_set_finish(AmdnrContext ctx, const AmdnrFinish* finish);
+
 /* The game's own depth and motion of the frame the next amdnr_record_dispatch is for, and only of that one: call it before each.
  * The images are read by compute work of that dispatch, in the layouts given, behind a barrier the caller records; either view may be
  * null. Any size of the frame's shape. No data, or both amounts 0: the output is what it is without this call, bit for bit.
@@ -185,6 +192,7 @@ AmdnrResult amdnr_set_sharpen(AmdnrContext ctx, float amount);
  *     sky_less, far_less 0 .. 1: how much of the network's change is taken back in the sky (the far end of the depth buffer) and in the
  *     distance, more and more over the 3.5 doublings of distance from far_from on (log2 of near plane distances).
  *     near_more 0 .. 0.5: how much more of it on what is nearest: all of that up to 2.5 doublings before far_from, none from 1 before it on.
+ *     Never on a HUD: looked for as amdnr_set_hud(3) does it, whether or not it is kept.
  *   motion: (value - motion_zero) * motion_x/y is where the pixel was one frame ago less where it is, in parts of the frame.
  *     game_motion 0 .. 1: how far those vectors take the place of the search, where they cover the pixel and the picture agrees. */
 typedef struct AmdnrGameData {

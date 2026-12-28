@@ -19,6 +19,8 @@
 #include "amdnr_hdr1_spv.h"
 #include "amdnr_hdr2_spv.h"
 #include "amdnr_hdr3_spv.h"
+#include "amdnr_hdr4_spv.h"
+#include "amdnr_hdr5_spv.h"
 #include "amdnr_guide_spv.h"
 #include "amdnr_reuse_guide_spv.h"
 #include "amdnr_reuse_spv.h"
@@ -26,6 +28,7 @@
 #include "amdnr_keep_spv.h"
 #include "amdnr_hud0_spv.h"
 #include "amdnr_hud_guide_spv.h"
+#include "amdnr_hud_marks_spv.h"
 #include "amdnr_sharpen_spv.h"
 #include "amdnr_hud1_spv.h"
 #include "amdnr_hud2_spv.h"
@@ -161,7 +164,7 @@ struct AmdnrContext_T {
     // amdnr_hdr.comp, made on the first HDR frame
     VkDescriptorSetLayout hdr_layout = VK_NULL_HANDLE;
     VkPipelineLayout hdr_pipe_layout = VK_NULL_HANDLE;
-    VkPipeline hdr_pipe[4] = {};   // the last: need_guide()
+    VkPipeline hdr_pipe[6] = {};   // 3: need_guide(); 4, 5: need_hud()
     VkSampler hdr_sampler = VK_NULL_HANDLE;
     VkDescriptorPool hdr_pool = VK_NULL_HANDLE;
     VkDescriptorSet hdr_set[5] = {};   // this frame; spread: `source` and the answer into kept[0], kept[1]; this frame with `shown` as its edit; with the sharpened one
@@ -169,10 +172,12 @@ struct AmdnrContext_T {
     bool moved = false; uint32_t moved_which = 0; float moved_step = 0.0f;   // amdnr_get_motion: the last recorded frame's
     // amdnr_hud.comp
     int hud_by = 0;   // 1 what stands still while the picture moves, 2 lettering (amdnr_text.comp), 3 both
-    bool hud = false, hu_fresh = true; uint32_t hu_odd = 0;
+    bool hud = false, hu_fresh = true, hu_began = true; uint32_t hu_odd = 0;
     VkDescriptorSetLayout hu_layout = VK_NULL_HANDLE;
     VkPipelineLayout hu_pipe_layout = VK_NULL_HANDLE;
-    VkPipeline hu_pipe[9] = {};   // amdnr_hud.comp, then amdnr_text.comp, then the first of them with the game's motion
+    VkPipeline hu_pipe[10] = {};   // amdnr_hud.comp, then amdnr_text.comp, then the first of them with the game's motion, and the second that only marks
+    VkPipelineLayout mk_pipe_layout = VK_NULL_HANDLE;   // hdr_layout, and hu_set for the marks
+    AmdnrFinish finish{}; bool marks = false;   // marks: this frame the HUD is looked for only to leave it alone (no hud)
     VkDescriptorPool hu_pool = VK_NULL_HANDLE;
     VkDescriptorSet hu_set = VK_NULL_HANDLE, hu_guided[32] = {};   // hu_guided: with the game's motion, another image in every frame
     // amdnr_sharpen.comp
@@ -445,7 +450,7 @@ struct AmdnrContext_T {
     void need_hud(bool images) {
         const VkDevice v = dev.device;
         constexpr VkDescriptorType kType[5] = {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE};
-        if (!hu_pipe[8]) {
+        if (!hdr_pipe[5]) {
             VkDescriptorSetLayoutBinding b[6]{}; b[5] = {5, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
             for (uint32_t i = 0; i < 5; ++i) b[i] = {i, kType[i], 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
             VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO}; li.bindingCount = 6; li.pBindings = b;
@@ -460,9 +465,9 @@ struct AmdnrContext_T {
             VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO}; ai.descriptorPool = hu_pool; ai.descriptorSetCount = 1; ai.pSetLayouts = &hu_layout;
             if (!hu_set) vk_check(vkAllocateDescriptorSets(v, &ai, &hu_set), "vkAllocateDescriptorSets");
             if (config.game_data) for (VkDescriptorSet& set : hu_guided) if (!set) vk_check(vkAllocateDescriptorSets(v, &ai, &set), "vkAllocateDescriptorSets");
-            const struct { const uint32_t* code; size_t size; } code[9] = {{amdnr_hud0_spv, sizeof amdnr_hud0_spv}, {amdnr_hud1_spv, sizeof amdnr_hud1_spv}, {amdnr_hud2_spv, sizeof amdnr_hud2_spv},
-                {amdnr_text0_spv, sizeof amdnr_text0_spv}, {amdnr_text1_spv, sizeof amdnr_text1_spv}, {amdnr_text2_spv, sizeof amdnr_text2_spv}, {amdnr_text3_spv, sizeof amdnr_text3_spv}, {amdnr_text4_spv, sizeof amdnr_text4_spv}, {amdnr_hud_guide_spv, sizeof amdnr_hud_guide_spv}};
-            for (uint32_t i = 0; i < 9; ++i) {
+            const struct { const uint32_t* code; size_t size; } code[10] = {{amdnr_hud0_spv, sizeof amdnr_hud0_spv}, {amdnr_hud1_spv, sizeof amdnr_hud1_spv}, {amdnr_hud2_spv, sizeof amdnr_hud2_spv},
+                {amdnr_text0_spv, sizeof amdnr_text0_spv}, {amdnr_text1_spv, sizeof amdnr_text1_spv}, {amdnr_text2_spv, sizeof amdnr_text2_spv}, {amdnr_text3_spv, sizeof amdnr_text3_spv}, {amdnr_text4_spv, sizeof amdnr_text4_spv}, {amdnr_hud_guide_spv, sizeof amdnr_hud_guide_spv}, {amdnr_hud_marks_spv, sizeof amdnr_hud_marks_spv}};
+            for (uint32_t i = 0; i < 10; ++i) {
                 if (hu_pipe[i]) continue;
                 VkShaderModuleCreateInfo mi{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
                 mi.codeSize = code[i].size; mi.pCode = code[i].code;
@@ -473,13 +478,18 @@ struct AmdnrContext_T {
                 const VkResult r = vkCreateComputePipelines(v, VK_NULL_HANDLE, 1, &ci, nullptr, &hu_pipe[i]);
                 vkDestroyShaderModule(v, module, nullptr); vk_check(r, "vkCreateComputePipelines (HUD)");
             }
+            const VkDescriptorSetLayout both[2] = {hdr_layout, hu_layout}; const VkPushConstantRange whole_block{VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(w2::Constants)};
+            pi.setLayoutCount = 2; pi.pSetLayouts = both; pi.pPushConstantRanges = &whole_block;
+            if (!mk_pipe_layout) vk_check(vkCreatePipelineLayout(v, &pi, nullptr, &mk_pipe_layout), "vkCreatePipelineLayout");
+            if (!hdr_pipe[4]) hdr_pipe[4] = compute_pipe(amdnr_hdr4_spv, sizeof amdnr_hdr4_spv, mk_pipe_layout);
+            hdr_pipe[5] = compute_pipe(amdnr_hdr5_spv, sizeof amdnr_hdr5_spv, mk_pipe_layout);
         }
         if (!images || hu_views[1]) return;
         if (!hu_was.image) hu_was = make_image(W, H, VK_FORMAT_R32_UINT, VK_IMAGE_USAGE_STORAGE_BIT);
         if (!hu_kept.image) hu_kept = make_image(W, H, kF16, VK_IMAGE_USAGE_STORAGE_BIT);
         if (!hu_tiles) {
             VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-            bi.size = VkDeviceSize((W + 15) / 16) * ((H + 15) / 16) * (24 + 44) + 16 + 32768 * 4; bi.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+            bi.size = VkDeviceSize((W + 15) / 16) * ((H + 15) / 16) * (24 + 44 + 4) + 16 + 32768 * 4; bi.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
             vk_check(vkCreateBuffer(v, &bi, nullptr, &hu_tiles), "vkCreateBuffer");
         }
         if (!hu_memory) {
@@ -504,10 +514,10 @@ struct AmdnrContext_T {
         vkUpdateDescriptorSets(v, 5, wr, 0, nullptr);
         hu_fresh = true;
     }
-    // Pass 0 with `frame` as the game drew it, pass 1 once the network's change is on it; `frame` in GENERAL
+    // Pass 0 with `frame` as the game drew it, pass 1 once the network's change is on it, or pass 2 after pass 0: only marks where it is; `frame` in GENERAL
     void hud_pass(VkCommandBuffer cmd, uint32_t pass, bool linear) {
         if (!pass) {
-            hu_odd ^= 1;
+            hu_odd ^= 1; hu_began = hu_fresh;
             for (VkImage im : {hu_was.image, hu_kept.image}) {
             const VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, nullptr, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT, hu_fresh ? VK_IMAGE_LAYOUT_UNDEFINED : VK_IMAGE_LAYOUT_GENERAL,
                                          VK_IMAGE_LAYOUT_GENERAL, VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, im, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
@@ -516,8 +526,9 @@ struct AmdnrContext_T {
         }
         const VkMemoryBarrier b{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT};
         vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &b, 0, nullptr, 0, nullptr);
-        const bool led = !pass && follow > 0.5f && (hud_by & 1) && hu_guided[0];   // the game's motion is there to tell the HUD by
-        const struct { uint32_t w, h, odd, fresh, linear; float zero, x, y; } k{W, H, hu_odd, hu_fresh ? 1u : 0u, linear ? 1u : 0u, led ? game.motion_zero : 0.0f, led ? game.motion_x * float(W) : 0.0f, led ? game.motion_y * float(H) : 0.0f};
+        const int by = marks ? 3 : hud_by;
+        const bool led = !pass && follow > 0.5f && (by & 1) && hu_guided[0];   // the game's motion is there to tell the HUD by
+        const struct { uint32_t w, h, odd, fresh, linear; float zero, x, y; } k{W, H, hu_odd, (pass == 2 ? hu_began : hu_fresh) ? 1u : 0u, linear ? 1u : 0u, led ? game.motion_zero : 0.0f, led ? game.motion_x * float(W) : 0.0f, led ? game.motion_y * float(H) : 0.0f};
         VkDescriptorSet with = hu_set;
         if (straight) with = pass ? straight->hud : with_view(hu_set, straight->hud, {2, 3, 4}, hdr_sampler, 0, 1);   // one set for both passes
         if (led) {
@@ -532,11 +543,12 @@ struct AmdnrContext_T {
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, hu_pipe[pipe]);
             vkCmdDispatch(cmd, per_tile ? (tw + 7) / 8 : tw, per_tile ? (th + 7) / 8 : th, 1);
         };
-        const bool still = (hud_by & 1) != 0, text = (hud_by & 2) != 0;
+        const bool still = (by & 1) != 0, text = (by & 2) != 0;
         if (!pass) {
             if (still) { go(2, true); settle(cmd); go(led ? 8 : 0, false); }
             if (text) { if (still) settle(cmd); go(3, false); settle(cmd); go(7, true); settle(cmd); go(4, true); settle(cmd); go(5, false); }
-        } else {
+        } else if (pass == 2) { go(9, false); settle(cmd); }
+        else {
             if (still) go(1, false);
             if (text) { if (still) settle(cmd); go(6, false); }
         }
@@ -981,7 +993,7 @@ struct AmdnrContext_T {
             VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO}; ai.descriptorPool = sg_pool; ai.descriptorSetCount = 1; ai.pSetLayouts = &l;
             if (!set) vk_check(vkAllocateDescriptorSets(v, &ai, &set), "vkAllocateDescriptorSets");
         };
-        for (Straight& x : sg) { get(x.hdr[0], hdr_layout); get(x.hdr[1], hdr_layout); get(x.down, fo_layout); if (hud) get(x.hud, hu_layout); }
+        for (Straight& x : sg) { get(x.hdr[0], hdr_layout); get(x.hdr[1], hdr_layout); get(x.down, fo_layout); if (hud || marks) get(x.hud, hu_layout); }
     }
     // `to`: `from`'s bindings `same`, and the game's image at `sampled` and (below 32) `stored`
     VkDescriptorSet with_view(VkDescriptorSet from, VkDescriptorSet to, std::initializer_list<uint32_t> same, VkSampler sampler, uint32_t sampled, uint32_t stored) {
@@ -995,12 +1007,13 @@ struct AmdnrContext_T {
     }
     void hdr_pass(VkCommandBuffer cmd, uint32_t pass, const w2::Constants& k, uint32_t set = 0) {
         VkDescriptorSet with = hdr_set[set];
-        if (straight && pass == 3) with = with_view(with, straight->hdr[1], {0, 1, 6, 7, 8, 9}, hdr_sampler, 2, 4);
+        if (straight && (pass == 3 || pass == 5)) with = with_view(with, straight->hdr[1], {0, 1, 6, 7, 8, 9}, hdr_sampler, 2, 4);
         else if (straight && pass != 1) with = with_view(with, straight->hdr[pass ? 1 : 0], {0, 1, 6, 7, 8}, hdr_sampler, 2, 4);
         const uint32_t x = pass == 1 ? w : W, y = pass == 1 ? h : H;
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, hdr_pipe[pass]);
-        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, hdr_pipe_layout, 0, 1, &with, 0, nullptr);
-        vkCmdPushConstants(cmd, hdr_pipe_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof k, &k);
+        const VkPipelineLayout layout = pass > 3 ? mk_pipe_layout : hdr_pipe_layout; const VkDescriptorSet sets[2] = {with, hu_set};
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, pass > 3 ? 2 : 1, sets, 0, nullptr);
+        vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof k, &k);
         vkCmdDispatch(cmd, (x + 7) / 8, (y + 7) / 8, 1);
     }
     void release() {   // everything but the context itself
@@ -1015,6 +1028,7 @@ struct AmdnrContext_T {
         for (VkPipeline v : hu_pipe) if (v) vkDestroyPipeline(dev.device, v, nullptr);
         if (hu_pool) vkDestroyDescriptorPool(dev.device, hu_pool, nullptr);
         if (sg_pool) vkDestroyDescriptorPool(dev.device, sg_pool, nullptr);
+        if (mk_pipe_layout) vkDestroyPipelineLayout(dev.device, mk_pipe_layout, nullptr);
         if (hu_pipe_layout) vkDestroyPipelineLayout(dev.device, hu_pipe_layout, nullptr);
         if (hu_layout) vkDestroyDescriptorSetLayout(dev.device, hu_layout, nullptr);
         if (sh_pipe) vkDestroyPipeline(dev.device, sh_pipe, nullptr);
@@ -1296,7 +1310,7 @@ AMDNR_API AmdnrResult amdnr_set_look(AmdnrContext ctx, const AmdnrLook* k) {
 
 AMDNR_API AmdnrResult amdnr_set_hud(AmdnrContext ctx, int keep) {
     if (!ctx) return AMDNR_ERROR_INVALID_ARGUMENT;
-    if (!(keep & 3) || (keep & 3) != ctx->hud_by) ctx->hu_fresh = true;   // what it knew is of another time
+    if ((keep & 3) != ctx->hud_by) ctx->hu_fresh = true;   // what it knew is of another time
     ctx->hud_by = keep & 3; ctx->hud = ctx->hud_by != 0;
     return AMDNR_OK;
 }
@@ -1304,6 +1318,12 @@ AMDNR_API AmdnrResult amdnr_set_hud(AmdnrContext ctx, int keep) {
 AMDNR_API AmdnrResult amdnr_set_sharpen(AmdnrContext ctx, float amount) {
     if (!ctx || !(amount >= 0.0f && amount <= 1.0f)) return AMDNR_ERROR_INVALID_ARGUMENT;
     ctx->sharpen = amount;
+    return AMDNR_OK;
+}
+
+AMDNR_API AmdnrResult amdnr_set_finish(AmdnrContext ctx, const AmdnrFinish* k) {
+    if (!ctx || !k || !(k->grain >= 0.0f && k->grain <= 1.0f) || k->keep_lights > 1) return AMDNR_ERROR_INVALID_ARGUMENT;
+    ctx->finish = *k;
     return AMDNR_OK;
 }
 
@@ -1554,7 +1574,9 @@ AMDNR_API AmdnrResult amdnr_record_dispatch(AmdnrContext ctx, VkCommandBuffer cm
         const bool steady = c.controls.steady > 0.0f;
         const uint32_t spread = c.controls.spread;
         const bool sharp = c.sharpen > 0.0f;   // only what the network adds
-        const bool track = spread > 1 || steady || sharp;   // the edit follows the picture's motion (amdnr_reuse.comp)
+        static const char* const lights_env = amdnr::own_env("KEEP_LIGHTS");   // either way over the setting
+        const bool lights = lights_env && *lights_env ? *lights_env == '1' : c.finish.keep_lights != 0; const float grain = c.finish.grain;
+        const bool track = spread > 1 || steady || sharp || (!hdr && (lights || grain > 0.0f));   // the edit follows the picture's motion (amdnr_reuse.comp)
         const bool compose = c.reduced() || hdr || c.controls.strength < 1.0f || c.look.colour < 1.0f || track || c.foveated() || c.inner || c.hud;
         // Straight on the game's image where its pixels are what `frame` would hold: neither copied in nor out
         static const bool one_tap = amdnr::own_env("ONE_TAP") != nullptr;   // for measuring
@@ -1567,11 +1589,13 @@ AMDNR_API AmdnrResult amdnr_record_dispatch(AmdnrContext ctx, VkCommandBuffer cm
         if (c.config.game_data) c.need_guide();
         c.guard = c.game.depth ? c.game.edge_guard : 0.0f; c.follow = c.game.motion ? c.game.game_motion : 0.0f; c.sky_less = c.game.depth ? c.game.sky_less : 0.0f; c.far_less = c.game.depth ? c.game.far_less : 0.0f; c.near_more = c.game.depth ? c.game.near_more : 0.0f;
         c.guiding = track && (c.guard > 0.0f || c.follow > 0.0f || c.sky_less > 0.0f || c.far_less > 0.0f || c.near_more > 0.0f);
+        c.marks = !c.hud && (track || hdr) && c.half == 0 && (grain > 0.0f || (c.guiding && c.near_more > 0.0f)); const bool finds = c.hud || c.marks;
+        if (!finds) c.hu_fresh = true;   // what it knew is of another time
         collect(c);
         if (steady) c.need_steady();
         if (compose) c.need_network_images();
-        if (hdr || c.hud || sharp) c.need_hdr();
-        if (c.hud) c.need_hud(true);
+        if (hdr || finds || sharp) c.need_hdr();
+        if (finds || grain > 0.0f) c.need_hud(true);
         if (sharp) c.need_sharpen(true);
         struct Leave { AmdnrContext_T& c; ~Leave() { c.straight = nullptr; } } leave{c};
         if (straight) { c.need_straight(); c.straight = &c.sg[c.recorded % AmdnrContext_T::kStraight]; c.sg_view = f->view; }
@@ -1639,14 +1663,14 @@ AMDNR_API AmdnrResult amdnr_record_dispatch(AmdnrContext ctx, VkCommandBuffer cm
             w2::Constants constants = w2::resolve_constants(s, w2::Constants{}, !hdr, c.W, c.H, float(c.w) / float(c.W));
             if (hdr || track) constants.padding[3] = pq ? 1u : hdr ? 0u : 2u;   // amdnr_hdr.comp
             if (hdr && c.look.style == AMDNR_STYLE_NATURAL && c.runtime->style_grade_active()) for (const AmdnrContext_T* p = &c; p; p = p->inner) ++constants.padding[2];   // the passes that were graded
-            static const bool lights = amdnr::own_env("KEEP_LIGHTS") && *amdnr::own_env("KEEP_LIGHTS") == '1';   // a trial (docs/GATES.md, highlights)
             if (lights && (hdr || track)) constants.colour_limit |= 2u;   // upstream's own stage knows no second bit
-            static const float grain = AmdnrContext_T::env_float("GRAIN", 0.0f);   // a trial, 0 .. 1 (docs/GATES.md, grain)
-            constants.compare_zoom = hdr || track ? std::clamp(grain, 0.0f, 1.0f) : constants.compare_zoom; if (hdr || track) constants.compare_swap = uint32_t(c.tick);
+            if (c.marks || grain > 0.0f) { constants.compare_zoom = grain; constants.compare_swap = uint32_t(c.recorded); }   // upstream's own default is not 0
+            if (c.marks) constants.residual_history_valid = 1;
+            const uint32_t over = c.marks || grain > 0.0f ? 2 : 0;   // amdnr_hdr.comp's passes 4 and 5 for 2 and 3
             if (track) constants.model_work_scale = std::min(constants.model_work_scale, 0.999f);   // PASS 2 takes its edits, at 100 % too
-            if (c.hud && half != 2) {
+            if (finds && half != 2) {
                 barrier(cmd, frame.image, in(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL), VK_IMAGE_LAYOUT_GENERAL, kXfer, VK_ACCESS_TRANSFER_WRITE_BIT, cs, srw);
-                c.hud_pass(cmd, 0, hdr && !pq);
+                c.hud_pass(cmd, 0, hdr && !pq); if (c.marks) c.hud_pass(cmd, 2, hdr && !pq);
                 barrier(cmd, frame.image, VK_IMAGE_LAYOUT_GENERAL, in(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL), cs, srw, kXfer, VK_ACCESS_TRANSFER_WRITE_BIT);
             }
             if (half != 2) {
@@ -1688,7 +1712,7 @@ AMDNR_API AmdnrResult amdnr_record_dispatch(AmdnrContext ctx, VkCommandBuffer cm
                 if (sharp) c.sharpen_pass(cmd, c.flip ? 1 : 0);
                 const bool less = c.guiding && (c.sky_less > 0.0f || c.far_less > 0.0f || c.near_more > 0.0f);
                 if (less) { constants.guide_width = uint32_t(c.tick % AmdnrContext_T::kLayers); constants.mv_scale_x = c.sky_less; constants.mv_scale_y = c.far_less; constants.compare_split = c.near_more; std::memcpy(&constants.guide_height, &c.game.far_from, 4); }
-                c.hdr_pass(cmd, less ? 3 : 2, constants, sharp ? 4 : c.flip ? 3 : 0);
+                c.hdr_pass(cmd, (less ? 3 : 2) + over, constants, sharp ? 4 : c.flip ? 3 : 0);
             } else {
             c.answers = 0; c.sp_fresh = true;   // `edit` is this path's own: what the last tracked frame showed is gone
             if (half != 2) {
@@ -1721,7 +1745,7 @@ AMDNR_API AmdnrResult amdnr_record_dispatch(AmdnrContext ctx, VkCommandBuffer cm
                     for (const Image& e : c.edit)
                         barrier(cmd, e.image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL, cs, VK_ACCESS_SHADER_WRITE_BIT, cs, VK_ACCESS_SHADER_READ_BIT);
                 }
-                c.hdr_pass(cmd, 2, constants);
+                c.hdr_pass(cmd, 2 + over, constants);
             } else {
                 barrier(cmd, frame.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL, kXfer,
                         VK_ACCESS_TRANSFER_READ_BIT, cs, srw);

@@ -8,6 +8,7 @@
 //           of them for every pixel of the frame, does not decode and divide them again each time
 //   PASS 2: frame, edit0, edit1 (100 %: proxy, answer) -> frame, in its own encoding
 //   PASS 3: PASS 2 with the game's depth (amdnr_set_game_data): less of the change in the sky and in the distance, more on what is nearest
+//   PASS 4, 5: PASS 2 and 3 with grain, and with the HUD's place (amdnr_hud.comp, MARKS) left out of the grain and of what is nearest
 // A colour outside BT.709 has negative components, which the composition cannot carry; PASS 2 puts them back scaled by
 // the change of luminance, so a pixel the network leaves alone comes back as it was.
 #define WILSJO2_RESOLVE 1
@@ -39,18 +40,25 @@ vec3 linear_of(vec3 v) {
     return cb.Padding[3] == 1u ? to709(pq_decode(v)) : v;
 }
 
-#if PASS == 3
+#if PASS >= 4
+#define MARKS 1
+layout(set = 1, binding = 4, rgba16f) uniform readonly image2D marks;   // a: how much of a HUD is here; cb.ResidualHistoryValid: it is this frame's
+#endif
+#if PASS == 3 || PASS == 5
 #undef PASS
 #define PASS 2
 #define FAR 1
 layout(set = 0, binding = 9) uniform sampler2DArray guide;   // amdnr_guide.comp's, nearest and farthest distance; cb.GuideWidth the layer, MvScaleX/Y how much less in the sky and in the distance, GuideHeight (a float's bits) where that begins; CompareSplit how much more on what is nearest
-float share(uvec2 xy) {   // of the change that stays, smooth between the network's pixels
+float share(uvec2 xy, float more) {   // of the change that stays, smooth between the network's pixels
     const vec2 s = vec2(textureSize(guide, 0).xy), g = (vec2(xy) + 0.5) / vec2(cb.Width, cb.Height) * s - 0.5, f = fract(g); const vec3 at = vec3((floor(g) + 1.0) / s, float(cb.GuideWidth));
     const vec4 w = vec4((1.0 - f.x) * f.y, f.x * f.y, f.x * (1.0 - f.y), (1.0 - f.x) * (1.0 - f.y)), from = vec4(uintBitsToFloat(cb.GuideHeight));   // as textureGather has them
     float left = 0.0;
-    for (int i = 0; i < 2; ++i) { const vec4 z = i == 0 ? textureGather(guide, at, 0) : textureGather(guide, at, 1), sky = step(vec4(23.0), z); left += 0.5 * dot(w, 1.0 - cb.MvScaleX * sky - cb.MvScaleY * (1.0 - sky) * smoothstep(from, from + 3.5, z) + cb.CompareSplit * (1.0 - smoothstep(from - 2.5, from - 1.0, z))); }
+    for (int i = 0; i < 2; ++i) { const vec4 z = i == 0 ? textureGather(guide, at, 0) : textureGather(guide, at, 1), sky = step(vec4(23.0), z); left += 0.5 * dot(w, 1.0 - cb.MvScaleX * sky - cb.MvScaleY * (1.0 - sky) * smoothstep(from, from + 3.5, z) + more * (1.0 - smoothstep(from - 2.5, from - 1.0, z))); }
     return left;
 }
+#elif PASS == 4
+#undef PASS
+#define PASS 2
 #endif
 #if PASS == 2
 #include "nr_style_grade.glsl"
@@ -112,8 +120,13 @@ void main() {
     if (cb.ModelWorkScale < 1.0) { P = full_proxy(O); M = cube_scale(P, lit(uvec2(p), P)); }
     else { P = model_value(texelFetch(t0, p, 0).rgb); M = model_value(texelFetch(t1, p, 0).rgb); }
     if (cb.Padding[2] != 0u) M = ungrade(M, P);
+#ifdef MARKS
+    const float scene = cb.ResidualHistoryValid != 0u ? 1.0 - clamp(imageLoad(marks, p).a, 0.0, 1.0) : 1.0;
+#else
+    const float scene = 1.0;
+#endif
 #ifdef FAR
-    M = max(mix(P, M, share(uvec2(p))), vec3(0.0));
+    M = max(mix(P, M, share(uvec2(p), cb.CompareSplit * scene)), min(M, vec3(0.0)));   // a strong colour of the network's own, below 0 in BT.709, stays where its whole change stays
 #endif
     const float YP = luma(P);
     if ((cb.ColourLimit & 1u) != 0u) {
@@ -135,14 +148,16 @@ void main() {
     const vec3 R = max(U * N, vec3(0.0));
     const float y0 = dot(K, kLuma), y1 = dot(R, kLuma);
     vec3 o = R + (L - K) * (y0 > 1e-5 ? clamp(y1 / y0, 0.0, 4.0) : 1.0);
-    if (cb.CompareZoom > 0.0) {   // grain, a trial (docs/GATES.md): on the signal, where and as far as the network changed it, new each frame (CompareSwap)
+#ifdef MARKS
+    if (cb.CompareZoom > 0.0) {   // grain: on the signal, where and as far as the network changed it, new each frame (CompareSwap)
         const uint as = cb.Padding[3]; const vec3 a = as > 0u ? S.rgb : pq_encode(max(to2020(L), vec3(0.0))), b0 = as == 2u ? clamp(o, 0.0, 1.0) : pq_encode(max(to2020(o), vec3(0.0)));   // scRGB: in PQ as well
-        const vec3 d = abs(b0 - a); const float much = min(0.5 * max(d.r, max(d.g, d.b)), 0.03) * cb.CompareZoom * smoothstep(0.0, 0.1, dot(a, kLuma));   // none in black
+        const vec3 d = abs(b0 - a); const float much = min(0.5 * max(d.r, max(d.g, d.b)), 0.03) * cb.CompareZoom * scene * smoothstep(0.0, 0.1, dot(a, kLuma));   // none in black
         uvec3 h = uvec3(p, cb.CompareSwap) * 1664525u + 1013904223u; h.x += h.y * h.z; h.y += h.z * h.x; h.z += h.x * h.y; h ^= h >> 16; h.x += h.y * h.z; h.y += h.z * h.x; h.z += h.x * h.y;   // pcg3d
         const float grain = (dot(vec3(h >> 8), vec3(1.0 / 16777216.0)) - 1.5) * 2.0;   // near a bell curve, spread 1
         const vec3 e = max(b0 + much * grain, vec3(0.0)); if (as > 0u) o = e; else if (much > 0.0) o = to709(pq_decode(e));
         imageStore(u0, p, vec4(bad(o) ? S.rgb : o, S.a)); return;
     }
+#endif
     if (cb.Padding[3] == 1u) o = pq_encode(max(to2020(o), vec3(0.0)));
     imageStore(u0, p, vec4(bad(o) ? S.rgb : o, S.a));
 #endif
