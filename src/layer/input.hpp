@@ -1,5 +1,6 @@
 // Keys and pointer of the game's own window: a second keyboard and pointer on its Wayland connection, or its own xcb
-// connection polled once a frame; and every game pad (pads.hpp). Key codes are evdev's on both (X11's minus 8). Nothing is taken from the game.
+// connection polled once a frame; and every game pad (pads.hpp). Key codes are evdev's on both (X11's minus 8). While the menu
+// is open what goes to it is kept from the game, where that can be done (hold()).
 #pragma once
 #include <string>
 #include <strings.h>
@@ -26,6 +27,10 @@ public:
     void attach_x11(VkSurfaceKHR s, uint32_t window);
     void detach(VkSurfaceKHR s);
     void poll(VkSurfaceKHR s, InputFrame& out, bool select_alone = false);   // select_alone: Settings::pad_open
+    // The menu is open: pads, and under X11 keyboard and pointer, go to us alone. To be said for every frame; given back when the window loses
+    // the keyboard, a second after the last frame, and by the system when the game dies. EVERLIT_INPUT_GRAB=0: never.
+    // Not under Wayland: we share the game's connection, and nothing there keeps an event from it.
+    void hold(VkSurfaceKHR s, bool open);
 };
 Input& input();
 // The fastest display's refresh rate in Hz, 0: unknown. Asks the desktop: not for every frame.

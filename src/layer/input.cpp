@@ -5,14 +5,22 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <algorithm>
+#include <chrono>
+#include <csignal>
+#include <condition_variable>
+#include <dlfcn.h>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <poll.h>
+#include <thread>
 #include <unistd.h>
 #include <linux/input-event-codes.h>
 #include <wayland-client.h>
 #include <xcb/xcb.h>
+#include <xcb/xcbext.h>
+#include <xcb/xinput.h>
 #include "relative-pointer-client.h"
 #include "color-management-client.h"
 
@@ -42,6 +50,8 @@ const Key kKeys[] = {
 struct Source {
     virtual ~Source() = default;
     virtual void poll(InputFrame& out) = 0;
+    virtual void hold(bool) {}      // keyboard and pointer to us alone, or back; asked again every frame
+    virtual void let_go() {}        // back at once
 };
 
 struct Wayland : Source {
@@ -124,11 +134,113 @@ struct Wayland : Source {
 template <class T> struct Free { void operator()(T* p) const { std::free(p); } };
 template <class T> using Reply = std::unique_ptr<T, Free<T>>;
 
+// Loaded when it is first needed: without it the keyboard and pointer are shared, as before
+struct XInput {
+#define X(n) decltype(&xcb_input_xi_##n) n = nullptr;
+    X(query_version) X(query_version_reply) X(query_device) X(query_device_reply) X(query_device_infos_iterator) X(device_info_next) X(device_info_classes_iterator) X(grab_device) X(grab_device_reply) X(ungrab_device)
+#undef X
+    decltype(&xcb_input_device_class_next) class_next = nullptr; xcb_extension_t* id = nullptr;
+    bool ok = false;
+    XInput() {
+        void* l = dlopen("libxcb-xinput.so.0", RTLD_NOW | RTLD_LOCAL); if (!l) return;
+        ok = true;
+#define X(n) ok &= (n = reinterpret_cast<decltype(n)>(dlsym(l, "xcb_input_xi_" #n))) != nullptr;
+        X(query_version) X(query_version_reply) X(query_device) X(query_device_reply) X(query_device_infos_iterator) X(device_info_next) X(device_info_classes_iterator) X(grab_device) X(grab_device_reply) X(ungrab_device)
+#undef X
+        ok &= (class_next = reinterpret_cast<decltype(class_next)>(dlsym(l, "xcb_input_device_class_next"))) != nullptr && (id = static_cast<xcb_extension_t*>(dlsym(l, "xcb_input_id")));
+    }
+};
+const XInput& xi() { static const XInput x; return x; }
+
 struct X11 : Source {
     xcb_connection_t* c; xcb_window_t window; std::vector<xcb_window_t> family; uint32_t age = 0;
     uint8_t old[32] = {}; bool have = false, moved = false; int px = 0, py = 0;
     explicit X11(xcb_window_t w) : c(xcb_connect(nullptr, nullptr)), window(w) {}
     ~X11() override { xcb_disconnect(c); }
+    // The devices themselves are taken, not the pointer and keyboard they work: those send raw motion to everyone all the same, and a game
+    // looking round with the mouse holds them. A device that is taken moves nothing else, and the game keeps the focus (docs/GATES.md).
+    // Only while nothing on it is down: the game would never hear of it being let go.
+    using Clock = std::chrono::steady_clock;
+    std::vector<uint16_t> keyboards, pointers; bool have_keys = false, have_pointer = false, absolute = false; uint8_t opcode = 0; int asked = 0;   // asked: 0 not yet, 1 XInput 2 is there, -1 not
+    xcb_window_t root = 0; std::map<int, bool> ours; float ax = 0, ay = 0; bool placed = false, down1 = false; Clock::time_point closing{}, away{};
+    bool can() {
+        if (asked) return asked > 0;
+        asked = -1; if (!xi().ok) return false;
+        const auto* e = xcb_get_extension_data(c, xi().id); if (!e || !e->present) return false;
+        Reply<xcb_input_xi_query_version_reply_t> v(xi().query_version_reply(c, xi().query_version(c, 2, 2), nullptr)); if (!v || v->major_version < 2) return false;
+        opcode = e->major_opcode; root = xcb_setup_roots_iterator(xcb_get_setup(c)).data->root; asked = 1; return true;
+    }
+    void find() {
+        keyboards.clear(); pointers.clear(); relative.clear(); Reply<xcb_input_xi_query_device_reply_t> r(xi().query_device_reply(c, xi().query_device(c, 0), nullptr)); if (!r) return;
+        for (auto i = xi().query_device_infos_iterator(r.get()); i.rem; xi().device_info_next(&i)) {
+            if (i.data->type == XCB_INPUT_DEVICE_TYPE_SLAVE_KEYBOARD) keyboards.push_back(i.data->deviceid);
+            if (i.data->type == XCB_INPUT_DEVICE_TYPE_SLAVE_POINTER) {
+                pointers.push_back(i.data->deviceid);
+                for (auto k = xi().device_info_classes_iterator(i.data); k.rem; xi().class_next(&k)) if (k.data->type == XCB_INPUT_DEVICE_CLASS_TYPE_VALUATOR) {
+                    const auto* v = reinterpret_cast<const xcb_input_valuator_class_t*>(k.data); if (v->number == 0 && v->mode == XCB_INPUT_VALUATOR_MODE_RELATIVE) relative.push_back(i.data->deviceid); }
+            }
+        }
+    }
+    void give(const std::vector<uint16_t>& all, bool& have) { if (have) for (const uint16_t d : all) xi().ungrab_device(c, XCB_CURRENT_TIME, d); have = false; }
+    void get(const std::vector<uint16_t>& all, bool& have, uint32_t mask) {
+        std::vector<xcb_input_xi_grab_device_cookie_t> k; have = true;
+        for (const uint16_t d : all) k.push_back(xi().grab_device(c, root, XCB_CURRENT_TIME, XCB_NONE, d, XCB_INPUT_GRAB_MODE_22_ASYNC, XCB_INPUT_GRAB_MODE_22_ASYNC, 0, 1, &mask));
+        for (const auto& x : k) std::free(xi().grab_device_reply(c, x, nullptr));   // refused: someone else's, and then the game has it no more than we
+    }
+    static bool any(const xcb_query_keymap_reply_t& k) { for (uint8_t b : k.keys) if (b) return true; return false; }
+    void let_go() override { give(keyboards, have_keys); give(pointers, have_pointer); ours.clear(); have = moved = placed = down1 = false; closing = {}; xcb_flush(c); }
+    void hold(bool on) override {
+        if (xcb_connection_has_error(c)) return;
+        if (!on) {
+            if (!have_keys && !have_pointer) return;
+            // What closed the menu is let go first, or its next repeat would be the game's; not waited for long
+            const auto now = Clock::now(); if (closing == Clock::time_point{}) closing = now;
+            bool down = down1; for (const auto& [k, d] : ours) down |= d;
+            if (!down || now - closing > std::chrono::milliseconds(500)) let_go();
+            return;
+        }
+        closing = {};
+        if ((have_keys && have_pointer) || Clock::now() < away || !can()) return;
+        if (!have_keys && !have_pointer) find();
+        const auto kc = xcb_query_keymap(c); const auto pc = xcb_query_pointer(c, root);
+        Reply<xcb_query_keymap_reply_t> k(xcb_query_keymap_reply(c, kc, nullptr)); Reply<xcb_query_pointer_reply_t> p(xcb_query_pointer_reply(c, pc, nullptr));
+        if (!have_keys && k && !any(*k)) {
+            get(keyboards, have_keys, XCB_INPUT_XI_EVENT_MASK_KEY_PRESS | XCB_INPUT_XI_EVENT_MASK_KEY_RELEASE);
+            k.reset(xcb_query_keymap_reply(c, xcb_query_keymap(c), nullptr)); if (!k || any(*k)) give(keyboards, have_keys);   // pressed just then
+        }
+        constexpr uint32_t kButtons = XCB_BUTTON_MASK_1 | XCB_BUTTON_MASK_2 | XCB_BUTTON_MASK_3 | XCB_BUTTON_MASK_4 | XCB_BUTTON_MASK_5;
+        if (!have_pointer && p && !(p->mask & kButtons)) {
+            get(pointers, have_pointer, XCB_INPUT_XI_EVENT_MASK_BUTTON_PRESS | XCB_INPUT_XI_EVENT_MASK_BUTTON_RELEASE | XCB_INPUT_XI_EVENT_MASK_MOTION | XCB_INPUT_XI_EVENT_MASK_RAW_MOTION);
+            p.reset(xcb_query_pointer_reply(c, xcb_query_pointer(c, root), nullptr)); if (!p || (p->mask & kButtons)) give(pointers, have_pointer);
+        }
+        xcb_flush(c);
+    }
+    void taken(const xcb_ge_generic_event_t* g, InputFrame& out) {   // an event of a device that is ours
+        if (g->extension != opcode) return;
+        const auto* e = reinterpret_cast<const xcb_input_button_press_event_t*>(g);   // keys, buttons and motion are all laid out so
+        switch (g->event_type) {
+        case XCB_INPUT_KEY_PRESS: case XCB_INPUT_KEY_RELEASE: {
+            const int code = int(e->detail) - 8; const bool on = g->event_type == XCB_INPUT_KEY_PRESS;
+            if (on && (e->flags & XCB_INPUT_KEY_EVENT_FLAGS_KEY_REPEAT)) return;
+            // The desktop's own keys: with the devices ours an X11 window manager could not hear them. Back, and the next press is its
+            if (on && (code == KEY_LEFTMETA || code == KEY_RIGHTMETA || (code == KEY_TAB && (ours[KEY_LEFTALT] || ours[KEY_RIGHTALT])))) { let_go(); away = Clock::now() + std::chrono::seconds(2); return; }
+            if (ours[code] != on) { ours[code] = on; out.keys.push_back({code, on}); }
+            return; }
+        case XCB_INPUT_BUTTON_PRESS: if (e->detail == 1) down1 = true; else if (e->detail == 4) out.wheel += 1; else if (e->detail == 5) out.wheel -= 1; return;
+        case XCB_INPUT_BUTTON_RELEASE: if (e->detail == 1) down1 = false; return;
+        case XCB_INPUT_MOTION: {
+            const float x = float(e->root_x) / 65536, y = float(e->root_y) / 65536;
+            if (placed && !raw) { out.dx += x - ax; out.dy += y - ay; }
+            ax = x; ay = y; placed = true; raw = false; return; }
+        case XCB_INPUT_RAW_MOTION: {   // a mouse says how far, a pointer placed by the desktop says where: only the first is a move by itself
+            const auto* r = reinterpret_cast<const xcb_input_raw_button_press_event_t*>(g); const auto* m = reinterpret_cast<const uint32_t*>(r + 1); const auto* v = reinterpret_cast<const xcb_input_fp3232_t*>(m + r->valuators_len);
+            raw = false; if (!r->valuators_len || std::find(relative.begin(), relative.end(), r->sourceid) == relative.end()) return;
+            for (int n = 0; n < 2; ++n) if (m[0] >> n & 1) { (n ? out.dy : out.dx) += float(v->integral) + float(v->frac) / 4294967296.0f; ++v; }
+            raw = true; return; }
+        default: return;
+        }
+    }
+    std::vector<uint16_t> relative; bool raw = false;   // those that say how far; the motion that comes next is the same move again
     void refresh() {   // the window and those it sits in: Wine draws into a child of the focused one
         family = {window};
         for (xcb_window_t w = window; family.size() < 12;) {
@@ -144,26 +256,27 @@ struct X11 : Source {
         Reply<xcb_query_keymap_reply_t> k(xcb_query_keymap_reply(c, kc, nullptr));
         Reply<xcb_get_input_focus_reply_t> f(xcb_get_input_focus_reply(c, fc, nullptr));
         Reply<xcb_query_pointer_reply_t> p(xcb_query_pointer_reply(c, pc, nullptr));
-        while (xcb_generic_event_t* e = xcb_poll_for_event(c)) std::free(e);
+        while (xcb_generic_event_t* e = xcb_poll_for_event(c)) { if ((e->response_type & 0x7f) == XCB_GE_GENERIC) taken(reinterpret_cast<const xcb_ge_generic_event_t*>(e), out); std::free(e); }
         bool focus = false;
         if (f) for (xcb_window_t w : family) focus |= w == f->focus;
         out.focus = focus;
-        if (!focus || !k) { have = moved = false; return; }
-        if (have) for (int i = 8; i < 256; ++i) {
+        if (!focus || !k) { if (have_keys || have_pointer) let_go(); have = moved = false; return; }
+        if (have_keys) have = false; else if (have) for (int i = 8; i < 256; ++i) {
             const bool now = k->keys[i / 8] >> (i % 8) & 1, was = old[i / 8] >> (i % 8) & 1;
             if (now != was) out.keys.push_back({i - 8, now});
         }
-        std::memcpy(old, k->keys, 32); have = true;
-        if (p) {
+        if (!have_keys) { std::memcpy(old, k->keys, 32); have = true; }
+        if (have_pointer) { moved = false; out.left = down1; } else if (p) {
             if (moved) { out.dx = float(p->win_x - px); out.dy = float(p->win_y - py); }
             px = p->win_x; py = p->win_y; moved = true; out.left = p->mask & XCB_BUTTON_MASK_1;
         }
     }
 };
 
-std::mutex g_lock;
-struct Attached { wl_display* display = nullptr; uint32_t window = 0; std::unique_ptr<Source> source; };
-std::map<VkSurfaceKHR, Attached> g_surfaces;
+// None of these is ever destroyed: a thread waits on them (hold()), and an exiting game would wait for it for good
+std::mutex& g_lock = *new std::mutex;
+struct Attached { wl_display* display = nullptr; uint32_t window = 0; std::unique_ptr<Source> source; bool held = false, focus = true; std::chrono::steady_clock::time_point seen{}; };
+std::map<VkSurfaceKHR, Attached>& g_surfaces = *new std::map<VkSurfaceKHR, Attached>;
 
 // EVERLIT_TEST_KEYS="Insert@30,Down@40,Move:20:10@50,Hold:30@60": presses, the pointer moved, its button held for so many frames, at those frames, for the tests
 void scripted(InputFrame& out) {
@@ -200,11 +313,30 @@ void Input::poll(VkSurfaceKHR s, InputFrame& out, bool select_alone) {
     if (const auto i = g_surfaces.find(s); i != g_surfaces.end()) {
         Attached& a = i->second;
         if (!a.source) { if (a.display) a.source = std::make_unique<Wayland>(a.display); else a.source = std::make_unique<X11>(a.window); }
-        a.source->poll(out);
+        a.source->poll(out); a.focus = out.focus; a.seen = std::chrono::steady_clock::now();
     }
     if (static const bool scripts = own_env("TEST_KEYS") != nullptr; !scripts) pads().take(out.pad, select_alone);   // a test is not to be played along with
     if (!out.focus) std::erase_if(out.pad, [](const auto& e) { return e.second; });   // meant for another window
     scripted(out);
+}
+void Input::hold(VkSurfaceKHR s, bool open) {
+    static const bool allowed = [] { const char* e = own_env("INPUT_GRAB"); return !e || *e != '0'; }();
+    if (!allowed) return;
+    std::lock_guard g(g_lock); const auto i = g_surfaces.find(s); if (i == g_surfaces.end() || !i->second.source) return;
+    Attached& a = i->second; pads().hold(open && a.focus); a.source->hold(open && a.focus); a.held = open;
+    // No frame, no poll: a game that stands still has to be let go of by someone else. The thread sleeps while no menu is open
+    static std::condition_variable& woken = *new std::condition_variable; static bool watched = false;
+    if (open && !watched) {
+        watched = true; sigset_t all, was; sigfillset(&all); pthread_sigmask(SIG_SETMASK, &all, &was);   // signals stay the game's
+        std::thread([] {
+            for (std::unique_lock l(g_lock);;) {
+                bool any = false; const auto now = std::chrono::steady_clock::now();
+                for (auto& [k, x] : g_surfaces) if (x.held && x.source) { if (now - x.seen > std::chrono::seconds(1)) { x.source->let_go(); x.held = false; } else any = true; }
+                if (any) woken.wait_for(l, std::chrono::milliseconds(250)); else woken.wait(l);
+            }
+        }).detach();
+        pthread_sigmask(SIG_SETMASK, &was, nullptr);
+    } else if (open) woken.notify_one();
 }
 // On a connection of its own. Outputs bound on the game's would make the desktop tell the game's windows about them, and a
 // game may not expect an output it did not ask for.

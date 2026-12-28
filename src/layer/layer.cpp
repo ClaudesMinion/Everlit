@@ -659,7 +659,7 @@ bool process(Device& d, Swapchain& s, uint32_t index, VkQueue q, uint32_t family
                 std::copy(levels, levels + 5, i.levels);
             }
             i.spread = shares(d); i.sparse = sparse(d);
-            menu = d.menu.frame(in, i, d.settings, dt); if (d.menu.take_search() && d.probe) d.probe->forget();
+            menu = d.menu.frame(in, i, d.settings, dt); input().hold(s.surface, d.menu.open()); if (d.menu.take_search() && d.probe) d.probe->forget();
         }
     }
     const bool probing = d.probe && s.handle == d.menu_on && d.probe->wants(s.extent);

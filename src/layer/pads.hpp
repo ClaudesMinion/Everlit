@@ -14,6 +14,9 @@ public:
     // What happened since the last call: buttons (the D-pad's and the left stick's directions as BTN_DPAD_*), and kPadOpen once both of
     // Select and Start, or with select_alone Select and nothing else, are held for half a second.
     void take(std::vector<std::pair<int, bool>>& out, bool select_alone);
+    // Takes every pad for this process alone, or gives them back; done by the reader's thread. What is held is let go for whoever else reads
+    // the pad before it is taken, so nothing stays down there. Given back by itself after a second without take(), and by the system if we die.
+    void hold(bool on);
 };
 Pads& pads();
 }  // namespace amdnr
