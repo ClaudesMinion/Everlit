@@ -25,10 +25,11 @@ mkdir -p "$lib" "$data"
 # to a new file, then renamed: a running game keeps the one it has open
 f=libVkLayer_everlit.so; cp -L "$here/build/$f" "$lib/$f.new"; mv "$lib/$f.new" "$lib/$f"
 if grep -q "^build gamefile:" "$here/build/build.ninja"; then   # -DEVERLIT_GAME_FILE=ON: kept here, for the app to place in a game's folder
-  ninja -C "$here/build" gamefile >/dev/null; mkdir -p "$share/everlit/gamefile"; for f in amd_fidelityfx libxess; do cp "$here/build/gamefile/$f.dll" "$share/everlit/gamefile/.new"; mv "$share/everlit/gamefile/.new" "$share/everlit/gamefile/$f.dll"; done
+  ninja -C "$here/build" gamefile >/dev/null; mkdir -p "$share/everlit/gamefile"; for g in amd_fidelityfx libxess; do cp "$here/build/gamefile/$g.dll" "$share/everlit/gamefile/.new"; mv "$share/everlit/gamefile/.new" "$share/everlit/gamefile/$g.dll"; done
 fi
 remove_old
 sed "s|\"library_path\": .*|\"library_path\": \"$lib/$f\",|" "$here/build/layer/everlit_layer.json" > "$manifest"
+grep -qF "\"$lib/libVkLayer_everlit.so\"" "$manifest" || { echo "The layer's manifest came out wrong: $manifest" >&2; exit 1; }
 if [[ $with_app ]]; then
   mkdir -p "$(dirname "$app")" "$(dirname "$entry")" "$(dirname "$icon")"
   cp "$here/build/everlit" "$app.new"; mv "$app.new" "$app"
