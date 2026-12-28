@@ -14,7 +14,7 @@ inline std::string lower(std::string s) { for (char& c : s) c = char(std::tolowe
 inline std::string sum(const fs::path& p) { QFile f(QString::fromStdString(p.string())); QCryptographicHash h(QCryptographicHash::Sha256); return f.open(QIODevice::ReadOnly) && h.addData(&f) ? h.result().toHex().toStdString() : std::string(); }
 
 struct Kind { const char* name; const char* ours; };
-inline constexpr std::array<Kind, 2> kKinds = {{{"amd_fidelityfx_loader_dx12.dll", "amd_fidelityfx.dll"}, {"amd_fidelityfx_dx12.dll", "amd_fidelityfx.dll"}}};   // the first that is there
+inline constexpr std::array<Kind, 3> kKinds = {{{"amd_fidelityfx_loader_dx12.dll", "amd_fidelityfx.dll"}, {"amd_fidelityfx_dx12.dll", "amd_fidelityfx.dll"}, {"libxess.dll", "libxess.dll"}}};   // the first that is there
 inline fs::path source(const Kind& k) { return amdnr::data_dir() / "gamefile" / k.ours; }
 inline fs::path kept_as(const fs::path& p) { return p.parent_path() / (p.stem().string() + ".everlit-original.dll"); }
 

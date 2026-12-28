@@ -85,10 +85,10 @@ struct Said { ID3D12Resource *depth, *motion; float scale[2], jitter[2], near_, 
 struct Turn {   // around the original's call
     int at = -1;
     explicit Turn(const Said* s) {
-        if (!s || g_quiet >= 8 || !s->depth || !s->motion) return;
+        if (!s || g_quiet >= 8 || !s->motion) return;
         AcquireSRWLockExclusive(&g_lock);
         UINT64 im[2] = {}, off[2] = {};
-        if (!known(s->depth) || !known(s->motion) || FAILED(g_interop->GetVulkanResourceInfo(s->depth, &im[0], &off[0])) || FAILED(g_interop->GetVulkanResourceInfo(s->motion, &im[1], &off[1])) || !im[0] || !im[1]) { InterlockedIncrement(&g_quiet); ReleaseSRWLockExclusive(&g_lock); return; }
+        if ((s->depth && !known(s->depth)) || !known(s->motion) || (s->depth && FAILED(g_interop->GetVulkanResourceInfo(s->depth, &im[0], &off[0]))) || FAILED(g_interop->GetVulkanResourceInfo(s->motion, &im[1], &off[1])) || (s->depth && !im[0]) || !im[1]) { InterlockedIncrement(&g_quiet); ReleaseSRWLockExclusive(&g_lock); return; }
         const uint64_t n = g_block->latest + 1; EverlitFileFrame& f = g_block->ring[n % kFileRing];
         f.seq = 0; MemoryBarrier();
         f.depth = im[0]; f.motion = im[1]; memcpy(f.scale, s->scale, 8); memcpy(f.jitter, s->jitter, 8); f.near_ = s->near_; f.far_ = s->far_; f.metres = s->metres; memcpy(f.render, s->render, 8); memcpy(f.shown, s->shown, 8); f.flags = s->flags;

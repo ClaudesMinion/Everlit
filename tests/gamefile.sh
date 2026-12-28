@@ -12,7 +12,8 @@ folder() {   # name, whose file: a game's folder with the tests' own upscaler, a
   local D=$T/$1; mkdir -p "$D/cfg/everlit/games" "$D/man"; cp "$B/gamefile/game.exe" "$P"/lib/wine/vkd3d-proton/x86_64-windows/d3d12{,core}.dll "$P/lib/wine/dxvk/x86_64-windows/dxgi.dll" "$P"/lib/vkd3d/x86_64-windows/*.dll "$D/"; cp "$B/layer/everlit_layer.json" "$D/man/"
   case $2 in own) cp "$B/gamefile/original2.dll" "$D/amd_fidelityfx_loader_dx12.dll";; missing) cp "$B/gamefile/amd_fidelityfx.dll" "$D/amd_fidelityfx_loader_dx12.dll";;
     *) cp "$B/gamefile/amd_fidelityfx.dll" "$D/amd_fidelityfx_loader_dx12.dll"; cp "$B/gamefile/original$2.dll" "$D/amd_fidelityfx_loader_dx12.everlit-original.dll";; esac
-  if [ -n "$EVERLIT_TEST_ORIGINAL" ] && [ "$2" = 2 ]; then cp "$EVERLIT_TEST_ORIGINAL"/amd_fidelityfx_{loader,upscaler}_dx12.dll "$D/"; mv "$D/amd_fidelityfx_loader_dx12.dll" "$D/amd_fidelityfx_loader_dx12.everlit-original.dll"; cp "$B/gamefile/amd_fidelityfx.dll" "$D/amd_fidelityfx_loader_dx12.dll"; fi   # AMD's own, from a game
+  if [ "$2" = own ]; then cp "$B/gamefile/original2.dll" "$D/libxess.dll"; elif [ "$2" != missing ]; then cp "$B/gamefile/libxess.dll" "$D/"; cp "$B/gamefile/original$2.dll" "$D/libxess.everlit-original.dll"; fi
+  if [ -n "$EVERLIT_TEST_ORIGINAL" ] && [ "$2" = 2 ]; then cp "$EVERLIT_TEST_ORIGINAL"/amd_fidelityfx_{loader,upscaler}_dx12.dll "$D/"; mv "$D/amd_fidelityfx_loader_dx12.dll" "$D/amd_fidelityfx_loader_dx12.everlit-original.dll"; cp "$B/gamefile/amd_fidelityfx.dll" "$D/amd_fidelityfx_loader_dx12.dll"; cp "$EVERLIT_TEST_ORIGINAL/libxess.dll" "$D/libxess.everlit-original.dll" 2> /dev/null; fi   # AMD's own, from a game
 }
 run() {   # name, then VAR=value ..., then the game's arguments
   local D=$T/$1; shift; local v=(); while [[ $1 == *=* ]]; do v+=("$1"); shift; done
@@ -28,6 +29,7 @@ if wanted same; then   # the game cannot tell: the same picture to the byte, the
     for d in own ours$v; do run $d --no-window --frames 40 --ahead --turns --out picture; done
     r=0; grep -q '^done' "$T/own/out.txt" && for f in picture calls.txt; do cmp -s "$T/own/$f" "$T/ours$v/$f" || r=1; done || r=1; diff <(grep -v '^ms' "$T/own/out.txt") <(grep -v '^ms' "$T/ours$v/out.txt") > /dev/null || r=1
     say "same, version $v" $r "$(wc -l < "$T/ours$v/calls.txt") calls, $(stat -c %s "$T/ours$v/picture") bytes"; rm -rf "$T/own" "$T/ours$v"; done
+  folder own own; folder oursx 2; for d in own oursx; do run $d --no-window --frames 40 --ahead --turns --xess --out picture; done; r=0; grep -q 'xess create 0 init 0 scale 0 jitter 0 0.25 0.75' "$T/oursx/out.txt" || r=1; for f in picture calls.txt; do cmp -s "$T/own/$f" "$T/oursx/$f" || r=1; done; say "same, XeSS" $r "$(wc -l < "$T/oursx/calls.txt") calls"
 fi
 if wanted missing; then folder missing missing; run missing --no-window --frames 5; grep -q 'create 4 query 4 configure 1' "$T/missing/out.txt" && grep -q '^done' "$T/missing/out.txt"; say "missing original still answers" $? "$(head -1 "$T/missing/out.txt")"; fi
 
@@ -70,7 +72,7 @@ shown() {   # Show, and what is on the screen then
 batch() { local pids=() p; for p in "$@"; do eval "$p" & pids+=($!); done; for p in "${pids[@]}"; do wait "$p" || bad=1; done; }
 one() { wanted "$1" || return 0; bad=0; "${@:2}"; return $bad; }   # in a shell of its own
 batch 'one plain follow plain 2 58 --frames 60' 'one ahead follow ahead 2 58 --frames 60 --ahead --turns' 'one anew follow anew 2 118 --frames 120 --ahead --turns --anew 20'
-batch 'one unknown follow unknown 9 0 --frames 60' 'one network network network "weight=1.00/1.00 near=high.*scale 1,1 " --ahead --turns' 'one pixels network pixels "weight=1.00/1.00.*scale 0.0010416.*,0.00166667" --pixels --ahead'
+batch 'one xess follow xess 2 58 --frames 60 --ahead --turns --xess' 'one unknown follow unknown 9 0 --frames 60' 'one network network network "weight=1.00/1.00 near=high.*scale 1,1 " --ahead --turns' 'one pixels network pixels "weight=1.00/1.00.*scale 0.0010416.*,0.00166667" --pixels --ahead'
 batch 'one silent silent' 'one never never' 'one marked marked'
 batch 'one shown shown'
 [ -n "$KEEP" ] && cp -r "$T"/*/ "$KEEP/" 2>/dev/null

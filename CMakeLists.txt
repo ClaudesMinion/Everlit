@@ -380,8 +380,11 @@ if(EVERLIT_GAME_FILE)
   add_custom_command(OUTPUT ${GF}/amd_fidelityfx.dll
     COMMAND ${MINGW} ${PE} -Wall -Wno-attributes -shared -I${UPSTREAM}/toolchain/Vulkan-Headers/include -o ${GF}/amd_fidelityfx.dll ${CMAKE_SOURCE_DIR}/src/gamefile/ffx.cpp -lversion
     DEPENDS src/gamefile/ffx.cpp src/gamefile/hand.hpp src/gamefile/share.h)
+  add_custom_command(OUTPUT ${GF}/libxess.dll
+    COMMAND ${MINGW} ${PE} -Wall -Wno-attributes -shared -I${UPSTREAM}/toolchain/Vulkan-Headers/include -o ${GF}/libxess.dll ${CMAKE_SOURCE_DIR}/src/gamefile/xess.cpp -lversion
+    DEPENDS src/gamefile/xess.cpp src/gamefile/xess_names.inc src/gamefile/hand.hpp src/gamefile/share.h)
   add_custom_command(OUTPUT ${GF}/game.exe COMMAND ${MINGW} ${PE} -o ${GF}/game.exe ${CMAKE_SOURCE_DIR}/tests/gamefile/game.cpp -ld3d12 -ldxgi -ld3dcompiler -luser32 DEPENDS tests/gamefile/game.cpp)
-  set(GF_FILES ${GF}/amd_fidelityfx.dll ${GF}/game.exe)
+  set(GF_FILES ${GF}/amd_fidelityfx.dll ${GF}/libxess.dll ${GF}/game.exe)
   foreach(v 2 9)
     add_custom_command(OUTPUT ${GF}/original${v}.dll
       COMMAND ${WINDRES} -DMAJOR=${v} ${CMAKE_SOURCE_DIR}/tests/gamefile/original.rc ${GF}/v${v}.o

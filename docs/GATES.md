@@ -2150,3 +2150,33 @@ All installed games with an FSR 3.1 or later or XeSS file for Direct3D 12, in th
 | The Blood of Dawnwalker | loader 2.3.0, upscaler 4.1.1 | 2.0.2 | none seen |
 
 NVIDIA's files only, or none: 007 First Light, Aliens Fireteam Elite 2, Dead Space, Red Dead Redemption, Uncharted, and the rest. Of the owner's test games Gears is out for its anti-cheat and GTA 6 for its files; Black Flag has the file to stand in for, `amd_fidelityfx_loader_dx12.dll`.
+
+## Game data file, C2 to C4: built and tested without a game (2026-12-28)
+
+`src/gamefile` (built with `-DEVERLIT_GAME_FILE=ON`, mingw-w64): `amd_fidelityfx.dll` stands in for FSR 3.1's one file and for SDK 2's loader, `libxess.dll` for XeSS 1.3 to 2.0. The tests' own Direct3D 12 game (`tests/gamefile/game.cpp`) runs under Proton's Wine in our own prefix; Black Flag itself has **not** been started with it, and no game's folder was written to.
+
+What the spike had left open:
+- **Each record tied to its frame.** While the upscaler's own work is recorded, its thread is marked in the block (by its TEB). The layer sees that thread record barriers, so it knows the command buffer, and the record is this frame's when that command buffer goes to the queue. The game records a frame ahead in the tests: the newest record is then the next frame's, and the right one is used all the same.
+- **Images destroyed:** the probe's own list is used, so a destroyed one is waited for and forgotten; one made after the record, under the same handle, is refused.
+- **Layouts** are followed as the probe follows them. With the file up to 512 images of a kind are followed in place of 96, for any of them may be named.
+
+| Test | Result |
+|---|---|
+| The game sees no difference (picture to the byte, all calls with the same contents and answers) | FSR 125 calls, unknown version 125, XeSS 85: the same |
+| AMD's own FSR file (Black Flag's, 2.1 / 4.0.3) behind ours | 40 frames, picture to the byte the same |
+| Intel's own XeSS file (2.0.2) behind ours | runs, every frame its own record |
+| Original missing | answers with an error, the game goes on |
+| Every frame its own record and images: plain, a frame ahead with two pairs of images, images made anew every 20 frames | 60, 60 and 120 frames, none wrong; 600 with the network at work |
+| Unknown version | nothing is read: 0 records |
+| Upscaler switched off while playing / never on | after 10 s the probe takes over / the app says "Turn on FSR or XeSS in the game." |
+| The probe marked against the file | the same images, the same end near, the same scale. The one difference: where Distance begins, 7.57 doublings by the probe, 6.82 by the file's exact near plane |
+| Show | depth and motion lie on the picture |
+| GE-Proton11-17 as well as proton-cachyos 11 | the same |
+| Validation with synchronization checks | clean |
+| Placing and removing (on, off, on; off after an update; no right to write; anti-cheat; remove all) | the folder is as before, to the byte and the time |
+
+Found on the way: a game that ends without closing its device had the layer's images destroyed under a frame still running. Its table of devices is no longer freed at the end.
+
+Not covered: an image larger than what is drawn into it (dynamic resolution in one fixed image; the log says "only a part of its image is drawn" and nothing is used), depth or motion in a format the probe does not follow (motion in four channels), an upscaler on a queue of its own, 32-bit games, Direct3D 11. The jitter is handed over but not used.
+
+Open, needs the owner: the same in Black Flag (its folder gets the file by the app's switch), with the probe marked against it there.

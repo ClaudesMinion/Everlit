@@ -27,10 +27,10 @@ static const char* kScene =
     "o.c=float4(col,col*0.8,col*0.6,1); o.d=0.1/z; o.m=float2(s,0)*(pixels>0.5?float2(w,h):float2(1,1)); return o; }";
 int main(int argc, char** argv) {
     setvbuf(stdout, nullptr, _IONBF, 0);
-    int frames = 120, anew = 0, quiet = 1 << 30, reset = -1, W = 1280, H = 800, w = 960, h = 600; bool ahead = false, turns = false, pixels = false, window = true; const char* out = nullptr;
+    int frames = 120, anew = 0, quiet = 1 << 30, reset = -1, W = 1280, H = 800, w = 960, h = 600; bool xess = false, ahead = false, turns = false, pixels = false, window = true; const char* out = nullptr;
     for (int i = 1; i < argc; ++i) {
         const auto is = [&](const char* n) { return !strcmp(argv[i], n); };
-        if (is("--frames")) frames = atoi(argv[++i]); else if (is("--ahead")) ahead = true; else if (is("--turns")) turns = true; else if (is("--anew")) anew = atoi(argv[++i]); else if (is("--quiet-from")) quiet = atoi(argv[++i]);
+        if (is("--frames")) frames = atoi(argv[++i]); else if (is("--ahead")) ahead = true; else if (is("--xess")) xess = true; else if (is("--turns")) turns = true; else if (is("--anew")) anew = atoi(argv[++i]); else if (is("--quiet-from")) quiet = atoi(argv[++i]);
         else if (is("--reset")) reset = atoi(argv[++i]); else if (is("--shown")) { W = atoi(argv[++i]); H = atoi(argv[++i]); } else if (is("--render")) { w = atoi(argv[++i]); h = atoi(argv[++i]); } else if (is("--pixels")) pixels = true;
         else if (is("--out")) out = argv[++i]; else if (is("--no-window")) window = false; else { printf("? %s\n", argv[i]); return 2; }
     }
@@ -55,6 +55,15 @@ int main(int argc, char** argv) {
     const UINT rs = dev->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV), ds = dev->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_DSV);
     constexpr auto kRead = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE; ID3D12Resource *colour = image(DXGI_FORMAT_R8G8B8A8_UNORM, w, h, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, kRead), *output = image(DXGI_FORMAT_R8G8B8A8_UNORM, W, H, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_UNORDERED_ACCESS), *depth[2] = {}, *motion[2] = {};
     const auto both = [&] { for (int k = 0; k < 2; ++k) { if (depth[k]) depth[k]->Release(); if (motion[k]) motion[k]->Release(); depth[k] = image(DXGI_FORMAT_D32_FLOAT, w, h, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL, kRead); motion[k] = image(DXGI_FORMAT_R16G16_FLOAT, w, h, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, kRead); } }; both();
+    struct XInit { uint32_t shown[2]; int32_t quality; uint32_t flags, creation, visible; void* rest[8]; }; struct XExecute { ID3D12Resource *colour, *motion, *depth, *exposure, *mask, *output; float jitter[2], exposed; uint32_t reset, render[2], bases[12]; void* heap; uint32_t offset; };
+    HMODULE xm = xess ? LoadLibraryW(L"libxess.dll") : nullptr; void* xc = nullptr; if (xess && !xm) { printf("no XeSS\n"); return 1; }
+    const auto xexecute = reinterpret_cast<int32_t (*)(void*, ID3D12GraphicsCommandList*, const XExecute*)>(xm ? GetProcAddress(xm, "xessD3D12Execute") : nullptr);
+    if (xess) {   // inverted depth, vectors as they are told by the scale
+        XInit xi = {}; xi.shown[0] = W; xi.shown[1] = H; xi.quality = 102; xi.flags = 1 << 1 | 1 << 8; float jx = 0, jy = 0;
+        const int a = reinterpret_cast<int32_t (*)(ID3D12Device*, void**)>(GetProcAddress(xm, "xessD3D12CreateContext"))(dev, &xc), b = reinterpret_cast<int32_t (*)(void*, const XInit*)>(GetProcAddress(xm, "xessD3D12Init"))(xc, &xi);
+        const int c = reinterpret_cast<int32_t (*)(void*, float, float)>(GetProcAddress(xm, "xessSetVelocityScale"))(xc, pixels ? 1.f : float(w), pixels ? 1.f : float(h)), e = reinterpret_cast<int32_t (*)(void*, float*, float*)>(GetProcAddress(xm, "xessGetJitterScale"))(xc, &jx, &jy);
+        printf("xess create %d init %d scale %d jitter %d %.2f %.2f\n", a, b, c, e, jx, jy);
+    }
     void* ctx = nullptr; Create cd = {}; cd.header.type = 0x00010000; cd.flags = 1 << 3 | 1 << 4 | 1 << 5; cd.render[0] = w; cd.render[1] = h; cd.shown[0] = W; cd.shown[1] = H; struct { Header header; ID3D12Device* device; } on = {{2, nullptr}, dev}; cd.header.next = &on.header;
     printf("create %u", create ? create(&ctx, &cd.header, nullptr) : 99); Header any = {0x00010003, nullptr}; printf(" query %u configure %u\n", query(&ctx, &any), configure(&ctx, &any));
     ID3D12CommandAllocator* al[4]; ID3D12GraphicsCommandList* cl[4]; UINT64 done[4] = {}; for (int i = 0; i < 4; ++i) { CHECK(dev->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&al[i]))); CHECK(dev->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, al[i], nullptr, IID_PPV_ARGS(&cl[i]))); CHECK(cl[i]->Close()); }
@@ -74,7 +83,8 @@ int main(int argc, char** argv) {
         if (n < quiet) {
             Upscale u = {}; u.header.type = 0x00010001; u.list = c; u.colour = {colour, 2, 10, uint32_t(w), uint32_t(h), 1, 1, 0, 0, 4}; u.depth = u.colour; u.depth.resource = depth[k]; u.depth.format = 28; u.motion = u.colour; u.motion.resource = motion[k]; u.motion.format = 18; u.output = {output, 2, 10, uint32_t(W), uint32_t(H), 1, 1, 0, 0, 2};
             u.jitter[0] = float(n % 8) / 8 - 0.5f; u.jitter[1] = float(n % 3) / 3 - 0.5f; u.scale[0] = pixels ? 1.f : float(w); u.scale[1] = pixels ? 1.f : float(h); u.render[0] = w; u.render[1] = h; u.shown[0] = W; u.shown[1] = H; u.exposed = 1; u.delta = 16; u.reset = n == reset; u.near_ = 0.1f; u.far_ = 1000; u.fov = 1; u.metres = 1;
-            const uint32_t r = dispatch(&ctx, &u.header); if (r) { bad = r; } else call_of[i] = ++calls;
+            XExecute x = {}; x.colour = colour; x.motion = motion[k]; x.depth = depth[k]; x.output = output; memcpy(x.jitter, u.jitter, 8); x.exposed = 1; x.reset = u.reset; x.render[0] = w; x.render[1] = h;
+            const uint32_t r = xess ? uint32_t(xexecute(xc, c, &x)) : dispatch(&ctx, &u.header); if (r) { bad = r; } else call_of[i] = ++calls;
         }
     };
     const auto send = [&](int n) {

@@ -184,6 +184,7 @@ struct Probe::State {
         f.said = r; std::atomic_thread_fence(std::memory_order_acquire); if (r.seq != f.call) { f.why = "its record was written over"; ++f.without; return; }
         ++f.seen; f.why = "";
         for (int k = 0; k < 2; ++k) {
+            if (!(k ? f.said.motion : f.said.depth)) continue;   // XeSS may do without depth
             const auto i = all.find(reinterpret_cast<VkImage>(k ? f.said.motion : f.said.depth));
             if (i == all.end()) { f.why = k ? "its motion image is of a kind that is not followed" : "its depth image is of a kind that is not followed"; continue; }
             Candidate& c = i->second; const uint32_t* const of = k && f.said.flags & kFileShownMotion ? f.said.shown : f.said.render;
