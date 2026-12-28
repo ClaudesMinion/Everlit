@@ -241,7 +241,7 @@ foreach(pass 0 1 2)   # the game data probe
 endforeach()
 enable_language(C)
 # One file, the library inside it: Proton's container imports a layer without looking beside it for more
-add_library(amdnr_layer SHARED $<TARGET_OBJECTS:amdnr_vk_code> src/layer/layer.cpp src/layer/menu.cpp src/layer/input.cpp src/layer/probe.cpp ${PROBE_SPV} ${GEN}/relative-pointer.c ${GEN}/relative-pointer-client.h ${GEN}/color-management.c ${GEN}/color-management-client.h
+add_library(amdnr_layer SHARED $<TARGET_OBJECTS:amdnr_vk_code> src/layer/layer.cpp src/layer/menu.cpp src/layer/input.cpp src/layer/pads.cpp src/layer/probe.cpp ${PROBE_SPV} ${GEN}/relative-pointer.c ${GEN}/relative-pointer-client.h ${GEN}/color-management.c ${GEN}/color-management-client.h
   ${GEN}/roboto_font.h ${UI_SPV} ${EXPAND_SPV} ${IMGUI}/imgui.cpp ${IMGUI}/imgui_draw.cpp ${IMGUI}/imgui_tables.cpp ${IMGUI}/imgui_widgets.cpp
   ${IMGUI}/backends/imgui_impl_vulkan.cpp)
 target_include_directories(amdnr_layer PRIVATE ${UPSTREAM}/toolchain/Vulkan-Headers/include ${GEN} ${IMGUI} ${IMGUI}/backends)
@@ -257,7 +257,7 @@ configure_file(src/layer/everlit_layer.json.in ${CMAKE_BINARY_DIR}/layer/everlit
 
 # ---- the desktop app: only where Qt 6 is ---------------------------------------------------------------------------
 # What it shares with the layer beyond headers: the keys' names, and what the desktop says of its displays
-add_library(everlit_input STATIC src/layer/input.cpp ${GEN}/relative-pointer.c ${GEN}/relative-pointer-client.h ${GEN}/color-management.c ${GEN}/color-management-client.h)
+add_library(everlit_input STATIC src/layer/input.cpp src/layer/pads.cpp ${GEN}/relative-pointer.c ${GEN}/relative-pointer-client.h ${GEN}/color-management.c ${GEN}/color-management-client.h)
 target_include_directories(everlit_input PRIVATE ${GEN} PUBLIC ${UPSTREAM}/toolchain/Vulkan-Headers/include)
 target_compile_definitions(everlit_input PRIVATE VK_USE_PLATFORM_WAYLAND_KHR VK_USE_PLATFORM_XCB_KHR)
 target_link_libraries(everlit_input PUBLIC PkgConfig::XCB PkgConfig::WAYLAND Threads::Threads)
@@ -338,6 +338,12 @@ add_test(NAME pacer COMMAND pacer_test)
 add_executable(profile_test tests/profile_test.cpp)
 target_link_libraries(profile_test PRIVATE everlit_input)
 add_test(NAME profile COMMAND profile_test)
+# The pad: its reader against pads made with uinput, and the menu worked by one alone
+add_executable(pads_test tests/pads_test.cpp)
+target_link_libraries(pads_test PRIVATE everlit_input)
+add_test(NAME pad_reader COMMAND pads_test)
+add_test(NAME pad_menu COMMAND bash ${CMAKE_SOURCE_DIR}/tests/pad.sh ${CMAKE_BINARY_DIR})
+set_tests_properties(pad_reader pad_menu PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 180 RUN_SERIAL ON)
 add_test(NAME everywhere COMMAND bash ${CMAKE_SOURCE_DIR}/tests/everywhere.sh ${CMAKE_BINARY_DIR})
 set_tests_properties(everywhere PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120 RUN_SERIAL ON)
 if(Qt6_FOUND)   # the desktop app's window, clicked through without a screen

@@ -1,5 +1,6 @@
 #include "../env.hpp"
 #include "input.hpp"
+#include "pads.hpp"
 
 #include <cstdio>
 #include <cstdlib>
@@ -33,6 +34,9 @@ const Key kKeys[] = {
     {KEY_1, "1"}, {KEY_2, "2"}, {KEY_3, "3"}, {KEY_4, "4"}, {KEY_5, "5"}, {KEY_6, "6"}, {KEY_7, "7"}, {KEY_8, "8"}, {KEY_9, "9"}, {KEY_0, "0"},
     {KEY_KP0, "Num 0"}, {KEY_KP1, "Num 1"}, {KEY_KP2, "Num 2"}, {KEY_KP3, "Num 3"}, {KEY_KP4, "Num 4"}, {KEY_KP5, "Num 5"}, {KEY_KP6, "Num 6"},
     {KEY_KP7, "Num 7"}, {KEY_KP8, "Num 8"}, {KEY_KP9, "Num 9"}, {KEY_KPPLUS, "Num plus"}, {KEY_KPMINUS, "Num minus"}, {KEY_KPASTERISK, "Num star"}, {KEY_KPSLASH, "Num slash"},
+    // a pad's buttons that the menu itself is not worked with
+    {BTN_X, "Pad X"}, {BTN_Y, "Pad Y"}, {BTN_THUMBL, "Left stick click"}, {BTN_THUMBR, "Right stick click"}, {BTN_MODE, "Pad Guide"},
+    {BTN_TRIGGER_HAPPY5, "Paddle 1"}, {BTN_TRIGGER_HAPPY6, "Paddle 2"}, {BTN_TRIGGER_HAPPY7, "Paddle 3"}, {BTN_TRIGGER_HAPPY8, "Paddle 4"},
 };
 
 struct Source {
@@ -44,7 +48,7 @@ struct Wayland : Source {
     wl_display* display; wl_event_queue* queue = nullptr; wl_registry* registry = nullptr;
     wl_seat* seat = nullptr; wl_keyboard* keyboard = nullptr; wl_pointer* pointer = nullptr;
     zwp_relative_pointer_manager_v1* manager = nullptr; zwp_relative_pointer_v1* relative = nullptr;
-    InputFrame pending; bool left = false;
+    InputFrame pending; bool left = false, entered = false;
 
     explicit Wayland(wl_display* d) : display(d) {
         queue = wl_display_create_queue(d);
@@ -72,7 +76,7 @@ struct Wayland : Source {
             keyboard = wl_seat_get_keyboard(seat);
             static const wl_keyboard_listener kl = {
                 [](void*, wl_keyboard*, uint32_t, int fd, uint32_t) { close(fd); },
-                [](void*, wl_keyboard*, uint32_t, wl_surface*, wl_array*) {}, [](void*, wl_keyboard*, uint32_t, wl_surface*) {},
+                [](void* u, wl_keyboard*, uint32_t, wl_surface*, wl_array*) { static_cast<Wayland*>(u)->entered = true; }, [](void* u, wl_keyboard*, uint32_t, wl_surface*) { static_cast<Wayland*>(u)->entered = false; },
                 [](void* u, wl_keyboard*, uint32_t, uint32_t, uint32_t key, uint32_t st) {
                     if (st <= 1) static_cast<Wayland*>(u)->pending.keys.push_back({int(key), st == 1}); },
                 [](void*, wl_keyboard*, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t) {}, [](void*, wl_keyboard*, int32_t, int32_t) {}};
@@ -103,7 +107,7 @@ struct Wayland : Source {
             if (::poll(&p, 1, 0) > 0) wl_display_read_events(display); else wl_display_cancel_read(display);
         }
         wl_display_dispatch_queue_pending(display, queue);
-        out = pending; out.left = left;
+        out = pending; out.left = left; out.focus = !keyboard || entered;
         pending = {};
     }
     ~Wayland() override {
@@ -143,6 +147,7 @@ struct X11 : Source {
         while (xcb_generic_event_t* e = xcb_poll_for_event(c)) std::free(e);
         bool focus = false;
         if (f) for (xcb_window_t w : family) focus |= w == f->focus;
+        out.focus = focus;
         if (!focus || !k) { have = moved = false; return; }
         if (have) for (int i = 8; i < 256; ++i) {
             const bool now = k->keys[i / 8] >> (i % 8) & 1, was = old[i / 8] >> (i % 8) & 1;
@@ -173,6 +178,10 @@ void scripted(InputFrame& out) {
         const std::string n = one.substr(0, at); const int when = std::atoi(one.c_str() + at + 1);
         float x, y; if (std::sscanf(n.c_str(), "Move:%f:%f", &x, &y) == 2) { if (frame == when) { out.dx += x; out.dy += y; } continue; }
         if (int n_; std::sscanf(n.c_str(), "Hold:%d", &n_) == 1) { out.left |= frame >= when && frame < when + n_; continue; }
+        static const std::pair<const char*, int> kPad[] = {{"Pad open", kPadOpen}, {"Pad A", BTN_SOUTH}, {"Pad B", BTN_EAST}, {"Pad LB", BTN_TL}, {"Pad RB", BTN_TR}, {"Pad up", BTN_DPAD_UP}, {"Pad down", BTN_DPAD_DOWN}, {"Pad left", BTN_DPAD_LEFT}, {"Pad right", BTN_DPAD_RIGHT}, {"Pad X", BTN_X}};
+        const size_t colon = n.find(':'); bool pad = false;   // "Pad right:40": held for so many frames
+        for (const auto& [name, code] : kPad) if (n.substr(0, colon) == name) { pad = true; if (frame == when) out.pad.push_back({code, true}); if (frame == when + (colon == std::string::npos ? 2 : std::atoi(n.c_str() + colon + 1))) out.pad.push_back({code, false}); }
+        if (pad) continue;
         const int code = n == "Up" ? KEY_UP : n == "Down" ? KEY_DOWN : n == "Left" ? KEY_LEFT : n == "Right" ? KEY_RIGHT : n == "Enter" ? KEY_ENTER : key_code(n);
         if (frame == when) out.keys.push_back({code, true});
         if (frame == when + 2) out.keys.push_back({code, false});
@@ -186,13 +195,15 @@ std::string key_name(int c) { for (const Key& k : kKeys) if (k.code == c) return
 void Input::attach_wayland(VkSurfaceKHR s, wl_display* d) { std::lock_guard g(g_lock); g_surfaces[s] = Attached{d, 0, nullptr}; }
 void Input::attach_x11(VkSurfaceKHR s, uint32_t w) { std::lock_guard g(g_lock); g_surfaces[s] = Attached{nullptr, w, nullptr}; }
 void Input::detach(VkSurfaceKHR s) { std::lock_guard g(g_lock); g_surfaces.erase(s); }
-void Input::poll(VkSurfaceKHR s, InputFrame& out) {
+void Input::poll(VkSurfaceKHR s, InputFrame& out, bool select_alone) {
     std::lock_guard g(g_lock);
     if (const auto i = g_surfaces.find(s); i != g_surfaces.end()) {
         Attached& a = i->second;
         if (!a.source) { if (a.display) a.source = std::make_unique<Wayland>(a.display); else a.source = std::make_unique<X11>(a.window); }
         a.source->poll(out);
     }
+    if (static const bool scripts = own_env("TEST_KEYS") != nullptr; !scripts) pads().take(out.pad, select_alone);   // a test is not to be played along with
+    if (!out.focus) std::erase_if(out.pad, [](const auto& e) { return e.second; });   // meant for another window
     scripted(out);
 }
 // On a connection of its own. Outputs bound on the game's would make the desktop tell the game's windows about them, and a
