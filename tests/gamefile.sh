@@ -12,6 +12,7 @@ folder() {   # name, whose file: a game's folder with the tests' own upscaler, a
   local D=$T/$1; mkdir -p "$D/cfg/everlit/games" "$D/man"; cp "$B/gamefile/game.exe" "$P"/lib/wine/vkd3d-proton/x86_64-windows/d3d12{,core}.dll "$P/lib/wine/dxvk/x86_64-windows/dxgi.dll" "$P"/lib/vkd3d/x86_64-windows/*.dll "$D/"; cp "$B/layer/everlit_layer.json" "$D/man/"
   case $2 in own) cp "$B/gamefile/original2.dll" "$D/amd_fidelityfx_loader_dx12.dll";; missing) cp "$B/gamefile/amd_fidelityfx.dll" "$D/amd_fidelityfx_loader_dx12.dll";;
     *) cp "$B/gamefile/amd_fidelityfx.dll" "$D/amd_fidelityfx_loader_dx12.dll"; cp "$B/gamefile/original$2.dll" "$D/amd_fidelityfx_loader_dx12.everlit-original.dll";; esac
+  if [ -n "$EVERLIT_TEST_ORIGINAL" ] && [ "$2" = 2 ]; then cp "$EVERLIT_TEST_ORIGINAL"/amd_fidelityfx_{loader,upscaler}_dx12.dll "$D/"; mv "$D/amd_fidelityfx_loader_dx12.dll" "$D/amd_fidelityfx_loader_dx12.everlit-original.dll"; cp "$B/gamefile/amd_fidelityfx.dll" "$D/amd_fidelityfx_loader_dx12.dll"; fi   # AMD's own, from a game
 }
 run() {   # name, then VAR=value ..., then the game's arguments
   local D=$T/$1; shift; local v=(); while [[ $1 == *=* ]]; do v+=("$1"); shift; done
@@ -35,7 +36,7 @@ follow() {   # name, version, expected share of frames, arguments: every frame's
   run "$n" $(layer "$n") $EXTRA "$@"; local r=0; grep -q '^done' "$T/$n/out.txt" || r=1
   local w; w=$(python3 - "$T/$n" <<'PY'
 import re, sys
-d = sys.argv[1]; shown = [tuple(map(int, re.findall(r'\d+', l))) for l in open(d + '/out.txt') if l.startswith('frame ')]
+d = sys.argv[1]; shown = [tuple(map(int, m)) for m in re.findall(r'frame (\d+) call (\d+) image (\d+)\n', open(d + '/out.txt').read())]
 seen = {}
 for l in open(d + '/log'):
     m = re.match(r'trace shown=(\d+) call=(\d+) depth=#(\d+) motion=#(\d+)', l)
@@ -60,10 +61,17 @@ silent() {   # the upscaler is switched off while playing: the probe takes over 
   follow silent 2 100 --frames 2300 --quiet-from 120 > /dev/null; grep -q 'file: silent for 10 s' "$T/silent/log" && grep -q '^done' "$T/silent/out.txt" && grep -q 'game_file_state = "used"' "$T/silent/cfg/everlit/games/game.exe.toml"; say silent $? "$(grep 'file: silent' "$T/silent/log")"; }
 never() {   # never switched on: told to the desktop app
   folder never 2; printf 'enabled = true\nnr = true\nquality = "performance"\nedge_guard = 0.50\n' > "$T/never/cfg/everlit/games/game.exe.toml"; run never $(layer never) --frames 2300 --quiet-from 0; grep -q 'game_file_state = "silent"' "$T/never/cfg/everlit/games/game.exe.toml"; say "never switched on" $? "$(grep state "$T/never/cfg/everlit/games/game.exe.toml")"; }
+marked() {   # both at work: the probe, which looks at the pictures, finds what the file says
+  EXTRA="EVERLIT_GAME_DATA=1 EVERLIT_GAME_FILE_MARK=1 EVERLIT_GAME_DATA_LEARN=60,1,0"; follow marked 2 890 --frames 900; grep '^sec' "$T/marked/log" | tail -1 | grep -qE 'depth=#1 .* as the probe near alike.*motion=#2 .* as the probe scale 1,1 .*by the probe 1,1'; say "marked, the probe agrees" $? "$(grep '^sec' "$T/marked/log" | tail -1 | grep -o 'depth=#.*' | cut -c1-240)"; }
+shown() {   # Show, and what is on the screen then
+  EXTRA="EVERLIT_SHOW_GAME_DATA=1 VK_ADD_LAYER_PATH=$T/shown/exp SHOWN_OUT=$T/shown/o SHOWN_FROM=40 SHOWN_N=1"; mkdir -p "$T/shown/exp" "$T/shown/o"
+  printf '{"file_format_version":"1.0.0","layer":{"name":"VK_LAYER_EVERLIT_shown","type":"GLOBAL","library_path":"%s/libshown_layer.so","api_version":"1.3.0","implementation_version":"1","description":"test"}}' "$B" > "$T/shown/exp/shown.json"
+  CHECKS="VK_INSTANCE_LAYERS=VK_LAYER_EVERLIT_shown:VK_LAYER_KHRONOS_validation VK_LAYER_VALIDATE_SYNC=true"; follow shown 2 58 --frames 60 --turns; [ -n "$(ls "$T/shown/o")" ]; say "shown, a picture of it" $? "$(ls "$T/shown/o" | head -1)"; }
 batch() { local pids=() p; for p in "$@"; do eval "$p" & pids+=($!); done; for p in "${pids[@]}"; do wait "$p" || bad=1; done; }
 one() { wanted "$1" || return 0; bad=0; "${@:2}"; return $bad; }   # in a shell of its own
 batch 'one plain follow plain 2 58 --frames 60' 'one ahead follow ahead 2 58 --frames 60 --ahead --turns' 'one anew follow anew 2 118 --frames 120 --ahead --turns --anew 20'
 batch 'one unknown follow unknown 9 0 --frames 60' 'one network network network "weight=1.00/1.00 near=high.*scale 1,1 " --ahead --turns' 'one pixels network pixels "weight=1.00/1.00.*scale 0.0010416.*,0.00166667" --pixels --ahead'
-batch 'one silent silent' 'one never never'
+batch 'one silent silent' 'one never never' 'one marked marked'
+batch 'one shown shown'
 [ -n "$KEEP" ] && cp -r "$T"/*/ "$KEEP/" 2>/dev/null
 exit $bad

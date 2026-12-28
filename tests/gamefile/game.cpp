@@ -55,7 +55,7 @@ int main(int argc, char** argv) {
     const UINT rs = dev->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV), ds = dev->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_DSV);
     constexpr auto kRead = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE; ID3D12Resource *colour = image(DXGI_FORMAT_R8G8B8A8_UNORM, w, h, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, kRead), *output = image(DXGI_FORMAT_R8G8B8A8_UNORM, W, H, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_UNORDERED_ACCESS), *depth[2] = {}, *motion[2] = {};
     const auto both = [&] { for (int k = 0; k < 2; ++k) { if (depth[k]) depth[k]->Release(); if (motion[k]) motion[k]->Release(); depth[k] = image(DXGI_FORMAT_D32_FLOAT, w, h, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL, kRead); motion[k] = image(DXGI_FORMAT_R16G16_FLOAT, w, h, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, kRead); } }; both();
-    void* ctx = nullptr; Create cd = {}; cd.header.type = 0x00010000; cd.flags = 1 << 3 | 1 << 4; cd.render[0] = w; cd.render[1] = h; cd.shown[0] = W; cd.shown[1] = H;
+    void* ctx = nullptr; Create cd = {}; cd.header.type = 0x00010000; cd.flags = 1 << 3 | 1 << 4 | 1 << 5; cd.render[0] = w; cd.render[1] = h; cd.shown[0] = W; cd.shown[1] = H; struct { Header header; ID3D12Device* device; } on = {{2, nullptr}, dev}; cd.header.next = &on.header;
     printf("create %u", create ? create(&ctx, &cd.header, nullptr) : 99); Header any = {0x00010003, nullptr}; printf(" query %u configure %u\n", query(&ctx, &any), configure(&ctx, &any));
     ID3D12CommandAllocator* al[4]; ID3D12GraphicsCommandList* cl[4]; UINT64 done[4] = {}; for (int i = 0; i < 4; ++i) { CHECK(dev->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&al[i]))); CHECK(dev->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, al[i], nullptr, IID_PPV_ARGS(&cl[i]))); CHECK(cl[i]->Close()); }
     ID3D12Fence* fence; CHECK(dev->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence))); HANDLE ev = CreateEventA(nullptr, FALSE, FALSE, nullptr); UINT64 sent = 0;
@@ -72,7 +72,7 @@ int main(int argc, char** argv) {
         turn(colour, D3D12_RESOURCE_STATE_RENDER_TARGET, kRead); turn(motion[k], D3D12_RESOURCE_STATE_RENDER_TARGET, kRead); turn(depth[k], D3D12_RESOURCE_STATE_DEPTH_WRITE, kRead);
         call_of[i] = 0;
         if (n < quiet) {
-            Upscale u = {}; u.header.type = 0x00010001; u.list = c; u.colour = {colour, 2, 0, uint32_t(w), uint32_t(h), 1, 1, 0, 0, 4}; u.depth = u.colour; u.depth.resource = depth[k]; u.motion = u.colour; u.motion.resource = motion[k]; u.output = {output, 2, 0, uint32_t(W), uint32_t(H), 1, 1, 0, 0, 2};
+            Upscale u = {}; u.header.type = 0x00010001; u.list = c; u.colour = {colour, 2, 10, uint32_t(w), uint32_t(h), 1, 1, 0, 0, 4}; u.depth = u.colour; u.depth.resource = depth[k]; u.depth.format = 28; u.motion = u.colour; u.motion.resource = motion[k]; u.motion.format = 18; u.output = {output, 2, 10, uint32_t(W), uint32_t(H), 1, 1, 0, 0, 2};
             u.jitter[0] = float(n % 8) / 8 - 0.5f; u.jitter[1] = float(n % 3) / 3 - 0.5f; u.scale[0] = pixels ? 1.f : float(w); u.scale[1] = pixels ? 1.f : float(h); u.render[0] = w; u.render[1] = h; u.shown[0] = W; u.shown[1] = H; u.exposed = 1; u.delta = 16; u.reset = n == reset; u.near_ = 0.1f; u.far_ = 1000; u.fov = 1; u.metres = 1;
             const uint32_t r = dispatch(&ctx, &u.header); if (r) { bad = r; } else call_of[i] = ++calls;
         }
