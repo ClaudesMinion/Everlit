@@ -483,13 +483,12 @@ void Menu::window(const MenuInfo& i, Settings& s) {
         space(8);
         {
             static const char* const kShares[4] = {"All", "1/2", "1/3", "1/4"};
-            const bool live[4] = {true, true, i.sparse, i.sparse}; static constexpr const char* kNeeds = "Needs the game's motion data.";
-            const char* const kTips[4] = {"The whole network runs each frame.", "Half the network runs each frame. Nearly halves the cost.", i.sparse ? "Best from about 60 fps." : kNeeds,
-                                          i.sparse ? "Best from about 120 fps, and with Game motion on." : kNeeds};
+            const char* const kTips[4] = {"The whole network runs each frame.", "Half the network runs each frame. Nearly halves the cost.", "Best from about 60 fps. Moving edges are cleaner with the game's motion data.",
+                                          "Best from about 120 fps. Moving edges are cleaner with the game's motion data."};
             const float y0 = ImGui::GetCursorPosY();
             ImGui::SetCursorPosY(y0 + (38 * k - ImGui::GetTextLineHeight()) / 2); text(kText, "Per frame");
             ImGui::SetCursorPos(ImVec2(130 * k, y0));
-            if (const int hit = pills(kShares, 4, i.spread - 1, k, live, kTips); hit >= 0 && hit != i.spread - 1) { s.spread = hit + 1; changed(); }
+            if (const int hit = pills(kShares, 4, i.spread - 1, k, nullptr, kTips); hit >= 0 && hit != i.spread - 1) { s.spread = hit + 1; changed(); }
         }
         ImGui::BeginDisabled(!i.levels[s.quality].fovea);
         if (switch_row("Foveated", "foveated", &s.foveated, full, k, "Full detail in the middle, a little coarser towards the edges.")) changed();

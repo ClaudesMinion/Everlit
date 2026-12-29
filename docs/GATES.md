@@ -2088,7 +2088,7 @@ and a loaded machine made this test wait longer than that between two. With the 
 
 **Dropped by the owner:** the network on the picture only where a film's black bars are (part 1 of `BRIEF-hud-bars-auto-quality.md`). It would make the load step when bars come and go.
 
-## Controller, A: the menu by a pad (2026-12-28): **built and tested by simulated pads; the check by hand in RDR waits for the owner**
+## Controller, A: the menu by a pad (2026-12-28): **built and tested by simulated pads; checked by hand in RDR by the owner (the pad is kept from the game while the menu is open); one other game still to try**
 
 `BRIEF-controller-input-file-1200.md`, part A. `src/layer/pads.cpp` reads every pad from evdev on a thread of its own; a frame only takes what has come in (0.03 ms at most). No new library.
 
@@ -2263,3 +2263,9 @@ The frames at the default are the same to the bit as with the version installed 
 | 1/4, Game motion | 2.60 | -1.02 | 626 MB |
 
 Differences under about 0.05 ms are within the spread. **Grain and Subject are the dear ones:** both look for the HUD, so as to leave it alone, which is the 0.32 ms of Protect HUD.
+
+## 1/3 and 1/4 in every game (2026-12-28): **done, by the owner's decision**
+
+They were greyed without the game's motion data, and fell back to 1/2 when it was lost. Now they can always be chosen, in the menu and the desktop app, and what is chosen holds; the tooltips say that moving edges are cleaner with the game's motion data. Default still 1/2.
+
+**Gate.** `pad_menu` picks 1/3 in a window without game data: saved, and "per frame: 1/3" is what runs, validation with synchronization 0 messages. `app`: both can be chosen in a game where nothing was found. All 55 tests: 54 passed, `default_cost` skipped (not in the performance profile; the default's path is untouched).

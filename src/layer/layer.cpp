@@ -343,9 +343,6 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice phys, const VkDevic
     return r;
 }
 
-// The schedule that runs: the one chosen, at any frame rate. 1/3 and 1/4 need the game's motion data; without it, or once it is lost, 1/2
-static bool sparse(Device& d) { return d.probe && Probe::on() && d.probe->status().motion_used > 0.3f; }   // 1/3 and 1/4 are the game's motion or nothing
-static int shares(Device& d) { return sparse(d) ? d.settings.spread : std::min(d.settings.spread, 2); }
 void free_swapchain(Device& d, Swapchain& s) {
     for (Slot& x : s.slots) {
         if (x.pending) { d.WaitForFences(d.handle, 1, &x.fence, VK_TRUE, UINT64_MAX); if (d.probe) d.probe->done(x.fence); }
@@ -662,7 +659,7 @@ bool process(Device& d, Swapchain& s, uint32_t index, VkQueue q, uint32_t family
                 }
                 std::copy(levels, levels + 5, i.levels);
             }
-            i.spread = shares(d); i.sparse = sparse(d);
+            i.spread = d.settings.spread;
             menu = d.menu.frame(in, i, d.settings, dt); input().hold(s.surface, d.menu.open()); if (d.menu.take_search() && d.probe) d.probe->forget();
         }
     }
@@ -703,7 +700,8 @@ bool process(Device& d, Swapchain& s, uint32_t index, VkQueue q, uint32_t family
         barrier(d, x.cmd, s.kept, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
     }
     if (run) {
-        if (const int n = shares(d); d.spread != n) { d.spread = n; LOG("per frame: %s", d.spread == 1 ? "all" : d.spread == 2 ? "1/2" : d.spread == 3 ? "1/3" : "1/4"); }
+        if (const int n = d.settings.spread; d.spread != n)   // the one chosen, at any frame rate, with the game's motion data or without
+            { d.spread = n; LOG("per frame: %s", d.spread == 1 ? "all" : d.spread == 2 ? "1/2" : d.spread == 3 ? "1/3" : "1/4"); }
         const AmdnrControls k{d.settings.strength, light.white, d.settings.steady ? 1.0f : 0.0f, uint32_t(d.spread), d.settings.pass2_strength, d.settings.pass2_colours ? 1.0f : 0.0f}; amdnr_set_controls(d.now.ctx, &k);
         const AmdnrLook look{AmdnrStyle(d.settings.style), d.settings.light, d.settings.detail, d.settings.skin, d.settings.colour}; amdnr_set_look(d.now.ctx, &look);
         amdnr_set_hud(d.now.ctx, d.settings.hud ? 3 : 0); amdnr_set_sharpen(d.now.ctx, d.settings.sharpen);

@@ -85,7 +85,7 @@ New in the same update:
 | Setting | What it is for |
 |---|---|
 | **Quality** | The size the network works at: Native, Quality, Balanced, Performance, Ultra Performance. Ultra Performance is clearly weaker, for when time matters most |
-| **Per frame** | How much of the network runs each frame: All, 1/2, 1/3 or 1/4. Its light is carried along with the motion in between. 1/2 nearly halves the cost; 1/3 and 1/4 take a little more off, and their light follows a little later. 1/3 is best from about 60 fps, 1/4 from about 120. Both need the game's motion data (see Game data) and are greyed without it. What you choose stays, at any frame rate |
+| **Per frame** | How much of the network runs each frame: All, 1/2, 1/3 or 1/4. Its light is carried along with the motion in between. 1/2 nearly halves the cost; 1/3 and 1/4 take a little more off, and their light follows a little later. 1/3 is best from about 60 fps, 1/4 from about 120. Both can always be chosen, but look best with the game's motion data (see Game data): without it the motion is estimated from the picture, and moving edges suffer more. What you choose stays, at any frame rate |
 | **Foveated** | Works a little coarser towards the edges of the screen, at full detail in the middle. For Native, and for Quality and Balanced on screens that are neither around 2560 nor 1920 wide; greyed where it has no effect |
 | **Steady lighting** | Keeps the network's light from flickering, on still and moving surfaces |
 | **Protect HUD** | Off by default. Keeps the game's own map, text and bars: it finds what stands still in the corners and along the top and bottom while you move. About 0.2 ms at 2560×1600. Text over a sky that does not move at all is missed, and the middle of the screen is never protected |
@@ -200,7 +200,7 @@ GPU time per frame at 2560×1600 on the 8060S, everything Everlit does included:
 
 Native with Foveated off takes 21.1 ms in HDR10 at 1/2.
 
-1/3 (and 1/4) need the game's motion data, which is off unless you start the game with `EVERLIT_GAME_DATA=1`: until then you are on All or 1/2.
+1/3 and 1/4 work in every game. They look best with the game's motion data, which is off unless you start the game with `EVERLIT_GAME_DATA=1`.
 
 Bold: the default settings. A still test picture on mains power; a game that fills the GPU itself can make them longer.
 

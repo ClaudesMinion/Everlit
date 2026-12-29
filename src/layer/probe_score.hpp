@@ -17,7 +17,7 @@ enum class Verdict { kPass, kUnsure, kMarginal, kWrong };
 // The image in use (docs/GATES.md, step 1.4). Its checks lead a weight, slowly, so that nothing is seen to switch: a hard scene lowers it, and it comes back.
 // Only a full second of plainly wrong ones, or no image, stops it at once; it returns by itself after three good seconds
 struct Health {
-    static constexpr double kHard = 1.0, kHealed = 3.0, kGap = 2.0; static constexpr float kSlow = 2.0f, kFade = 5.0f, kDoubt = 0.5f;   // kDoubt: where a scene that is only under the line leads, above the 0.3 that 1/3 and 1/4 need
+    static constexpr double kHard = 1.0, kHealed = 3.0, kGap = 2.0; static constexpr float kSlow = 2.0f, kFade = 5.0f, kDoubt = 0.5f;   // kDoubt: where a scene that is only under the line leads
     float weight = 0, target = 1; bool resting = false, waiting = false, fading = false;   // resting: after a hard failure. waiting: just learned, for the next cut. fading: coming back
     uint32_t checks = 0, passes = 0, wrong = 0, good = 0, failures = 0, off = 0; float before = 1;   // off: checks in a row that did not pass; before: where the weight was led before the first of them
     double wrong_since = 0, good_since = 0, last = -10;

@@ -65,6 +65,8 @@ Q
 # What the buttons do: a switch, a slider by one step and held, a button row, B closes, a pad's button bound to the menu and used
 (run change '' 24 'open;down;right;left;A;down;down;A;.8;RB;down;left;.4;down;left:150;.10;RB;LB;.4;B;.150' 1 $(P) && says change 'spread = 1' everlit/games/layer_test.toml && says change 'steady_light = false' everlit/games/layer_test.toml && says change 'strength = 0.99' everlit/games/layer_test.toml \
  && { grep -qE '^light = 0\.[0-9]' "$T/change/everlit/games/layer_test.toml" || { echo 'change: light did not run'; exit 1; }; }) & pids+=($!)
+# 1/3 is there without the game's motion data, and it is what runs
+(run third 'nr = true\n' 24 'open;down;right;right;A;.8;B;.60' 1 $(P) && says third 'spread = 3' everlit/games/layer_test.toml && says third 'per frame: 1/3' log) & pids+=($!)
 (run bind '' 24 'open;LB;A;.4;B;.4;A;.4;X;.10;X;.10;X;.10;down;down;right;A;.10;B;.150' 1 $(P) && says bind 'menu = "Pad X"' everlit/config.toml && says bind 'pad_menu = "select"' everlit/config.toml) & pids+=($!)
 reap
 exit $bad

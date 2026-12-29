@@ -27,7 +27,7 @@ struct MenuInfo {              // what the layer tells the menu each frame
     const char* data_word = "none";   // how it stands with them (Probe::Status)
     bool data_decided = false;   // the game has been learned, if only that it has none
     int data_learned[2] = {-1, -1}, data_cuts = 0, data_cuts_needed = 0;   // depth and motion: how far learning is, %, -1: not learning
-    int spread = 2; bool sparse = false;   // the schedule that runs; 1/3 and 1/4 can be chosen: the game has motion data
+    int spread = 2;   // the schedule that runs
     std::string problem;       // why it is not running
 };
 

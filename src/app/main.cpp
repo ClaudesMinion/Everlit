@@ -466,8 +466,8 @@ private:
                 p[n]->setToolTip(QString("%1%2×%3").arg(n == 4 ? "Ultra Performance\n" : "").arg(w).arg(h)); if (n == s_.quality) fovea_->setEnabled(f);
             }
         }
-        const auto shares = share_->findChildren<QPushButton*>(); const bool sparse = !s_.motion_image.empty() || file_used_;   // found in this game before
-        for (int n : {2, 3}) { shares[n]->setEnabled(sparse); shares[n]->setToolTip(!sparse ? "Needs the game's motion data." : n == 2 ? "Best from about 60 fps." : "Best from about 120 fps, and with Game motion on."); }
+        const auto shares = share_->findChildren<QPushButton*>();
+        for (int n : {2, 3}) shares[n]->setToolTip(QString("Best from about %1 fps. Moving edges are cleaner with the game's motion data.").arg(n == 2 ? 60 : 120));
         for (QWidget* w : passes_) w->setEnabled(s_.passes > 1);
         const bool can = fg_.look_problem().empty(), by_fg = can && s_.fg && s_.fg_auto;   // Auto sets the limit itself
         limit_->setEnabled(!by_fg && !s_.smooth); smooth_->setEnabled(!by_fg); custom_row_->setEnabled(!by_fg);
