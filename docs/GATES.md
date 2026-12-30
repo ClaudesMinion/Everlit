@@ -2398,3 +2398,4 @@ The app has no Reset for a game; Remove, which deletes its settings, puts Effici
 what is left between the two is 36 to 58 % of that change: the look differs, not only its strength. Fine detail is then no higher than Efficient's in five of six pictures.
 
 The whole `ctest`, 56 of 56, with `default_cost`, so Efficient costs what it did: time, start and memory within 3 % of the pinned figures. `full_network` ran against the test copy (`EVERLIT_TEST_DATA`); it is skipped where Full is not installed. After the last change, two words in the overlay, only the six tests it touches ran again.
+Installed on 2026-12-29 at the owner's word, after a look at the stills. Right after an install `full_network` failed once: the driver was still compiling when its windows closed. It now prepares the shaders first, and passed from a tree without any compiled ones.

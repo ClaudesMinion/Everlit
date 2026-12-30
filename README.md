@@ -32,13 +32,31 @@ its desktop app turns it on in every Steam and Proton game. It has its own in-ga
 *These three are the owner's own screenshots at 2560×1600, NR off, run through this project at Performance the way it works in HDR10, then shown here in SDR.
 Cut out at full size.*
 
-## New: custom 8060S RDNA 3.5 NR kernels
+## New: a second network, Full
 
-**Everlit now runs the network on custom GPU kernels, tuned for the Radeon 8060S.** They are based on
+![NR off, Efficient and Full in Red Dead Redemption, Gears of War: E-Day and Black Flag Resynced](docs/images/two-networks.jpg)
+
+*Red Dead Redemption, Gears of War: E-Day and Assassin's Creed Black Flag Resynced, the owner's own screenshots. Both networks at Native, Standard style, 100 % strength,
+run in HDR10 and shown here in SDR. Cut out at full size.*
+
+**Everlit can now run NVIDIA's larger network too.** Each game can be set to **Full** in the desktop app; **Efficient**, the network Everlit has always used, stays the default.
+
+- **A stronger look:** Full opens up dark places and changes skin and light more. In six test pictures its change was 1.2 to 1.7 times Efficient's. It is another look, not a sharper
+  one, and it can mute a game's coloured lights
+- **For about 1.7 times the GPU time:** 10.7 ms a frame at Balanced and 6.4 ms at Performance (2560×1600, 1/2 per frame), where Efficient takes 6.5 and 3.6 ms
+- **Tuned for the 8060S as well:** 9 to 12 % faster than its original kernels, and the picture is the same to the last bit
+- **Working sizes of its own**, chosen from more than 200 that were tried
+- **Nothing changes with Efficient:** the same picture to the last bit, in the same time and memory
+
+How to choose it, and both networks' times at every quality: [Two networks](#two-networks-efficient-and-full).
+
+## Custom 8060S RDNA 3.5 NR kernels
+
+**Everlit runs the network on custom GPU kernels, tuned for the Radeon 8060S.** They are based on
 [DLSSNR-RDNA3](https://github.com/saaaaaaaaaaaaaaaaaas/DLSSNR-RDNA3) by mochizuki0323, whose shaders are the foundation of this project. (Kernels here are the
 programs the GPU runs, nothing to do with the Linux kernel.)
 
-**6 to 9 % faster, and the picture is the same to the last bit.** Every value the network makes was compared, layer by layer, at three sizes, and the finished
+**Efficient is 6 to 9 % faster with them, and the picture is the same to the last bit.** Every value the network makes was compared, layer by layer, at three sizes, and the finished
 picture at six.
 
 | Kernel | Before | Now | |
@@ -56,13 +74,14 @@ picture at six.
 What held them back was memory: each needed more registers than the GPU has and kept writing the rest out and reading it back, up to 393 of them. The rewritten
 attention uses each result at once instead of holding it. What was tried, kept and thrown away is in [`docs/GATES.md`](docs/GATES.md).
 
-New in the same update:
+Also added lately:
 
 - **Less work around the network:** Everlit works straight on the game's own picture instead of copying it in and out, 0.2 ms a frame less in HDR10
 - **Performance looks closer to Native:** 896×560 instead of 832×528 on screens around 2560 wide, for 0.14 ms
 - **Right colours in HDR games** that had come out grey and dull
 - **A desktop app**, with one switch for every Steam and Proton game
 - **LSFG 4.0**, **Sharpen**, five quality levels, and Edge guard and Game motion from the game's own data
+- **1/3 and 1/4 per frame in every game**, with its motion data or without
 
 > **You need your own copy of NVIDIA's `nvngx_dlssnr.dll`, version 310.9.16.** It comes with games that use DLSS
 > Neural Rendering (Metro 2033 Redux has it). Setup reads the network's weights out of it once; the DLL is never
@@ -76,6 +95,7 @@ New in the same update:
 - Runs on the finished picture of a Vulkan game, or a DirectX game through Proton (DXVK, VKD3D-Proton).
 - Works out its own resolution from the game's, at any shape. Tested at 16:10 (1920×1200, 2560×1600) and 16:9 (1920×1080, 2560×1440).
 - SDR, HDR10 and scRGB. HDR is recognised by itself, also under Proton. **Auto HDR** shows SDR games in HDR10, as bright as KDE's display settings say.
+- Two networks: **Efficient**, and the stronger **Full** for games with frame rate to spare.
 - The look is yours: three styles, and sliders for light, scenery detail, skin detail and colour.
 - **Protect HUD** can keep the game's own map, text and bars as they were drawn.
 - Settings are saved per game.
@@ -266,7 +286,7 @@ downloading. It can be run again; finished steps are skipped.
 
 To remove the layer: first **Remove all** on the app's General page, if you have placed a Game data file in any game, then `tools/install_layer.sh --remove`. Weights and shaders stay in `~/.local/share/everlit`, settings in `~/.config/everlit`.
 
-To update: close your games, then `git pull` and run `tools/setup.sh` with the DLL again. When the kernels have changed, as in this update, it compiles the shaders again,
+To update: close your games, then `git pull` and run `tools/setup.sh` with the DLL again. When the kernels have changed, as in this update, it compiles the shaders again and adds what is new, such as the Full network,
 and the first start afterwards takes about a minute to show NR.
 
 Coming from linux-amdnr-rdna3: run `tools/install_layer.sh` with no game open. It takes the old layer out and moves its settings, shaders and weights.
@@ -283,6 +303,8 @@ games from elsewhere, are added by their file name.
 
 NVIDIA's file holds a second, larger network. In a game's settings in the desktop app, the last row under Picture is **Network**: **Efficient**, the default
 and what everything else on this page is about, or **Full**.
+
+<img src="docs/images/app-network.png" alt="A game's settings in the desktop app, with Network set to Full" width="620">
 
 **Full is a stronger look, not a sharper Efficient.** It changes light, skin and dark places more, for about 1.7 times the GPU time, and it is no closer to what
 Efficient aims at. It is for pictures, or for games with a lot of frame rate to spare. The in-game menu does not offer it, only names it while it runs. The choice

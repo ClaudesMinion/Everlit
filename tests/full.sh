@@ -18,6 +18,10 @@ run() {   # name, data folder, width, height, settings, keys, frames
 says() { grep -qF -- "$2" "$T/$1/log" || { echo "$1: the log lacks \"$2\""; grep '^\[everlit\]' "$T/$1/log" | head; bad=1; }; }
 never() { ! grep -qF -- "$2" "$T/$1/log" || { echo "$1: the log has \"$2\""; bad=1; }; }
 has() { grep -qx -- "$2" "$T/$1/everlit/games/layer_test.toml" || { echo "$1: the file lacks $2"; cat "$T/$1/everlit/games/layer_test.toml"; bad=1; }; }
+# after an install the driver compiles the shaders first, which takes longer than the windows below wait
+for m in full ultra; do
+  "$B/headless_test" "$T/1280" 1280 800 --model $m --preset balanced --format rgba8 --frames 1 --root "$DATA/root" --weights "$DATA/$W" > "$T/first" 2>&1 || { echo "$m did not run without a window"; tail -5 "$T/first"; exit 1; }
+done
 OPEN='Pad open@60,Pad down@70,Pad right@76,Pad right@82,Pad A@88,Pad B@110'   # the menu, 1/3 for 1/2, and closed again: saved
 mkdir -p "$T/less/$W"; ln -s "$DATA/root" "$T/less/root"; for f in "$DATA/$W"/CC_SMALL*.bin; do ln -s "$f" "$T/less/$W/"; done
 mkdir -p "$T/torn/$W"; cp -rH --reflink=auto "$DATA/root" "$T/torn/root"; rm -f "$T/torn/root/dlssnr-amd/"*.bin; for f in "$DATA/$W"/*.bin; do ln -s "$f" "$T/torn/$W/"; done
