@@ -2069,7 +2069,7 @@ Difference of Subject at 150 % to 100 %, on the HUD, codes of 1023:
 - **Not from the first frame:** lettering is exact at once, the rest takes about a second to be known. A subtitle that has just come up has the change between its letters for a dozen frames.
 - **The scene keeps it:** change on near parts at 150 % x1.45 (RDR, whose map lies on the nearest rider), 1.41 (Gears), 1.50 (Black Flag), over 44 frames. Flicker there x1.63, 1.23, 1.51: RDR's is above its change (1.50 before), as the map's place is learned in those frames.
 - **Tried:** tiles from their first frame on. Paving in Havana was taken for HUD for a moment and left dark squares in the change. Dropped for the dozen frames.
-- **Cost:** 0.1 to 0.35 ms for Subject, 0.23 to 0.28 ms for Grain, the finder in both.
+- **Cost:** 0.1 to 0.35 ms for Subject, 0.23 to 0.28 ms for Grain, the finder in both. **Wrong, corrected 2026-12-29:** at 2560x1600 they were 0.98 and 0.77 ms ("Grain and Subject for less").
 - **Found on the way:** with depth in use, very strong colours were cut at BT.709's edge even where nothing was taken or added (35 of 1023 in RDR's red menu; Sky and Distance too). Fixed: far places changed 0.77 -> 0.0000 %.
 
 **Grain in scRGB, measured as HDR10 was** (8 stills, both in PQ codes of 255):
@@ -2088,7 +2088,7 @@ and a loaded machine made this test wait longer than that between two. With the 
 
 **Dropped by the owner:** the network on the picture only where a film's black bars are (part 1 of `BRIEF-hud-bars-auto-quality.md`). It would make the load step when bars come and go.
 
-## Controller, A: the menu by a pad (2026-12-28): **built and tested by simulated pads; checked by hand in RDR by the owner (the pad is kept from the game while the menu is open); one other game still to try**
+## Controller, A: the menu by a pad (2026-12-28): **built and tested by simulated pads; checked by hand in RDR by the owner (the pad is kept from the game while the menu is open), then in GTA 6 and Spec Ops: The Line too: closed**
 
 `BRIEF-controller-input-file-1200.md`, part A. `src/layer/pads.cpp` reads every pad from evdev on a thread of its own; a frame only takes what has come in (0.03 ms at most). No new library.
 
@@ -2399,3 +2399,37 @@ what is left between the two is 36 to 58 % of that change: the look differs, not
 
 The whole `ctest`, 56 of 56, with `default_cost`, so Efficient costs what it did: time, start and memory within 3 % of the pinned figures. `full_network` ran against the test copy (`EVERLIT_TEST_DATA`); it is skipped where Full is not installed. After the last change, two words in the overlay, only the six tests it touches ran again.
 Installed on 2026-12-29 at the owner's word, after a look at the stills. Right after an install `full_network` failed once: the driver was still compiling when its windows closed. It now prepares the shaders first, and passed from a tree without any compiled ones.
+
+## Grain and Subject for less (2026-12-29, Part 2 of `BRIEF-new-engine-test.md`): **Grain 0.77 -> 0.33 ms, gate met; Subject 0.98 -> 0.50 ms, gate of 0.35 missed; the picture is the same to the bit**
+
+GPU ms a frame, 2560x1600, HDR10, Performance, 1/2; three recorded clips (RDR, Gears, Black Flag), old and new turn about, 6 rounds, median. Spread within a setting 0.02 to 0.10.
+
+| | more than | before | now |
+| --- | --- | --- | --- |
+| Protect HUD | the default | +0.38 | **+0.33** |
+| Grain | the default | +0.77 | **+0.33** |
+| Sky | Game motion | +0.15 | +0.16 |
+| Subject | Game motion | +0.98 | **+0.50** |
+| Subject and Grain | Game motion | +1.03 | **+0.55** |
+
+The default and Game motion alone: 3.52 and 3.76 ms, before and now. The cost table of 2026-12-28 was right (0.70 and 1.06 on its made-up scene), the 0.1 to 0.35 ms of the picture-decisions entry was not.
+
+**The map before** (Grain alone): marking the HUD 0.35, the strokes of the lettering 0.12, what stands still 0.08, lettering kept 0.08, tiles 0.05, judging the lettering 0.03; the HDR step behind the marks took 0.15 longer. So the marks cost more than finding the HUD.
+
+| Tried, in this order | saved |
+| --- | --- |
+| Tiles without HUD are not written, and the enlargement does not read them | 0.15 |
+| `amdnr_text.comp`'s keeping pass folded into the marks; the sum round each tile shared by 8x8 of them | 0.09 |
+| The marks' bookkeeping without atomics | 0.03 |
+| **That bookkeeping in a pass of its own, an invocation per tile and not 256** | **0.25** |
+| The strokes' pixels read once into shared memory | -0.04, dropped |
+| What stands still and what is lettering found side by side, not one after the other | 0.05 |
+
+Savings are each step's own time, so they do not add up to the table above.
+
+What is left of Subject: the finder and the marks (about 0.32), the depth's preparation (0.09) and the share of the change by depth (0.08); the last two Sky pays as well. Under 0.35 it would have to do without the HUD's place. It is off by default and costs nothing there.
+
+- **Same to the bit as before:** 44 frames of each clip in HDR10 (default, Grain, Protect HUD, Subject, both), 40 frames in HDR10, SDR and scRGB, straight on the game's image and through a copy. So the HUD is left alone as logged on 2026-12-28.
+- **Validation with synchronization:** 15 runs over the same settings and formats, 0 messages.
+- **GPU memory:** 128 KB more with either on, none at the default.
+- **The whole `ctest`**, three at once: 55 of 55, then `default_cost` alone: passed.

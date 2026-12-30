@@ -82,6 +82,7 @@ Also added lately:
 - **A desktop app**, with one switch for every Steam and Proton game
 - **LSFG 4.0**, **Sharpen**, five quality levels, and Edge guard and Game motion from the game's own data
 - **1/3 and 1/4 per frame in every game**, with its motion data or without
+- **Grain and Subject at about half their old cost** or less, with the same picture; Protect HUD is a little faster too
 
 > **You need your own copy of NVIDIA's `nvngx_dlssnr.dll`, version 310.9.16.** It comes with games that use DLSS
 > Neural Rendering (Metro 2033 Redux has it). Setup reads the network's weights out of it once; the DLL is never
@@ -108,9 +109,9 @@ Also added lately:
 | **Per frame** | How much of the network runs each frame: All, 1/2, 1/3 or 1/4. Its light is carried along with the motion in between. 1/2 nearly halves the cost; 1/3 and 1/4 take a little more off, and their light follows a little later. 1/3 is best from about 60 fps, 1/4 from about 120. Both can always be chosen, but look best with the game's motion data (see Game data): without it the motion is estimated from the picture, and moving edges suffer more. What you choose stays, at any frame rate |
 | **Foveated** | Works a little coarser towards the edges of the screen, at full detail in the middle. For Native, and for Quality and Balanced on screens that are neither around 2560 nor 1920 wide; greyed where it has no effect |
 | **Steady lighting** | Keeps the network's light from flickering, on still and moving surfaces |
-| **Protect HUD** | Off by default. Keeps the game's own map, text and bars: it finds what stands still in the corners and along the top and bottom while you move. About 0.2 ms at 2560×1600. Text over a sky that does not move at all is missed, and the middle of the screen is never protected |
+| **Protect HUD** | Off by default. Keeps the game's own map, text and bars: it finds what stands still in the corners and along the top and bottom while you move. About 0.3 ms at 2560×1600. Text over a sky that does not move at all is missed, and the middle of the screen is never protected |
 | **Compare** | A line across the screen: the game's own picture on its left |
-| **Grain** | On the Advanced page, off by default. Fine grain over the network's change; it can hide flicker at the small sizes |
+| **Grain** | On the Advanced page, off by default. Fine grain over the network's change; it can hide flicker at the small sizes. The game's own text and map stay free of it. About 0.3 ms at 2560×1600 |
 | **Highlights** | On the Advanced page, off by default. Bright lights keep the game's own colour, where the network makes them paler |
 
 **A new game starts with NR off.** Turn it on with Delete or in the menu; the choice is kept for that game. The other settings
@@ -166,7 +167,7 @@ Where it finds them, an **Advanced** button appears on the Look page:
 
 - **Edge guard** (off by default) fills places that have just come into view with light from things equally far away. It helps little
 - **Game motion** carries the light along with the game's own motion instead of a measured one
-- **Sky**, **Distance** and **Subject** (all neutral by default) take some of the change back in the sky or far away, or add to it on what is closest
+- **Sky**, **Distance** and **Subject** (all neutral by default) take some of the change back in the sky or far away, or add to it on what is closest. Subject takes about 0.5 ms at 2560×1600, the others about 0.2 ms
 
 They work from 1/2 per frame on. Game motion does most and costs about 0.2 ms, Edge guard about 0.1 ms. Not every game has images it can use; "No game data" then stands in the button's place, and everything else works as usual.
 

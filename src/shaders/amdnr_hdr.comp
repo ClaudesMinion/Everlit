@@ -43,6 +43,11 @@ vec3 linear_of(vec3 v) {
 #if PASS >= 4
 #define MARKS 1
 layout(set = 1, binding = 4, rgba16f) uniform readonly image2D marks;   // a: how much of a HUD is here; cb.ResidualHistoryValid: it is this frame's
+layout(set = 1, binding = 3, std430) readonly buffer Words { uint words[]; };   // behind all else there, a tile each, its low two bits: 0 no HUD, 1 as `marks` has it, 2 all HUD
+float hud_at(ivec2 p) {
+    const uvec2 g = (uvec2(cb.Width, cb.Height) + 15u) / 16u, t = uvec2(p) / 16u; const uint s = words[g.x * g.y * 19u + 4u + 32768u + t.y * g.x + t.x] & 3u;
+    return s == 1u ? clamp(imageLoad(marks, p).a, 0.0, 1.0) : float(s >> 1);
+}
 #endif
 #if PASS == 3 || PASS == 5
 #undef PASS
@@ -121,7 +126,7 @@ void main() {
     else { P = model_value(texelFetch(t0, p, 0).rgb); M = model_value(texelFetch(t1, p, 0).rgb); }
     if (cb.Padding[2] != 0u) M = ungrade(M, P);
 #ifdef MARKS
-    const float scene = cb.ResidualHistoryValid != 0u ? 1.0 - clamp(imageLoad(marks, p).a, 0.0, 1.0) : 1.0;
+    const float scene = cb.ResidualHistoryValid != 0u ? 1.0 - hud_at(p) : 1.0;
 #else
     const float scene = 1.0;
 #endif

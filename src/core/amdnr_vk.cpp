@@ -29,6 +29,7 @@
 #include "amdnr_hud0_spv.h"
 #include "amdnr_hud_guide_spv.h"
 #include "amdnr_hud_marks_spv.h"
+#include "amdnr_hud_mark_tiles_spv.h"
 #include "amdnr_sharpen_spv.h"
 #include "amdnr_hud1_spv.h"
 #include "amdnr_hud2_spv.h"
@@ -175,7 +176,7 @@ struct AmdnrContext_T {
     bool hud = false, hu_fresh = true, hu_began = true; uint32_t hu_odd = 0;
     VkDescriptorSetLayout hu_layout = VK_NULL_HANDLE;
     VkPipelineLayout hu_pipe_layout = VK_NULL_HANDLE;
-    VkPipeline hu_pipe[10] = {};   // amdnr_hud.comp, then amdnr_text.comp, then the first of them with the game's motion, and the second that only marks
+    VkPipeline hu_pipe[11] = {};   // amdnr_hud.comp, then amdnr_text.comp, then the first of them with the game's motion, the second that only marks, and the tiles for it
     VkPipelineLayout mk_pipe_layout = VK_NULL_HANDLE;   // hdr_layout, and hu_set for the marks
     AmdnrFinish finish{}; bool marks = false;   // marks: this frame the HUD is looked for only to leave it alone (no hud)
     VkDescriptorPool hu_pool = VK_NULL_HANDLE;
@@ -465,9 +466,9 @@ struct AmdnrContext_T {
             VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO}; ai.descriptorPool = hu_pool; ai.descriptorSetCount = 1; ai.pSetLayouts = &hu_layout;
             if (!hu_set) vk_check(vkAllocateDescriptorSets(v, &ai, &hu_set), "vkAllocateDescriptorSets");
             if (config.game_data) for (VkDescriptorSet& set : hu_guided) if (!set) vk_check(vkAllocateDescriptorSets(v, &ai, &set), "vkAllocateDescriptorSets");
-            const struct { const uint32_t* code; size_t size; } code[10] = {{amdnr_hud0_spv, sizeof amdnr_hud0_spv}, {amdnr_hud1_spv, sizeof amdnr_hud1_spv}, {amdnr_hud2_spv, sizeof amdnr_hud2_spv},
-                {amdnr_text0_spv, sizeof amdnr_text0_spv}, {amdnr_text1_spv, sizeof amdnr_text1_spv}, {amdnr_text2_spv, sizeof amdnr_text2_spv}, {amdnr_text3_spv, sizeof amdnr_text3_spv}, {amdnr_text4_spv, sizeof amdnr_text4_spv}, {amdnr_hud_guide_spv, sizeof amdnr_hud_guide_spv}, {amdnr_hud_marks_spv, sizeof amdnr_hud_marks_spv}};
-            for (uint32_t i = 0; i < 10; ++i) {
+            const struct { const uint32_t* code; size_t size; } code[11] = {{amdnr_hud0_spv, sizeof amdnr_hud0_spv}, {amdnr_hud1_spv, sizeof amdnr_hud1_spv}, {amdnr_hud2_spv, sizeof amdnr_hud2_spv},
+                {amdnr_text0_spv, sizeof amdnr_text0_spv}, {amdnr_text1_spv, sizeof amdnr_text1_spv}, {amdnr_text2_spv, sizeof amdnr_text2_spv}, {amdnr_text3_spv, sizeof amdnr_text3_spv}, {amdnr_text4_spv, sizeof amdnr_text4_spv}, {amdnr_hud_guide_spv, sizeof amdnr_hud_guide_spv}, {amdnr_hud_marks_spv, sizeof amdnr_hud_marks_spv}, {amdnr_hud_mark_tiles_spv, sizeof amdnr_hud_mark_tiles_spv}};
+            for (uint32_t i = 0; i < 11; ++i) {
                 if (hu_pipe[i]) continue;
                 VkShaderModuleCreateInfo mi{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
                 mi.codeSize = code[i].size; mi.pCode = code[i].code;
@@ -489,7 +490,7 @@ struct AmdnrContext_T {
         if (!hu_kept.image) hu_kept = make_image(W, H, kF16, VK_IMAGE_USAGE_STORAGE_BIT);
         if (!hu_tiles) {
             VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-            bi.size = VkDeviceSize((W + 15) / 16) * ((H + 15) / 16) * (24 + 44 + 4) + 16 + 32768 * 4; bi.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+            bi.size = VkDeviceSize((W + 15) / 16) * ((H + 15) / 16) * (24 + 44 + 12) + 16 + 32768 * 4; bi.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
             vk_check(vkCreateBuffer(v, &bi, nullptr, &hu_tiles), "vkCreateBuffer");
         }
         if (!hu_memory) {
@@ -528,7 +529,7 @@ struct AmdnrContext_T {
         vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &b, 0, nullptr, 0, nullptr);
         const int by = marks ? 3 : hud_by;
         const bool led = !pass && follow > 0.5f && (by & 1) && hu_guided[0];   // the game's motion is there to tell the HUD by
-        const struct { uint32_t w, h, odd, fresh, linear; float zero, x, y; } k{W, H, hu_odd, (pass == 2 ? hu_began : hu_fresh) ? 1u : 0u, linear ? 1u : 0u, led ? game.motion_zero : 0.0f, led ? game.motion_x * float(W) : 0.0f, led ? game.motion_y * float(H) : 0.0f};
+        const struct { uint32_t w, h, odd, fresh, linear; float zero, x, y; } k{W, H, hu_odd, (pass == 2 ? hu_began : hu_fresh) ? 1u : 0u, (linear ? 1u : 0u) | (marks ? 2u : 0u), led ? game.motion_zero : 0.0f, led ? game.motion_x * float(W) : 0.0f, led ? game.motion_y * float(H) : 0.0f};
         VkDescriptorSet with = hu_set;
         if (straight) with = pass ? straight->hud : with_view(hu_set, straight->hud, {2, 3, 4}, hdr_sampler, 0, 1);   // one set for both passes
         if (led) {
@@ -545,9 +546,14 @@ struct AmdnrContext_T {
         };
         const bool still = (by & 1) != 0, text = (by & 2) != 0;
         if (!pass) {
-            if (still) { go(2, true); settle(cmd); go(led ? 8 : 0, false); }
-            if (text) { if (still) settle(cmd); go(3, false); settle(cmd); go(7, true); settle(cmd); go(4, true); settle(cmd); go(5, false); }
-        } else if (pass == 2) { go(9, false); settle(cmd); }
+            // what stands still and what is lettering are found side by side: neither reads what the other writes
+            if (still) go(2, true);
+            if (text) go(3, false);
+            settle(cmd);
+            if (text) { go(7, true); settle(cmd); go(4, true); }
+            if (still) go(led ? 8 : 0, false);
+            if (text && !marks) { settle(cmd); go(5, false); }   // the marks have this in them
+        } else if (pass == 2) { settle(cmd); go(10, true); settle(cmd); go(9, false); }   // not waited for: only the enlargement reads them
         else {
             if (still) go(1, false);
             if (text) { if (still) settle(cmd); go(6, false); }
@@ -1673,9 +1679,9 @@ AMDNR_API AmdnrResult amdnr_record_dispatch(AmdnrContext ctx, VkCommandBuffer cm
             const uint32_t over = c.marks || grain > 0.0f ? 2 : 0;   // amdnr_hdr.comp's passes 4 and 5 for 2 and 3
             if (track) constants.model_work_scale = std::min(constants.model_work_scale, 0.999f);   // PASS 2 takes its edits, at 100 % too
             if (finds && half != 2) {
-                barrier(cmd, frame.image, in(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL), VK_IMAGE_LAYOUT_GENERAL, kXfer, VK_ACCESS_TRANSFER_WRITE_BIT, cs, srw);
+                if (!straight) barrier(cmd, frame.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL, kXfer, VK_ACCESS_TRANSFER_WRITE_BIT, cs, srw);
                 c.hud_pass(cmd, 0, hdr && !pq); if (c.marks) c.hud_pass(cmd, 2, hdr && !pq);
-                barrier(cmd, frame.image, VK_IMAGE_LAYOUT_GENERAL, in(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL), cs, srw, kXfer, VK_ACCESS_TRANSFER_WRITE_BIT);
+                if (!straight) barrier(cmd, frame.image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, cs, srw, kXfer, VK_ACCESS_TRANSFER_WRITE_BIT);
             }
             if (half != 2) {
             if (hdr) {

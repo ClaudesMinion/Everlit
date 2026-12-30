@@ -168,6 +168,11 @@ add_custom_command(OUTPUT ${out}
   COMMAND ${GLSLANG} -V --target-env vulkan1.3 -DPASS=1 -DMARKS=1 --vn amdnr_hud_marks_spv -o ${out} ${CMAKE_SOURCE_DIR}/src/shaders/amdnr_hud.comp
   DEPENDS src/shaders/amdnr_hud.comp)
 list(APPEND AMDNR_HUD_SPV ${out})
+set(out ${CMAKE_BINARY_DIR}/gen/amdnr_hud_mark_tiles_spv.h)
+add_custom_command(OUTPUT ${out}
+  COMMAND ${GLSLANG} -V --target-env vulkan1.3 -DPASS=3 -DMARKS=1 --vn amdnr_hud_mark_tiles_spv -o ${out} ${CMAKE_SOURCE_DIR}/src/shaders/amdnr_hud.comp
+  DEPENDS src/shaders/amdnr_hud.comp)
+list(APPEND AMDNR_HUD_SPV ${out})
 foreach(pass 0 1 2 3 4)
   set(out ${CMAKE_BINARY_DIR}/gen/amdnr_text${pass}_spv.h)
   add_custom_command(OUTPUT ${out}

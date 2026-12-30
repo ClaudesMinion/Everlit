@@ -7,11 +7,12 @@
 // PASS 1 is there once more with MARKS: nothing is put back, how much of a HUD each pixel is goes into `kept`'s alpha, lettering (amdnr_text.comp)
 // included, for what is to leave the HUD alone (amdnr_hdr.comp). A tile that has had some of it for a dozen
 // frames counts as a whole, softly: scene taken for HUD does not stay in one that long.
+//   PASS 3, only before MARKS, an invocation per tile: how surely it has HUD, and whether MARKS has anything to do in it
 // PASS 0 is there once more with GUIDE, for games whose own motion is known: what stands still where the game says the scene moves is no
 // scene, and one frame of that is as good as twenty of waiting.
 // `was`: a pixel in 32 bits: brightness (11) and red against blue (10) of the frame before, score (6), and the frames it has stood
 // still while things moved (5). `kept`: the game's own pixels, only in tiles that had HUD in or beside them a frame ago.
-#if PASS == 2
+#if PASS == 2 || PASS == 3
 layout(local_size_x = 8, local_size_y = 8) in;
 #else
 layout(local_size_x = 16, local_size_y = 16) in;
@@ -24,16 +25,16 @@ struct Tile { uint moved[2], cells[2], inside, flags; };   // per frame parity: 
 const uint kSought = 1u, kStir = 2u, kSave = 4u;   // HUDs sit here; the picture around it moved; `kept` is this frame's
 layout(set = 0, binding = 3, std430) buffer Tiles { Tile tiles[]; };
 #ifdef MARKS
-layout(set = 0, binding = 3, std430) buffer Words { uint words[]; };   // the same buffer: amdnr_text.comp's tiles are behind these, and last a word per tile of our own, how surely it has HUD (0 .. 32), a half for each frame parity
+layout(set = 0, binding = 3, std430) buffer Words { uint words[]; };   // the same buffer: amdnr_text.comp's tiles are behind these, and last three words per tile of our own: how surely it has HUD (0 .. 32), for each frame parity, and mark_at's
 #endif
-layout(push_constant) uniform K { ivec2 size; uint odd, fresh, linear; float zero; vec2 scale; } k;   // zero, scale: GUIDE's
+layout(push_constant) uniform K { ivec2 size; uint odd, fresh, linear; float zero; vec2 scale; } k;   // linear: 1 scRGB, 2 only MARKS follows; zero, scale: GUIDE's
 
 const float kStill = 1.01 / 255.0, kMoved = 2.0 / 255.0, kEdge = 10.0 / 255.0;
 const vec3 kLuma = vec3(0.2126, 0.7152, 0.0722);
 ivec2 grid() { return (k.size + 15) / 16; }
 uint at(ivec2 t) { return uint(t.y * grid().x + t.x); }
 bool in_grid(ivec2 t) { return all(greaterThanEqual(t, ivec2(0))) && all(lessThan(t, grid())); }
-vec3 shown(vec3 v) { return k.linear != 0u ? sqrt(clamp(v, 0.0, 12.5) / 5.0) : v; }   // a step the eye sees, about
+vec3 shown(vec3 v) { return (k.linear & 1u) != 0u ? sqrt(clamp(v, 0.0, 12.5) / 5.0) : v; }   // a step the eye sees, about
 vec3 game(ivec2 p) { return shown(texelFetch(frame_in, clamp(p, ivec2(0), k.size - 1), 0).rgb); }
 float lum(ivec2 p) { return dot(game(p), kLuma); }
 // How many frames of proof a place needs; above 60: never
@@ -60,6 +61,13 @@ bool elsewhere(ivec2 p, float y, float rb) {
     const vec3 c = game(to); return max(abs(clamp(dot(c, kLuma), 0.0, 1.6) - y), abs(clamp(c.r - c.b, -1.0, 1.0) - rb)) > kEdge;
 }
 #endif
+#ifdef MARKS
+uint tile_count() { return uint(grid().x * grid().y); }
+uint text_at(ivec2 t) { return tile_count() * 6u + at(t) * 11u; }
+uint sure_at(ivec2 t, uint odd) { return tile_count() * (17u + odd) + 4u + 32768u + at(t); }
+uint mark_at(ivec2 t) { return sure_at(t, 2u); }   // the low two bits: 0 no HUD in it, 1 as `kept` has it, 2 all of it; the rest: how surely the surest of it and its neighbours has HUD
+float as_whole(uint sure) { return smoothstep(12.0, 24.0, float(sure)); }
+#endif
 #if PASS == 0
 shared uint s_moved, s_cells;
 void main() {
@@ -72,7 +80,7 @@ void main() {
         const vec3 raw = texelFetch(frame_in, p, 0).rgb, c = shown(raw);
         const float y = clamp(dot(c, kLuma), 0.0, 1.6), rb = clamp(c.r - c.b, -1.0, 1.0);
         const uint seen = uint(y * 1275.0 + 0.5) << 21 | uint((rb + 1.0) * 510.0 + 0.5) << 11;
-        if ((flags & kSave) != 0u) imageStore(kept, p, vec4(raw, 1.0));
+        if ((flags & kSave) != 0u && (k.linear & 2u) == 0u) imageStore(kept, p, vec4(raw, 1.0));
         if (k.fresh != 0u) imageStore(was, p, uvec4(seen));
         else {
             const uint old = imageLoad(was, p).r, state = old & 2047u;
@@ -102,9 +110,31 @@ void main() {
 #elif PASS == 1
 #ifdef MARKS
 shared float s_round[9];
-uint tile_count() { return uint(grid().x * grid().y); }
-uint text_flags(ivec2 t) { return words[tile_count() * 6u + at(t) * 11u + 7u]; }
-uint sure_at(ivec2 t) { return tile_count() * 17u + 4u + 32768u + at(t); }
+// Lettering as amdnr_text.comp's PASS 2 has it, whose place this takes: the strokes and flags of the tiles round here
+shared uint s_bits[18]; shared float s_menu[9]; shared bool s_text, s_inks, s_black; shared float s_whole;
+void text_tiles(ivec2 t) {
+    bool inks = false, menu = false, black = false;
+    for (int i = 0; i < 9; ++i) {
+        const ivec2 q = t + ivec2(i % 3, i / 3) - 1; const bool there = in_grid(q); const uint j = text_at(clamp(q, ivec2(0), grid() - 1)), f = words[j + 7u]; const bool ink = there && (f & 1u) != 0u;
+        for (int b = 0; b < 2; ++b) s_bits[i * 2 + b] = ink ? words[j + uint(b)] : 0u;
+        s_menu[i] = (f & 2u) != 0u ? 1.0 : 0.0; inks = inks || ink; menu = menu || (f & 2u) != 0u; black = black || (there && (f & 8u) != 0u);
+    }
+    const uint sums = tile_count() * 17u; const float all = float(tile_count());
+    s_whole = smoothstep(0.45, 0.6, float(words[sums]) / all) * smoothstep(0.01, 0.02, float(words[sums + 1u]) / all);
+    s_inks = inks; s_black = black; s_text = inks || menu || black || s_whole > 0.0;
+}
+float lettering(ivec2 p, ivec2 l, int i, vec2 w) {
+    if (!s_text) return 0.0;
+    float m = max(smoothstep(0.0, 0.5, mix(mix(s_menu[i], s_menu[i + 1], w.x), mix(s_menu[i + 3], s_menu[i + 4], w.x), w.y)), s_whole);
+    if (s_black) { const vec3 c = game(p); if (max(c.x, max(c.y, c.z)) < 0.0015) m = 1.0; }
+    if (s_inks && m < 1.0) for (int y = -3; y <= 3; ++y) for (int x = -3; x <= 3; ++x) {
+        const ivec2 q = l + 16 + ivec2(x, y), c = q >> 4, o = q & 15;
+        if (((o.x | o.y) & 1) != 0) continue;
+        const uint n = uint(o.y * 4 + (o.x >> 1));
+        if ((s_bits[(c.y * 3 + c.x) * 2 + int(n >> 5)] >> (n & 31u) & 1u) != 0u) m = max(m, max(abs(x), abs(y)) <= 2 ? 1.0 : 0.5);
+    }
+    return m;
+}
 #endif
 shared uint s_near[9];
 shared float s_in[9];
@@ -116,7 +146,9 @@ bool cell(ivec2 c) {   // 4x4 cells counted from the tile to the upper left
 void main() {
     const ivec2 p = ivec2(gl_GlobalInvocationID.xy), t = ivec2(gl_WorkGroupID.xy), l = ivec2(gl_LocalInvocationID.xy);
     const bool here = (tiles[at(t)].flags & kSave) != 0u;
-#ifndef MARKS
+#ifdef MARKS
+    if ((words[mark_at(t)] & 3u) != 1u) return;
+#else
     if (!here) return;
 #endif
     if (gl_LocalInvocationIndex == 0u) {
@@ -128,28 +160,21 @@ void main() {
             s_in[i] = float(tiles[at(clamp(q, ivec2(0), grid() - 1))].inside) / 32.0;
             any_hud = any_hud || s_near[i] != 0u || s_in[i] > 0.0;
 #ifdef MARKS
-            s_round[i] = 0.0;
+            uint sure = there ? words[mark_at(q)] >> 2 : 0u;
+            if (!there && k.fresh == 0u) for (int j = 0; j < 9; ++j) { const ivec2 o = q + ivec2(j % 3, j / 3) - 1; if (in_grid(o)) sure = max(sure, words[sure_at(o, 1u - k.odd)]); }   // past the frame's edge: from those inside
+            s_round[i] = as_whole(sure);
 #endif
         }
 #ifdef MARKS
-        const uint own_at = sure_at(t); const bool has = (tiles[at(t)].cells[k.odd] >> 16) != 0u || tiles[at(t)].inside >= 2u || (text_flags(t) & 3u) != 0u;
-        uint sure = 0u;
-        if (k.fresh == 0u) for (int y = -2; y <= 2; ++y) for (int x = -2; x <= 2; ++x) if (in_grid(t + ivec2(x, y))) {   // each with its neighbours: the gaps between words and round a key's name belong to them
-            const uint u = atomicOr(words[sure_at(t + ivec2(x, y))], 0u) >> (16u * (1u - k.odd)) & 0xffffu;   // as the last frame left it
-            if (x == 0 && y == 0) sure = u;
-            if (u != 0u) for (int b = max(y - 1, -1); b <= min(y + 1, 1); ++b) for (int a = max(x - 1, -1); a <= min(x + 1, 1); ++a) { const int j = b * 3 + a + 4; s_round[j] = max(s_round[j], smoothstep(12.0, 24.0, float(u))); }
-        }
-        const uint next_sure = has ? min(sure + 1u, 32u) : sure - min(sure, 2u);
-        atomicAnd(words[own_at], 0xffff0000u >> (16u * k.odd)); atomicOr(words[own_at], next_sure << (16u * k.odd));
+        text_tiles(t);
 #endif
         s_any = any_hud && here;
     }
     memoryBarrierShared(); barrier();
 #ifdef MARKS
     if (any(greaterThanEqual(p, k.size))) return;
-    const bool letters = (text_flags(t) & 4u) != 0u;   // amdnr_text.comp's kSaved
     const vec2 tf = (vec2(l) + 0.5) / 16.0 + 0.5; const ivec2 tb = ivec2(floor(tf)); const vec2 tw = tf - vec2(tb); const int ti = tb.y * 3 + tb.x;
-    const float text = max(letters ? imageLoad(kept, p).a : 0.0, smoothstep(0.0, 0.5, mix(mix(s_round[ti], s_round[ti + 1], tw.x), mix(s_round[ti + 3], s_round[ti + 4], tw.x), tw.y)));
+    const float text = max(lettering(p, l, ti, tw), smoothstep(0.0, 0.5, mix(mix(s_round[ti], s_round[ti + 1], tw.x), mix(s_round[ti + 3], s_round[ti + 4], tw.x), tw.y)));
     if (!s_any) { imageStore(kept, p, vec4(0.0, 0.0, 0.0, text)); return; }
 #else
     if (!s_any || any(greaterThanEqual(p, k.size))) return;
@@ -178,7 +203,25 @@ void main() {
     imageStore(frame_out, p, vec4(mix(now.rgb, imageLoad(kept, p).rgb, m), now.a));
 #endif
 }
+#elif PASS == 3
+void main() {
+    const ivec2 t = ivec2(gl_GlobalInvocationID.xy); if (!in_grid(t)) return;
+    uint sure = 0u, most = 0u, near[9] = uint[9](0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u);
+    if (k.fresh == 0u) for (int y = -2; y <= 2; ++y) for (int x = -2; x <= 2; ++x) if (in_grid(t + ivec2(x, y))) {   // each with its neighbours: the gaps between words and round a key's name belong to them
+        const uint u = words[sure_at(t + ivec2(x, y), 1u - k.odd)];   // as the last frame left it
+        if (x == 0 && y == 0) sure = u;
+        most = max(most, u);
+        for (int b = max(y - 1, -1); b <= min(y + 1, 1); ++b) for (int a = max(x - 1, -1); a <= min(x + 1, 1); ++a) near[b * 3 + a + 4] = max(near[b * 3 + a + 4], u);
+    }
+    bool still = false, text = false; uint least = 32u;
+    for (int i = 0; i < 9; ++i) { const ivec2 q = t + ivec2(i % 3, i / 3) - 1; if (!in_grid(q)) continue; least = min(least, near[i]); still = still || tiles[at(q)].cells[k.odd] != 0u || tiles[at(q)].inside != 0u; text = text || (words[text_at(q) + 7u] & 11u) != 0u; }
+    const Tile own = tiles[at(t)]; const bool has = (own.cells[k.odd] >> 16) != 0u || own.inside >= 2u || (words[text_at(t) + 7u] & 3u) != 0u;
+    const uint sums = tile_count() * 17u; const float all = float(tile_count()), whole = smoothstep(0.45, 0.6, float(words[sums]) / all) * smoothstep(0.01, 0.02, float(words[sums + 1u]) / all);   // a menu over most of the screen
+    words[sure_at(t, k.odd)] = has ? min(sure + 1u, 32u) : sure - min(sure, 2u);
+    words[mark_at(t)] = near[4] << 2 | (least >= 24u || whole >= 1.0 ? 2u : (still && (own.flags & kSave) != 0u) || most > 12u || text || whole > 0.0 ? 1u : 0u);
+}
 #else
+shared uint s_far[1024], s_row[256];   // the tiles round these 8x8: how much moved in them and whether they count, then summed along the rows
 bool hud_tile(ivec2 t) { return in_grid(t) && (tiles[at(t)].cells[1u - k.odd] >> (k.scale.x != 0.0 ? 16 : 0)) != 0u; }
 int reach(ivec2 t, ivec2 d, int far) {   // by motion the lines a map draws are found too, so not the first but the last there is: its rim
     const bool led = k.scale.x != 0.0; int last = -1;
@@ -186,20 +229,22 @@ int reach(ivec2 t, ivec2 d, int far) {   // by motion the lines a map draws are 
     return last;
 }
 void main() {
-    const ivec2 t = ivec2(gl_GlobalInvocationID.xy);
+    const ivec2 t = ivec2(gl_GlobalInvocationID.xy), l = ivec2(gl_LocalInvocationID.xy), first = ivec2(gl_WorkGroupID.xy) * 8;
+    const uint last = 1u - k.odd; const int r = clamp(k.size.y / 360, 2, 12), wide = 8 + 2 * r;
+    if (k.fresh == 0u) for (int j = int(gl_LocalInvocationIndex); j < wide * wide; j += 64) {
+        const ivec2 q = first - r + ivec2(j % wide, j / wide); const uint i = at(q);
+        s_far[j] = in_grid(q) && sought(q) ? tiles[i].moved[last] | 0x10000u : 0u;
+    }
+    memoryBarrierShared(); barrier();
+    for (int j = int(gl_LocalInvocationIndex); j < 8 * wide; j += 64) { uint s = 0u; for (int x = 0; x <= 2 * r; ++x) s += s_far[j / 8 * wide + j % 8 + x]; s_row[j] = s; }
+    memoryBarrierShared(); barrier();
     if (!in_grid(t)) return;
-    const uint last = 1u - k.odd;
     const bool wanted = sought(t);
     if (k.fresh != 0u) { tiles[at(t)] = Tile(uint[2](0u, 0u), uint[2](0u, 0u), 0u, wanted ? kSought : 0u); return; }
     if (!wanted) return;
     uint flags = kSought, sum = 0u, n = 0u;
-    const int r = max(k.size.y / 360, 2);
-    for (int y = -r; y <= r; ++y) for (int x = -r; x <= r; ++x) if (in_grid(t + ivec2(x, y))) {
-        const uint i = at(t + ivec2(x, y));
-        if ((tiles[i].flags & kSought) == 0u) continue;
-        sum += tiles[i].moved[last]; ++n;
-        if (max(abs(x), abs(y)) <= 1 && tiles[i].cells[last] != 0u) flags |= kSave;
-    }
+    for (int y = 0; y <= 2 * r; ++y) { const uint s = s_row[(l.y + y) * 8 + l.x]; sum += s & 0xffffu; n += s >> 16; }
+    for (int y = -1; y <= 1; ++y) for (int x = -1; x <= 1; ++x) if (in_grid(t + ivec2(x, y)) && tiles[at(t + ivec2(x, y))].cells[last] != 0u) flags |= kSave;
     if (sum * 25u > n * 256u) flags |= kStir;
     // Inside a map: HUD on all four sides, and big enough not to be the gaps of a text
     const int far = k.size.y / 40, least = k.size.y / 200;
