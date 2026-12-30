@@ -2269,3 +2269,72 @@ Differences under about 0.05 ms are within the spread. **Grain and Subject are t
 They were greyed without the game's motion data, and fell back to 1/2 when it was lost. Now they can always be chosen, in the menu and the desktop app, and what is chosen holds; the tooltips say that moving edges are cleaner with the game's motion data. Default still 1/2.
 
 **Gate.** `pad_menu` picks 1/3 in a window without game data: saved, and "per frame: 1/3" is what runs, validation with synchronization 0 messages. `app`: both can be chosen in a game where nothing was found. All 55 tests: 54 passed, `default_cost` skipped (not in the performance profile; the default's path is untouched).
+
+## The new engine, z1e.9, against ours (2026-12-29, Part 1, measured only, nothing changed): **stay**
+
+`v0.1.2-z1e.9` (`2b2683b`) beside our pinned `v0.1.1-z1e.5`, both under `15a2ee1`. Same picture to the bit, no gain in speed from the port, and at most 0.9 % from
+its new options: no reason to move the pinned version. Mains, no game open, but the laptop was in the **custom** profile and not performance: compare times here
+with each other only (ours at Performance 1/2 reads 4.0 ms here, 3.6 in the performance profile: measured in the next entry).
+
+**1. The plain port: identical.** All 64 network kernels, compiled from the new sources with our patches and settings, equal the installed ones byte for byte. Six
+`temporal/` shaders differ (the new history, which we do not run). `nr_graph.cpp`, the pipeline tables and the weight data are unchanged. Finished pictures:
+identical on 4 stills in SDR and all 23 in HDR10, at Native and Performance. Both patches apply.
+
+**2. The speed options: identical output, under the 1 % asked for.** Whole network, change against the installed kernels:
+
+| | 896x560, 5 rounds | 896x560, 9 rounds | 1344x832, 5 rounds |
+|---|---|---|---|
+| Control: ours compiled again | +0.6 % (+-0.7) | +0.3 % (+-0.4) | -0.1 % (+-0.2) |
+| `NR_LDS_STRIPE=1` (pds256, pup256, pup128) | -0.8 % (+-0.1) | -0.7 % (+-0.2) | -0.1 % (+-0.5) |
+| `NR_WAVE_UNIFORM=1` (those and pds128) | +0.9 % (+-0.5) | - | -0.1 % (+-0.1) |
+| Both | -1.0 % (+-0.1) | **-0.9 % (+-0.3)** | -0.6 % (+-0.4) |
+
+0.05 ms of 5.28. In a whole frame at Performance 1/2 it is lost in the noise (3.93 against 3.94 ms). All 106 values and the picture are the same at both sizes;
+`tuned_check.py` passes at all six presets (one still, 2560x1600). Two things the brief had otherwise:
+- The shared wave ID was **not** in our four wide persistent kernels (`NR_WAVE_UNIFORM=0` there), so it was tried too. Alone it gains nothing.
+- `NR_ATTN_EDGE` is not on anywhere in our Ultra set, so there was nothing to switch off.
+
+To take the options one day, `NR_PV_STREAM`'s store in our patch must become `NR_LDS_STORE_ACC_COL`; done so in the trial.
+
+**3. The picture against NVIDIA.** NVIDIA's own output exists for **one picture only** (the portrait, SDR): this shows how faithful a network is, not how it looks in games.
+
+| | against NVIDIA small, 1080p / 1440p | against NVIDIA big, 1080p / 1440p | Native against our Native, 23 stills | Performance against our Native, 23 stills | GPU ms, Performance 1/2 |
+|---|---|---|---|---|---|
+| Ours today | 97.3 / 97.4 % | 82.0 / 80.0 % | 100 % | 62.6 % | 3.97 |
+| New engine, our network | 97.3 / 97.4 % | 82.0 / 80.0 % | 100 % (same bytes) | 62.6 % (same bytes) | 3.94 |
+| New engine, big trimmed, Ultra | 70.9 / 78.8 % | 97.6 / 97.7 % | 61.3 % | 5.2 % | 6.81 |
+| The same, its author's fast build (stripe, changes the picture) | 73.0 / 79.4 % | 96.5 / 94.8 % | 55.6 % | 5.1 % | 6.25 |
+| Big, untrimmed | 67.6 / 78.1 % | 98.8 / 99.1 % | 55.5 % | -5.4 % | 7.70 |
+
+Times: mean of 4 alternating rounds, 2560x1600 HDR10, Foveated and Steady on; the fast build in a later set, where ours read 4.02 and big trimmed 6.82.
+Stills: HDR10, the whole network every frame, not foveated, Steady off.
+
+Trimming takes 12 % off the big network and keeps 95.8 % of its change (23 stills, Native). It is as true to NVIDIA's big network as ours is to the small one, but
+that is another look, not a closer one, for 1.7 times our time. At Performance it keeps 51 % of its own Native change, ours 63 %. It has none of our kernel tuning.
+
+The new network history, by its source alone: it needs motion for every frame, so at 1/2 per frame it would be worth another try only with the game's own motion data. Not built or measured.
+
+Time taken: setting up 3 min, step 1 3 min, step 2 8 min, step 3 5 min. Not run: synchronization validation (nothing here ships). Part 2 not started.
+
+## Legion profiles: Extreme against Performance (2026-12-29, measured only)
+
+Why the engine test read slower than the log. Extreme (`custom`): 90 W by the owner's setting, CPU held to about 4.5 GHz. Mains, no game open, the installed kernels.
+Mean of 5 runs a set, one warm-up round thrown away; Extreme before and after Performance.
+
+| | Extreme | Performance | Extreme again |
+|---|---|---|---|
+| Defaults (`default_cost --once`) | 3.97 ms | 3.53 ms | 3.96 ms |
+| One HDR10 still, Performance 1/2 | 3.97 ms | 3.57 ms | 3.97 ms |
+| Network alone, 896x560 | 5.33 ms | 4.78 ms | 5.29 ms |
+| Network alone, 1344x832 | 9.94 ms | 9.02 ms | 9.90 ms |
+| Start to first frame | 936 ms | 854 ms | 937 ms |
+
+Network alone at 1344x832 without a pause, one run each (power is the driver's average, read once just after):
+
+| | Extreme | Performance |
+|---|---|---|
+| Short run | 9.94 ms, 69 W | 8.98 ms, 83 W |
+| After about 45 s of load | 9.46 ms, 2316 MHz, 85 W, 70 C | 9.05 ms, 2454 MHz, 98 W, 80 C |
+
+Short tests read 9 to 11 % slower in Extreme, and about 4 % after 45 s. Performance was still drawing 98 W then, so what it does after minutes is not known, nor is a game with
+its CPU load. **`default_cost` keeps asking for the performance profile;** other timings compare only within one profile.
