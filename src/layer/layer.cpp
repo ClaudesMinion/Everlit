@@ -36,7 +36,11 @@ typedef struct { VkStructureType sType; const void* pNext; VkFlags flags; Displa
 typedef VkResult (VKAPI_PTR* PFN_XlibSurface)(VkInstance, const XlibSurfaceInfo*, const VkAllocationCallbacks*, VkSurfaceKHR*);
 
 namespace {
-#define LOG(...) (std::fprintf(stderr, "[everlit] " __VA_ARGS__), std::fputc('\n', stderr))
+// Also kept as the last game's log, for the desktop app's Report: begun anew by the first line of each game
+static std::FILE* last_log() {
+    static std::FILE* const f = [] { std::error_code ec; const fs::path d = data_dir(); return fs::is_directory(d, ec) ? std::fopen((d / "last-game.log").c_str(), "we") : nullptr; }(); return f;
+}
+#define LOG(...) (std::fprintf(stderr, "[everlit] " __VA_ARGS__), std::fputc('\n', stderr), last_log() ? (std::fprintf(last_log(), __VA_ARGS__), std::fputc('\n', last_log()), std::fflush(last_log())) : 0)
 
 void* key(const void* h) { return *reinterpret_cast<void* const*>(h); }
 
@@ -336,10 +340,10 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice phys, const VkDevic
     if (d->ready && (d->probe = Probe::make(*out, phys, d->gdpa, next.handle, next.gipa)))
         d->probe->queue_lock([](void* u) { static_cast<Device*>(u)->queue_mutex.lock(); }, [](void* u) { static_cast<Device*>(u)->queue_mutex.unlock(); }, d.get());
     lsfg().load(d->settings);
-    if (d->settings.full && !full_here()) { d->settings.full = false; LOG("the Full network is not installed: Efficient runs. Run tools/setup.sh again to add it"); }
+    if (d->settings.full && !full_here()) { d->settings.full = false; LOG("the Full network is not installed: Efficient runs. Set Everlit up again to add it"); }
     if (d->probe) d->probe->remember(d->settings.depth_image, d->settings.motion_image, d->settings.game_data, d->settings.game_data_note);
-    if (d->ready) LOG("on in %s: quality %s, %s%s", game_name().c_str(), kQuality[d->settings.quality], d->settings.on ? "on" : "off", d->settings.full ? ", the Full network" : "");
-    else LOG("not running in %s: %s", game_name().c_str(), problem.c_str());
+    if (d->ready) LOG(EVERLIT_VERSION " on in %s: quality %s, %s%s", game_name().c_str(), kQuality[d->settings.quality], d->settings.on ? "on" : "off", d->settings.full ? ", the Full network" : "");
+    else LOG(EVERLIT_VERSION " not running in %s: %s", game_name().c_str(), problem.c_str());
     std::lock_guard g(g_lock); g_devices[key(*out)] = d;
     return r;
 }
@@ -715,7 +719,7 @@ bool process(Device& d, Swapchain& s, uint32_t index, VkQueue q, uint32_t family
             { d.spread = n; LOG("per frame: %s", d.spread == 1 ? "all" : d.spread == 2 ? "1/2" : d.spread == 3 ? "1/3" : "1/4"); }
         const AmdnrControls k{d.settings.strength, light.white, d.settings.steady ? 1.0f : 0.0f, uint32_t(d.spread), d.settings.pass2_strength, d.settings.pass2_colours ? 1.0f : 0.0f}; amdnr_set_controls(d.now.ctx, &k);
         const AmdnrLook look{AmdnrStyle(d.settings.style), d.settings.light, d.settings.detail, d.settings.skin, d.settings.colour}; amdnr_set_look(d.now.ctx, &look);
-        amdnr_set_hud(d.now.ctx, d.settings.hud ? 3 : 0); amdnr_set_sharpen(d.now.ctx, d.settings.sharpen);
+        amdnr_set_hud(d.now.ctx, d.settings.hud ? d.settings.hud + 1 : 0); amdnr_set_sharpen(d.now.ctx, d.settings.sharpen);
         const AmdnrFinish finish{d.settings.grain, d.settings.keep_lights ? 1u : 0u}; amdnr_set_finish(d.now.ctx, &finish);
         const bool guided = d.probe && Probe::on() && s.handle == d.menu_on;
         if (guided) {   // the game's own depth and motion, for this frame only

@@ -1,0 +1,32 @@
+# Maintainer: ClaudesMinion
+pkgname=everlit-bin
+pkgver=1.0beta1
+_ver=1.0-beta1
+pkgrel=1
+pkgdesc="Neural lighting for games on RDNA 3 and 3.5: a Vulkan layer with a desktop app"
+arch=('x86_64')
+url="https://github.com/ClaudesMinion/Everlit"
+license=('GPL-3.0-only' 'LGPL-3.0-only' 'MIT' 'PSF-2.0')
+depends=('fuse3' 'glib2' 'fontconfig' 'libglvnd' 'libx11' 'dbus' 'vulkan-radeon' 'vulkan-icd-loader' 'hicolor-icon-theme')
+optdepends=('lsfg-vk-bin: frame generation, together with Lossless Scaling from Steam')
+provides=('everlit')
+conflicts=('everlit')
+options=('!strip' '!debug')
+source=("$url/releases/download/v$_ver/Everlit-$_ver-x86_64.AppImage")
+sha256sums=('0f40b77e1d79a0f4beb7f8e571cbdc5bc4e3c4de66b88232290d9ac5fec0c9b3')
+
+prepare() {
+  chmod +x "Everlit-$_ver-x86_64.AppImage"
+  "./Everlit-$_ver-x86_64.AppImage" --appimage-extract > /dev/null
+}
+
+# The app sets itself up in the user's home folder at its first start, as the AppImage does.
+package() {
+  install -Dm755 "Everlit-$_ver-x86_64.AppImage" "$pkgdir/opt/everlit/Everlit.AppImage"
+  install -d "$pkgdir/usr/bin"
+  ln -s /opt/everlit/Everlit.AppImage "$pkgdir/usr/bin/everlit"
+  install -Dm644 squashfs-root/everlit.desktop "$pkgdir/usr/share/applications/everlit.desktop"
+  install -Dm644 squashfs-root/everlit.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/everlit.svg"
+  install -d "$pkgdir/usr/share/licenses/$pkgname"
+  cp -r squashfs-root/usr/lib/everlit/licences/. "$pkgdir/usr/share/licenses/$pkgname/"
+}

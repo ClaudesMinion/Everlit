@@ -496,7 +496,12 @@ void Menu::window(const MenuInfo& i, Settings& s) {
         if (switch_row("Foveated", "foveated", &s.foveated, full, k, "Full detail in the middle, a little coarser towards the edges.")) changed();
         ImGui::EndDisabled();
         if (switch_row("Steady lighting", "steady", &s.steady, full, k, "Keeps the network's light from flickering.")) changed();
-        if (switch_row("Protect HUD", "hud", &s.hud, full, k, "Keeps the game's own text, menus, maps and bars. Text and menus from the first frame, maps and bars once you move.")) changed();
+        {
+            static const char* const kKeep[3] = {"Off", "Text", "All"}; static const char* const kWhat[3] = {"The network works on everything.", "Keeps the game's own text and menus, from the first frame.", "Text and menus, and maps and bars once you move."};
+            const float y0 = ImGui::GetCursorPosY(); ImGui::PushID("hud"); ImGui::SetCursorPosY(y0 + (38 * k - ImGui::GetTextLineHeight()) / 2); text(kText, "Protect HUD"); ImGui::SetCursorPos(ImVec2(130 * k, y0));
+            if (const int hit = pills(kKeep, 3, s.hud, k, nullptr, kWhat); hit >= 0 && hit != s.hud) { s.hud = hit; changed(); }
+            ImGui::PopID();
+        }
         float p = compare * 100;
         if (slider("Compare", &p, 0, 100, p < 0.5f ? "Off" : "%.0f%%", k, "A line across the screen: the game's own picture on its left.")) compare = std::round(p) / 100;
     } else if (page_ == 1) {
@@ -696,6 +701,7 @@ void Menu::window(const MenuInfo& i, Settings& s) {
                 muted(t.c_str(), small);
             } }
         if (i.limit_fps > 0) { std::snprintf(line, sizeof line, "Frame %.1f ms  ·  GPU %.0f%%  ·  missed %.1f%%", i.work_ms, 100 * i.gpu_busy, 100 * i.missed); muted(line, small); }
+        if (switch_row("Game data", "gamedata", &s.use_data, full, k, "Trial. Looks for the game's own depth and motion, so the light follows it more closely. Used from the game's next start. Not every game has them.")) changed();
     } else {
         const auto row = [&](const char* name, int which, int key) {
             ImGui::PushID(which);
@@ -712,6 +718,7 @@ void Menu::window(const MenuInfo& i, Settings& s) {
         ImGui::SetCursorPosY(y + (38 * k - ImGui::GetTextLineHeight()) / 2); text(kText, "Open by pad"); ImGui::SetCursorPos(ImVec2(130 * k, y));
         static const char* const kHeld[2] = {"Held together for half a second.", "Held alone for half a second."};
         if (const int hit = pills(kHold, 2, s.pad_open, k, nullptr, kHeld); hit >= 0 && hit != s.pad_open) { s.pad_open = hit; changed(true); }
+        space(8); muted("Everlit " EVERLIT_VERSION, small);
     }
     // One height for all pages, so nothing jumps: Look, the tallest, sets it
     const float body = 427 * k, used = ImGui::GetCursorPosY() - top;

@@ -2433,3 +2433,31 @@ What is left of Subject: the finder and the marks (about 0.32), the depth's prep
 - **Validation with synchronization:** 15 runs over the same settings and formats, 0 messages.
 - **GPU memory:** 128 KB more with either on, none at the default.
 - **The whole `ctest`**, three at once: 55 of 55, then `default_cost` alone: passed.
+
+## Release 1.0-beta1, prepared (2026-12-30)
+
+An AppImage of 62 MB, built in a container on Ubuntu 22.04 (`tools/release/build.sh`, about 45 s once the shaders are there). SHA-256 `0f40b77e1d79a0f4beb7f8e571cbdc5bc4e3c4de66b88232290d9ac5fec0c9b3`.
+
+| Gate | Result |
+|---|---|
+| glibc | nothing asks for more than 2.35 |
+| Shaders | 498, byte for byte those built here; the same `kernels.id` |
+| Weights made by the packaged Python and tool | all 8 match their checksums, 40 s |
+| Pictures, release against local build, from the freshly set-up files | the same to the bit: Efficient and Full at three qualities, 4 frames each. HDR10 (two layouts) and scRGB at three qualities: every measured colour equal |
+| First start here, empty home folder | 65 s from opening to ready. The AppImage as a file, then a program with the layer it placed: NR on with Delete, validation with synchronization 0 messages |
+| Fedora 43, Ubuntu 24.04 (containers, no card) | the app starts, finds the file, makes the weights, places the layer; `vulkaninfo` lists it |
+| Update: over an older version, over a source install, beta 1 to a dummy beta 2 | settings and weights kept |
+| Remove | nothing of ours left but what was asked to stay |
+| No file, wrong file, only another version, old Mesa, other cards, no Vulkan, folder not writable, full disk, killed half way | one sentence each, and it goes on or can be run again |
+
+**Not tried:** Bazzite, SteamOS, any other card, a whole new user account with Steam in it. Steam from Flatpak is recognised and said not to work.
+
+**Found by the containers:** the app named `libOpenGL.so.0` without using it, and did not start where that is missing. Taken out.
+
+**New defaults for new games:** Protect HUD on Text (+0.18 ms, +49 MB at 2560x1600 HDR10) and Highlights (+0.01 ms). `default_cost` moved from 3.56 ms and 603 MB to 3.64 ms and 652 MB for that reason; without the two it still measures 3.53 ms and 595 MB. A saved game keeps what it had.
+
+**The engine's data files:** its `.delta` tables are the exclusive-or of changed entries with the originals, the rest are clip steps, rounding corrections, calibration means and orders. NVIDIA's bytes in the clear: 0.6 %, at chance level (0.4 %). They hold no weights and are shipped.
+
+**Learned games shipped:** Red Dead Redemption, Gears of War: E-Day, Black Flag Resynced. Spec Ops: The Line is left out: its verdict is "none", which nothing would ever check again on another machine.
+
+**The whole `ctest`** on the final code: 55 of 56, `default_cost` with its new figures among the passes. `calibrate` failed once: its scripted keys never reached the calibration screen. By itself it then passed 18 times of 18, and it had passed in the run before. Likely cause, not proven: the machine was in use, and scripted tests shut out a real controller but not a real keyboard or mouse; one added mouse movement makes this test fail too, though not with the same output. To do: shut those out as well.

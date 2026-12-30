@@ -1,5 +1,8 @@
 cmake_minimum_required(VERSION 3.24)
 project(linux_amdnr_rdna3 LANGUAGES CXX)
+file(STRINGS tools/release/VERSION EVERLIT_VERSION LIMIT_COUNT 1)   # shown in the app, the menu and the log
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS tools/release/VERSION)
+add_compile_definitions(EVERLIT_VERSION="${EVERLIT_VERSION}")
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -271,6 +274,11 @@ if(Qt6_FOUND)
   add_executable(everlit src/app/main.cpp src/core/extent.cpp)
   target_include_directories(everlit PRIVATE ${CORE} ${CMAKE_SOURCE_DIR}/include)
   target_link_libraries(everlit PRIVATE everlit_input nr_upstream_core_int4 Qt6::Widgets)
+  # what it asks of the graphics card, in a process of its own (src/app/gpu.cpp)
+  add_executable(everlit-gpu src/app/gpu.cpp)
+  target_include_directories(everlit-gpu PRIVATE ${UPSTREAM}/toolchain/Vulkan-Headers/include ${UPSTREAM}/linux/src/core)
+  target_compile_options(everlit-gpu PRIVATE ${NR_RDNA3_DEFINES} -DNR_INT4=1)
+  target_link_libraries(everlit-gpu PRIVATE amdnr_vk everlit_input Vulkan::Vulkan)
 else()
   message(STATUS "Qt 6 not found: without the desktop app")
 endif()
@@ -376,6 +384,10 @@ if(Qt6_FOUND)   # the desktop app's window, clicked through without a screen
   target_link_libraries(app_test PRIVATE everlit_input nr_upstream_core_int4 Qt6::Widgets)
   target_compile_definitions(app_test PRIVATE GAMEFILE_DIR="${CMAKE_BINARY_DIR}/gamefile")
   add_test(NAME app COMMAND app_test)
+  # the AppImage's first start, against an unpacked AppImage: run by tools/release/check.sh
+  add_executable(setup_test EXCLUDE_FROM_ALL tests/setup_test.cpp src/core/extent.cpp)
+  target_include_directories(setup_test PRIVATE ${CORE} ${CMAKE_SOURCE_DIR}/include)
+  target_link_libraries(setup_test PRIVATE everlit_input nr_upstream_core_int4 Qt6::Widgets)
   set_tests_properties(app PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
 endif()
 # Auto HDR: its colours against the formula, then a window with it under the validation layer
@@ -395,7 +407,7 @@ if(EVERLIT_GAME_FILE)
   find_program(WINDRES x86_64-w64-mingw32-windres REQUIRED)
   set(GF ${CMAKE_BINARY_DIR}/gamefile)
   file(MAKE_DIRECTORY ${GF})
-  set(PE -std=c++20 -O2 -static -s)
+  set(PE -std=c++20 -O2 -static -s -D_WIN32_WINNT=0x0A00)
   add_custom_command(OUTPUT ${GF}/amd_fidelityfx.dll
     COMMAND ${MINGW} ${PE} -Wall -Wno-attributes -shared -I${UPSTREAM}/toolchain/Vulkan-Headers/include -o ${GF}/amd_fidelityfx.dll ${CMAKE_SOURCE_DIR}/src/gamefile/ffx.cpp -lversion
     DEPENDS src/gamefile/ffx.cpp src/gamefile/hand.hpp src/gamefile/share.h)

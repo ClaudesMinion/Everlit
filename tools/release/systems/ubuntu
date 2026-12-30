@@ -1,0 +1,2 @@
+FROM docker.io/library/ubuntu:24.04
+RUN apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends vulkan-tools libvulkan1 mesa-vulkan-drivers libegl1 libgl1 fontconfig fonts-dejavu-core libglib2.0-0t64 libdbus-1-3 libx11-xcb1 libwayland-client0 libwayland-egl1 && rm -rf /var/lib/apt/lists/*

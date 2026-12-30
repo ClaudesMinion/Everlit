@@ -1,0 +1,2 @@
+FROM registry.fedoraproject.org/fedora:43
+RUN dnf -y -q install vulkan-tools vulkan-loader mesa-vulkan-drivers libglvnd-egl libglvnd-glx fontconfig dejavu-sans-fonts dbus-libs libX11-xcb libwayland-client libwayland-egl && dnf clean all

@@ -5,6 +5,7 @@
 #include "../layer/lsfg.hpp"
 #include "../layer/profile.hpp"
 #include "gamefile.hpp"
+#include "setup.hpp"
 #include <algorithm>
 #include <cmath>
 #include <functional>
@@ -12,6 +13,7 @@
 #include <QApplication>
 #include <QButtonGroup>
 #include <QCloseEvent>
+#include <QDesktopServices>
 #include <QFocusEvent>
 #include <QFontMetrics>
 #include <QHBoxLayout>
@@ -19,6 +21,8 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPainter>
+#include <QPlainTextEdit>
+#include <QProcess>
 #include <QPushButton>
 #include <QScreen>
 #include <QScrollArea>
@@ -26,6 +30,7 @@
 #include <QSlider>
 #include <QStyle>
 #include <QTimer>
+#include <QUrl>
 #include <QVBoxLayout>
 #include <QWidget>
 #include <QWheelEvent>
@@ -74,6 +79,7 @@ QScrollBar:vertical { background: transparent; width: 10px; margin: 2px; }
 QScrollBar::handle:vertical { background: #45443f; border-radius: 3px; min-height: 40px; }
 QScrollBar::handle:vertical:hover { background: #5c5a55; }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical, QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: none; border: none; height: 0; }
+QPlainTextEdit { color: #c9c6bc; background: #1f1e1d; border: 1px solid #45443f; border-radius: 8px; padding: 8px; selection-background-color: #ed1c24; }
 QToolTip { color: #f5f4ee; background: #1a1918; border: 1px solid #45443f; padding: 6px; }
 )";
 
@@ -140,11 +146,14 @@ protected:
     void wheelEvent(QWheelEvent* e) override { e->ignore(); }
 };
 
+#include "setup_page.hpp"
+
 // What the menu asks the game's screen for, asked of the desktop
 struct Desk { float refresh = 60; uint32_t w = 0, h = 0; amdnr::DisplayLight light; };
 
 class Window : public QWidget {
 public:
+    std::string gpu, error;   // for the report: what the graphics check said, and what went wrong last
     explicit Window(const Desk& desk) : desk_(desk) {
         setObjectName("window"); setWindowTitle("Everlit");
         auto* l = new QHBoxLayout(this); l->setContentsMargins(0, 0, 0, 0); l->setSpacing(0);
@@ -203,8 +212,35 @@ public:
             QStringList in; for (const auto& e : placed) in += shown(e.game);
             row(QString("In %1 %2").arg(placed.size()).arg(placed.size() == 1 ? "game" : "games"), remove, "Puts every game's own file back: " + in.join(", ") + ". Do this before uninstalling Everlit.");
         }
+        section("Help");
+        auto* tell = named(new QPushButton("Report"), "flat"); tell->setCursor(Qt::PointingHandCursor); connect(tell, &QPushButton::clicked, this, [this] { QTimer::singleShot(0, this, [this] { show_report(); }); });
+        row("Something is wrong", tell, "Shows a text file with your card, driver, settings and the last game's log. You read it first; nothing is sent.");
+        if (!setup::payload().empty()) {
+            auto* away = named(new QPushButton("Remove Everlit"), "muted"); away->setCursor(Qt::PointingHandCursor); row("Version " + QString::fromStdString(setup::version()), away, "Takes Everlit out of your home folder again.");
+            auto* sure = new QWidget; sure->setProperty("uninstall", true); auto* sl = new QHBoxLayout(sure); sl->setContentsMargins(0, 8, 0, 12); sl->setSpacing(10); auto* ask = named(new QLabel("Every game's own files go back first. Remove the settings and the network too?"), "detail"); ask->setWordWrap(true);
+            auto *no = named(new QPushButton("Cancel"), "flat"), *keep = named(new QPushButton("Keep them"), "flat"), *all = named(new QPushButton("Remove all"), "danger"); sl->addWidget(ask, 1); sl->addWidget(no); sl->addWidget(keep); sl->addWidget(all); sure->hide(); card_->rows->addWidget(sure);
+            connect(away, &QPushButton::clicked, this, [sure] { sure->setVisible(sure->isHidden()); }); connect(no, &QPushButton::clicked, this, [sure] { sure->hide(); });
+            const auto go = [this, sure](bool everything) { wait_.stop(); game_.clear(); sure->hide(); const std::string wrong = setup::remove(everything); if (!wrong.empty()) { error = wrong; note(QString::fromStdString(wrong)); return; } if (gone) gone(); };
+            connect(keep, &QPushButton::clicked, this, [go] { go(false); }); connect(all, &QPushButton::clicked, this, [go] { go(true); });
+        }
+        else row("Version", named(new QLabel(EVERLIT_VERSION ", built from source"), "detail"), "");
         finish();
     }
+    std::function<void()> gone;   // Everlit has just been removed
+    void show_report() {
+        flush(); game_.clear(); page(); heading("Report", "Read it, save it, then attach it to a report on GitHub. Nothing is sent by itself.");
+        if (gpu.empty() && !setup::payload().empty()) { QProcess p; p.start(QString::fromStdString((setup::payload() / "everlit-gpu").string()), {"check"}); if (p.waitForFinished(8000)) gpu = p.readAllStandardOutput().toStdString(); }
+        const auto screen = QString("%1x%2, %3 Hz%4").arg(desk_.w).arg(desk_.h).arg(desk_.refresh, 0, 'f', 0).arg(desk_.light.peak > 0 ? ", HDR" : "").toStdString();
+        all_->addSpacing(16); auto* t = new QPlainTextEdit(QString::fromStdString(setup::report(gpu, screen, error))); t->setMinimumHeight(380); QFont f("monospace"); f.setStyleHint(QFont::Monospace); f.setPointSizeF(9.5); t->setFont(f); all_->addWidget(t, 1); all_->addSpacing(12);
+        auto* foot = new QWidget; auto* l = new QHBoxLayout(foot); l->setContentsMargins(0, 0, 0, 0); l->setSpacing(10); auto* said = named(new QLabel, "detail"); said->setProperty("note", true); auto *git = named(new QPushButton("Open GitHub"), "flat"), *save = named(new QPushButton("Save"), "danger"); for (auto* b : {git, save}) b->setCursor(Qt::PointingHandCursor);
+        l->addWidget(said, 1); l->addWidget(git); l->addWidget(save); all_->addWidget(foot);
+        connect(save, &QPushButton::clicked, this, [this, t, said] {   // as it stands in the window: lines can be taken out first
+            const fs::path to = amdnr::data_dir() / "report.txt"; const bool ok = amdnr::write_file(to, t->toPlainText().toStdString()); said->setText(ok ? "Saved as report.txt." : "Couldn't save."); if (ok && open_folder) open_folder(to.parent_path());
+        });
+        connect(git, &QPushButton::clicked, this, [] { QDesktopServices::openUrl(QUrl("https://github.com/ClaudesMinion/Everlit/issues/new?template=problem.md")); });
+        listed_ = games();
+    }
+    std::function<void(const fs::path&)> open_folder = [](const fs::path& p) { QDesktopServices::openUrl(QUrl::fromLocalFile(QString::fromStdString(p.string()))); };
     void show_game(const std::string& g) {
         flush(); page(); game_ = g; fg_ = amdnr::Lsfg(); fg_.look(g); s_ = Settings(); fg_.load(s_, g); was_ = s_; stamp_ = stamp(); { const auto t = amdnr::read_toml(Settings::game_file(g)); const auto f = t.find("game_file"), u = t.find("game_file_state"); file_used_ = f != t.end() && f->second == "true" && u != t.end() && u->second == "used"; }
         custom_ = s_.limit != 0 && s_.limit != 30 && s_.limit != 60 && s_.limit != 90 && s_.limit != 120;
@@ -216,7 +252,7 @@ public:
         row("Per frame", share_ = pills({"All", "1/2", "1/3", "1/4"}, [this] { return s_.spread - 1; }, [this](int v) { s_.spread = v + 1; }), "How much of the network runs each frame. Less costs less, and its light follows the game a few frames later.");
         fovea_ = row("Foveated", toggle(&s_.foveated), "Full detail in the middle, a little coarser towards the edges.");
         row("Steady lighting", toggle(&s_.steady), "Keeps the network's light from flickering.");
-        row("Protect HUD", toggle(&s_.hud), "Keeps the game's own text, menus, maps and bars. Text and menus from the first frame, maps and bars once you move.");
+        row("Protect HUD", pills({"Off", "Text", "All"}, [this] { return s_.hud; }, [this](int v) { s_.hud = v; }), "Text keeps the game's own text and menus, from the first frame. All adds maps and bars, once you move.");
         const bool have = amdnr::full_here();
         auto* const network = row("Network", pills({"Efficient", "Full"}, [this, have] { return have && s_.full ? 1 : 0; }, [this](int v) { s_.full = v == 1; }),
             have ? "Full is NVIDIA's larger network: a stronger change for about 1.7 times the GPU time. For pictures, or games with a lot of frame rate to spare. Used from the game's next start." : "Run setup again to add the Full network.");
@@ -281,6 +317,8 @@ public:
         paper_ = row("Paper white", slider(80, 500, 1, " nits", [this] { return int(std::lround(desk() ? 203.0f : s_.paper_white)); }, [this](int v) { s_.paper_white = float(v); }),
             "The same value as the game's own paper white or menu brightness. Used when the game runs in HDR. With Auto HDR: how bright the game's white is.");
 
+        section("Game data");
+        row("Game data", toggle(&s_.use_data), "Trial. Looks for the game's own depth and motion, over a few minutes of play, so the light follows the game more closely. Not every game has them.");
         data_file(g);
         all_->addSpacing(12);
         auto* foot = new QWidget; auto* fl = new QHBoxLayout(foot); fl->setContentsMargins(0, 0, 0, 0); fl->setSpacing(10);
@@ -345,12 +383,11 @@ private:
     }
     static void drop(const std::string& g) { if (std::error_code ec; !gamefile::of(gamefile::all(), g) && fs::exists(Settings::game_file(g), ec)) write(g, {{"game_file", std::nullopt}, {"game_file_state", std::nullopt}}); }
     void note(const QString& t) { auto* n = named(new QLabel(t), "detail"); n->setProperty("note", true); n->setWordWrap(true); n->setContentsMargins(0, 12, 0, 12); card_->rows->addWidget(n); }
-    // Only where the game has a file ours can stand in for
+    // The file's row: only where the game has a file ours can stand in for
     void data_file(const std::string& g) {
         const auto t = amdnr::read_toml(Settings::game_file(g)); const auto get = [&](const char* k) { const auto i = t.find(k); return i == t.end() ? std::string() : i->second; };
         const auto records = gamefile::all(); const bool ours = gamefile::of(records, g), on = ours && gamefile::placed(g); const gamefile::Seen s = gamefile::look(get("game_folder")); std::error_code ec;
         if (!ours && (s.file.empty() || !fs::exists(gamefile::source(s.kind), ec))) return;
-        section("Game data");
         auto* b = new Switch; b->setChecked(on); b->setEnabled(on || !s.guarded);
         row("Game data file", b, !b->isEnabled() ? "Not available: this game uses anti-cheat." : "Places one file in the game's folder so Everlit can read depth and motion from the game itself. The original is kept and put back when this is switched off. Restart the game after changing it.");
         if (on && get("game_file_state") == "silent") note("Turn on FSR or XeSS in the game.");
@@ -502,7 +539,13 @@ int main(int argc, char** argv) {
     Desk d; d.refresh = amdnr::display_refresh(); d.light = amdnr::display_light();
     for (QScreen* s : app.screens()) if (s == app.primaryScreen() || !d.w) { d.w = uint32_t(std::lround(s->size().width() * s->devicePixelRatio())); d.h = uint32_t(std::lround(s->size().height() * s->devicePixelRatio())); }
     if (d.refresh <= 0 && app.primaryScreen()) d.refresh = float(app.primaryScreen()->refreshRate());
-    Window w(d); w.show();
+    std::unique_ptr<Window> w; std::unique_ptr<SetupPage> first; std::string gpu, error;
+    const auto window = [&] { w = std::make_unique<Window>(d); w->gpu = gpu; w->error = error; w->gone = [&] { w->hide(); app.quit(); }; w->show(); };
+    if (setup::payload().empty() || setup::current()) window();
+    else {
+        std::error_code ec; first = std::make_unique<SetupPage>(d.w, d.h, fs::exists(setup::data_dir() / "version", ec));
+        first->done = [&] { gpu = first->gpu(); error = first->error(); window(); first->hide(); }; first->show(); first->start();
+    }
     return app.exec();
 }
 #endif

@@ -1,2 +1,2 @@
 # What the defaults cost (tests/default_cost.cpp): 2560x1600, HDR10, Performance, 1/2. machine|GPU|driver|GPU ms a frame|ms to the first frame|MB of GPU memory
-83V9|AMD Radeon 8060S Graphics (RADV STRIX_HALO)|26.3.3|3.561|865.5|603.3
+83V9|AMD Radeon 8060S Graphics (RADV STRIX_HALO)|26.3.3|3.640|849.2|652.2

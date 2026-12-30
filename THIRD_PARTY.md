@@ -10,6 +10,22 @@ Nothing below is stored here except where it says so; `tools/setup.sh` fetches p
 | [Inter](https://github.com/rsms/inter) | SIL Open Font License 1.1 | The logo's lettering, as outlines |
 | [glslang](https://github.com/KhronosGroup/glslang), [Vulkan-Headers](https://github.com/KhronosGroup/Vulkan-Headers) | BSD-3-Clause and others; Apache-2.0 / MIT | Build only |
 
+The AppImage carries these as well, with their licences in `usr/lib/everlit/licences/`:
+
+| Component | Licence | Used for |
+|---|---|---|
+| [Qt](https://www.qt.io) 6.8.3, unchanged, as separate libraries | LGPL-3.0 | The desktop app |
+| [ICU](https://icu.unicode.org) 73 | Unicode licence | Qt's text |
+| libxcb and its helpers, libxkbcommon, libwayland-cursor | MIT | The app's window |
+| [Python](https://www.python.org) 3.10, a small part of it, with zlib and Expat | PSF-2.0; zlib; MIT | Making the weights from your own file |
+| [AppImage runtime](https://github.com/AppImage/type2-runtime) 20251108 | MIT and others | Starting the AppImage |
+
+**Another Qt:** run the AppImage with `--appimage-extract`, replace the `libQt6*.so.6` files in `squashfs-root/usr/lib` and the plugins in `squashfs-root/usr/plugins`, and start
+`squashfs-root/AppRun`. Qt's source is at [download.qt.io](https://download.qt.io/archive/qt/6.8/6.8.3/).
+
+**The tables for the weights** (`linux/data` in DLSSNR-RDNA3) are in the AppImage because they hold only changes: clip steps, rounding corrections, calibration means, orders, and changed entries
+as the exclusive-or with the originals. Without the weights from your own file they are of no use.
+
 NVIDIA's `nvngx_dlssnr.dll` and the weights in it are NVIDIA's property. No part of them is in this repository.
 
 ## DLSSNR-RDNA3

@@ -2,6 +2,7 @@
 //   ~/.config/everlit/config.toml          hotkeys (evdev key names); everywhere: on in every game (the desktop app's switch)
 //   ~/.config/everlit/games/<exe>.toml     enabled, nr, network, quality, strength, paper_white, limit, smoothing, auto_hdr, peak_nits; frame_generation, fg_* (fg_auto, fg_target: Auto FG) once set in the menu
 #pragma once
+#include "known_games.hpp"
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
@@ -114,6 +115,7 @@ inline bool edit_toml(const fs::path& p, const std::string& title, const Changes
     return write_file(p, text);
 }
 
+inline const char* const kHud[3] = {"false", "\"text\"", "true"};   // as they stand in the file
 inline const char* const kStyle[3] = {"standard", "natural", "cinematic"};
 inline constexpr float kStyleDetail[3] = {1.0f, 0.6f, 1.0f};   // the detail a style starts with: at 100 % Natural flickers a quarter more than Standard
 inline const char* const kQuality[5] = {"native", "quality", "balanced", "performance", "ultra_performance"};   // as the menu shows them, left to right
@@ -127,16 +129,18 @@ inline int quality_of(const std::string& word, int other) {   // and by the name
 inline constexpr bool kAutoFg = false;
 struct Settings {
     // A new game starts with NR off: the player turns it on, and that is kept for the game
-    bool enabled = true, on = false, steady = true, foveated = true, hud = false;
+    bool enabled = true, on = false, steady = true, foveated = true;
+    int hud = 1;   // Protect HUD, as kHud: a new game starts with its text kept, menus look wrong without; a file that doesn't say has it off
+    bool use_data = false;   // look for the game's depth and motion (probe.hpp); read when the game starts. EVERLIT_GAME_DATA=1 or 0 goes first
     int spread = 2;   // the frames a run of the network is spread over: 1 to 4
     int quality = 3;
     bool full = false;   // network = "full": NVIDIA's larger one. Chosen in the desktop app alone and read when the game starts; lines() leaves it out, so the menu never writes it
     int passes = 1; bool pass2_performance = false; float pass2_strength = 0.8f; bool pass2_colours = true;   // the further passes
     float strength = 1.0f, paper_white = 203.0f;
     int style = 0; float light = 1.0f, detail = 1.0f, skin = 1.0f, colour = 1.0f;   // the Look page; detail: of all but skin
-    float sharpen = 0, grain = 0; bool keep_lights = false;   // of what the network adds; over its change; bright lights keep the game's colour
+    float sharpen = 0, grain = 0; bool keep_lights = true;   // of what the network adds; over its change; bright lights keep the game's colour
     static constexpr float kMaxSharpen = 0.3f;   // above it fine texture shimmers over a quarter more in motion (docs/GATES.md)
-    float edge_guard = 0; float sky = 1, distance = 1, subject = 1; bool game_motion = true;   // with EVERLIT_GAME_DATA=1, once the game's depth and motion are found (probe.hpp)
+    float edge_guard = 0; float sky = 1, distance = 1, subject = 1; bool game_motion = true;   // with game data on, once the game's depth and motion are found (probe.hpp)
     std::string depth_image, motion_image, game_data, game_data_note;   // game_data: the scores and the day; which they were, for the next start
     bool fg = false, fg_performance = true, fg_own = false;   // frame generation (lsfg.hpp); fg_own: set in our menu
     int fg_multiplier = 2; float fg_flow = 0.8f; bool fg_v4 = true;   // fg_v4: the LSFG 4.0 model, else 3.1; fg_performance is kept for 3.1, 4.0 has none
@@ -159,7 +163,8 @@ struct Settings {
     void load(const std::string& game = game_name()) {
         const Toml g = read_toml(game_file(game)), c = read_toml(config_dir() / "config.toml");
         const auto flag = [&](const char* k, bool d) { const auto i = g.find(k); return i == g.end() ? d : i->second == "true"; };
-        enabled = flag("enabled", true); on = flag("nr", on); steady = flag("steady_light", true); spread = flag("two_frames", true) ? 2 : 1; spread = int(number(g, "spread", float(spread), 1, 4)); foveated = flag("foveated", foveated); hud = flag("protect_hud", false);
+        enabled = flag("enabled", true); on = flag("nr", on); steady = flag("steady_light", true); spread = flag("two_frames", true) ? 2 : 1; spread = int(number(g, "spread", float(spread), 1, 4)); foveated = flag("foveated", foveated); if (const auto i = g.find("protect_hud"); !g.empty()) hud = i == g.end() ? 0 : i->second == "true" ? 2 : i->second == "text" ? 1 : 0;
+        use_data = flag("read_game_data", false);
         if (const auto i = g.find("quality"); i != g.end()) quality = quality_of(i->second, quality);
         if (const auto i = g.find("network"); i != g.end()) full = i->second == "full";
         strength = number(g, "strength", 1.0f, 0.0f, 1.0f);
@@ -168,9 +173,10 @@ struct Settings {
         skin = number(g, "skin_detail", detail, 0.0f, 1.0f);   // none, or the -1 of earlier versions: as the rest
         colour = number(g, "colour", 1.0f, 0.0f, 1.0f);
         sharpen = number(g, "sharpen", 0.0f, 0.0f, kMaxSharpen);
-        grain = number(g, "grain", 0.0f, 0.0f, 1.0f); keep_lights = flag("keep_lights", false);
+        grain = number(g, "grain", 0.0f, 0.0f, 1.0f); keep_lights = flag("keep_lights", g.empty());   // on in a new game; a file that doesn't say has it off
         edge_guard = number(g, "edge_guard", 0.0f, 0.0f, 1.0f); game_motion = flag("game_motion", true); sky = number(g, "sky", 1.0f, 0.0f, 1.0f); distance = number(g, "distance", 1.0f, 0.0f, 1.0f); subject = number(g, "subject", 1.0f, 1.0f, 1.5f);
         for (const auto& [k, v] : {std::pair{"depth_image", &depth_image}, {"motion_image", &motion_image}, {"game_data_found", &game_data}, {"game_data_note", &game_data_note}}) if (const auto i = g.find(k); i != g.end()) *v = i->second;
+        if (depth_image.empty() && motion_image.empty() && game_data.empty()) if (const KnownGame* k = known_game(game)) { depth_image = k->depth; motion_image = k->motion; game_data = "came with Everlit"; }
         passes = int(number(g, "passes", 1, 1, 3)); pass2_performance = flag("multi_pass_performance", false);
         pass2_strength = number(g, "multi_pass_strength", pass2_strength, 0.0f, 1.0f); pass2_colours = flag("multi_pass_keep_colours", true);
         paper_white = number(g, "paper_white", 203.0f, 80.0f, 500.0f);
@@ -194,12 +200,12 @@ struct Settings {
         const auto n = [](const char* f, double v) { char t[32]; std::snprintf(t, sizeof t, f, v); return std::string(t); };
         const auto q = [](const std::string& v) { return "\"" + v + "\""; };
         using Maybe = std::optional<std::string>; const Maybe none;
-        Changes c = {{"enabled", b(enabled)}, {"nr", b(on)}, {"quality", q(kQuality[quality])}, {"steady_light", b(steady)}, {"spread", std::to_string(spread)}, {"foveated", b(foveated)}, {"protect_hud", b(hud)},
+        Changes c = {{"enabled", b(enabled)}, {"nr", b(on)}, {"quality", q(kQuality[quality])}, {"steady_light", b(steady)}, {"spread", std::to_string(spread)}, {"foveated", b(foveated)}, {"protect_hud", kHud[hud]},
             {"style", q(kStyle[style])}, {"light", n("%.2f", light)}, {"detail", n("%.2f", detail)}, {"skin_detail", n("%.2f", skin)}, {"colour", n("%.2f", colour)}, {"strength", n("%.2f", strength)}, {"paper_white", n("%.0f", paper_white)},
             {"passes", std::to_string(passes)}, {"multi_pass_performance", b(pass2_performance)}, {"multi_pass_strength", n("%.2f", pass2_strength)}, {"multi_pass_keep_colours", b(pass2_colours)},
             {"limit", std::to_string(limit)}, {"smoothing", b(smooth)}, {"auto_hdr", b(auto_hdr)}, {"hdr_brightness_from_desktop", b(desktop_light)}, {"peak_nits", n("%.0f", peak)},
             // only what was set or found
-            {"sharpen", sharpen > 0 ? Maybe(n("%.2f", sharpen)) : none}, {"grain", grain > 0 ? Maybe(n("%.2f", grain)) : none}, {"keep_lights", keep_lights ? Maybe("true") : none}, {"edge_guard", edge_guard > 0 ? Maybe(n("%.2f", edge_guard)) : none}, {"game_motion", game_motion ? none : Maybe("false")}, {"sky", sky < 1 ? Maybe(n("%.2f", sky)) : none}, {"distance", distance < 1 ? Maybe(n("%.2f", distance)) : none}, {"subject", subject > 1 ? Maybe(n("%.2f", subject)) : none},
+            {"sharpen", sharpen > 0 ? Maybe(n("%.2f", sharpen)) : none}, {"grain", grain > 0 ? Maybe(n("%.2f", grain)) : none}, {"keep_lights", keep_lights ? Maybe("true") : none}, {"edge_guard", edge_guard > 0 ? Maybe(n("%.2f", edge_guard)) : none}, {"read_game_data", use_data ? Maybe("true") : none}, {"game_motion", game_motion ? none : Maybe("false")}, {"sky", sky < 1 ? Maybe(n("%.2f", sky)) : none}, {"distance", distance < 1 ? Maybe(n("%.2f", distance)) : none}, {"subject", subject > 1 ? Maybe(n("%.2f", subject)) : none},
             {"depth_image", depth_image.empty() ? none : Maybe(q(depth_image))}, {"motion_image", motion_image.empty() ? none : Maybe(q(motion_image))}, {"game_data_found", game_data.empty() ? none : Maybe(q(game_data))}, {"game_data_note", game_data_note.empty() ? none : Maybe(q(game_data_note))}, {"two_frames", none}};   // an older version's word for spread
         if (fg_own) {
             for (auto& x : Changes{{"frame_generation", b(fg)}, {"fg_multiplier", std::to_string(fg_multiplier)}, {"fg_flow_scale", n("%.2f", fg_flow)}, {"fg_model", q(fg_v4 ? "4.0" : "3.1")}, {"fg_performance", b(fg_performance)}, {"fg_auto", b(fg_auto)}}) c.push_back(x);

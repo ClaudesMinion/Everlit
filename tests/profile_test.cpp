@@ -56,6 +56,14 @@ int main() {
     CHECK(Settings{}.edge_guard == 0 && Settings{}.game_motion);   // Edge guard is off until asked for
     s.sharpen = 0; s.grain = 0; s.keep_lights = false; s.edge_guard = 0; s.sky = s.distance = s.subject = 1; s.game_motion = true; CHECK(s.save_game("Keep.exe"));   // back at their defaults: gone again
     for (const char* k : {"sharpen", "grain", "keep_lights", "edge_guard", "sky", "distance", "subject", "game_motion"}) CHECK(!read_toml(p).count(k));
+    {   // a new game: Highlights and the HUD's text on, game data off. A file from before that says nothing of them: all three as they were, off
+        Settings n; n.load("Brand New.exe"); CHECK(n.keep_lights && n.hud == 1 && !n.use_data);
+        CHECK(n.save_game("Brand New.exe")); Settings again; again.load("Brand New.exe"); CHECK(again.keep_lights && again.hud == 1 && !again.use_data);
+        CHECK(write_file(Settings::game_file("Before.exe"), "enabled = true\nnr = true\n")); Settings o; o.load("Before.exe"); CHECK(!o.keep_lights && o.hud == 0 && !o.use_data);
+        CHECK(write_file(Settings::game_file("Bool.exe"), "nr = true\nprotect_hud = true\n")); o.load("Bool.exe"); CHECK(o.hud == 2);
+        CHECK(write_file(Settings::game_file("Bool.exe"), "nr = true\nprotect_hud = false\n")); o.load("Bool.exe"); CHECK(o.hud == 0);
+        n.hud = 2; n.keep_lights = false; n.use_data = true; CHECK(n.save_game("Brand New.exe")); again.load("Brand New.exe"); CHECK(again.hud == 2 && !again.keep_lights && again.use_data);
+    }
     // The network is the desktop app's to set: the menu's save leaves the line as it is, there or not
     CHECK(!s.full && !read_toml(p).count("network"));
     file("Full.exe", "enabled = true\nnetwork = \"full\"   # for pictures\n"); { Settings a; a.load("Full.exe"); CHECK(a.full); a.quality = 1; a.full = false; CHECK(a.save_game("Full.exe")); CHECK(text(Settings::game_file("Full.exe")).find("network = \"full\"   # for pictures\n") != std::string::npos); }

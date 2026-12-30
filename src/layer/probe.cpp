@@ -499,7 +499,7 @@ VKAPI_ATTR void VKAPI_CALL CmdBeginRendering(VkCommandBuffer c, const VkRenderin
 const char* env_of(const char* n) { const char* e = own_env(n); return e && *e ? e : nullptr; }
 }  // namespace
 
-static bool asked() { static const bool y = [] { const char* e = env_of("GAME_DATA"); return e && *e == '1'; }(); return y; }
+static bool asked() { static const bool y = [] { if (const char* e = env_of("GAME_DATA")) return *e == '1'; const Toml t = read_toml(Settings::game_file()); const auto i = t.find("read_game_data"); return i != t.end() && i->second == "true"; }(); return y; }
 bool Probe::on() { static const bool y = asked() || named(); return y; }
 bool Probe::logs() { static const bool y = env_of("GAME_DATA_LOG") != nullptr; return y; }
 PFN_vkVoidFunction Probe::hook(const char* n) {
