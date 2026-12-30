@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """The Ultra network's shaders tuned for the Radeon 8060S (gfx1151, 20 WGPs).
 
-    python3 tools/tune_shaders.py SHIPPED_DIR OUT_DIR [KERNEL[,KERNEL]:NAME=value,-NAME...]
+    python3 tools/tune_shaders.py [--full] SHIPPED_DIR OUT_DIR [KERNEL[,KERNEL]:NAME=value,-NAME...]
 
 A trial (tools/kernel_try.py) gives kernels more settings after OUT_DIR, on top of theirs here.
 
+--full: the Full network (upstream's network-ultra) with the settings of FULL. Else
 OUT_DIR becomes SHIPPED_DIR (upstream's network-CC_SMALL_FP8_OPTIMIZED-ultra) with the kernels of TUNED recompiled from
 upstream's sources plus patches/rdna3-8060s.patch. Every change keeps the output bit for bit (tests/tuned_check.py):
   NR_FIXP_LEAN     fixed attention: no K products, norm, scaling, rounding or store (nothing reads them)
@@ -43,26 +44,38 @@ TUNED = {
     "vitattn": Q,
     "ffwd3": Q,
 }
+# The Full network (CC_SILVER_AARDWOLD_OPTIMIZED-ultra). What is not here gains nothing: attn4, ffwd3, vitattn, most int4 products
+FULL = {
+    **{k: TUNED[k] for k in ("fswinimagepreds32nh", "fswinimagepost32", "fswin32nhd", "fswin32nh", "fswinpds64", "fswinpup64",
+                             "gemmvqkvnorms4", "gemmprojs")},
+    **{k: C32 + ["NR_FIXP_LEAN=1", "NR_FIXP_ROT=1"] for k in ("fswinfusedup32nh", "fswindsp32nh")},
+    **{k: Q + W for k in ("fswin32v", "fswin32nhe")},   # the real attention, blocks 2, 68 and 69
+    "fswinpds128": Q + P + W, "fswinpup128": Q + P,
+    **{k: Q + W + ["NR_MLP_STREAM=1", "NR_PV_STREAM=1"] for k in ("fswinpds256", "fswinpup256")},   # int4 inside: NR_EXPAND_GROUP stays 1
+}
 # The post block again with the Natural / Cinematic grade, which upstream has for RDNA 4 only
 GRADED = {"fswinimagepost32": "fswinimagepost32_grade"}
 
 
 def main():
-    if len(sys.argv) < 3:
+    full = "--full" in sys.argv
+    argv = [a for a in sys.argv if a != "--full"]
+    if len(argv) < 3:
         sys.exit(__doc__)
-    for spec in sys.argv[3:]:
+    tuned = FULL if full else TUNED
+    for spec in argv[3:]:
         names, _, change = spec.partition(":")
         for name in names.split(","):
             new = change.split(","); given = {c.lstrip("-").split("=")[0] for c in new}
-            TUNED[name] = [c for c in TUNED[name] if c.lstrip("-").split("=")[0] not in given] + new
-    shipped, out = Path(sys.argv[1]), Path(sys.argv[2])
+            tuned[name] = [c for c in tuned.get(name, []) if c.lstrip("-").split("=")[0] not in given] + new
+    shipped, out = Path(argv[1]), Path(argv[2])
     base = json.loads((SRC / "pipelines.json").read_text())["pipelines"]
-    over = json.loads((SRC / "pipelines-CC_SMALL_FP8_OPTIMIZED-ultra.json").read_text())
+    over = json.loads((SRC / f"pipelines-{'ultra' if full else 'CC_SMALL_FP8_OPTIMIZED-ultra'}.json").read_text())
 
     def table(name):
         if name in over["new"]:
             e = over["new"][name]
-            source, defines = table(e["base"])
+            source, defines = base[e["base"]]["source"], base[e["base"]]["defines"]   # without the network's own changes to it
         else:
             e = over["change"].get(name, {})
             source, defines = base[name]["source"], base[name]["defines"]
@@ -79,7 +92,7 @@ def main():
 
         def compile_one(name, more=(), to=None):
             source, defines = table(name)
-            change = TUNED[name]
+            change = tuned.get(name, [])
             names = {c.lstrip("-").split("=")[0] for c in change}
             defines = [d for d in defines if d.split("=")[0] not in names] + [c for c in change if c[0] != "-"]
             r = subprocess.run([str(UP / "toolchain/glslang/bin/glslang"), "-V", "--target-env", "vulkan1.3",
@@ -87,11 +100,11 @@ def main():
                                 "-o", str(out / f"g_{to or name}.spv")], capture_output=True, text=True)
             return f"{name}: {r.stdout}{r.stderr}" if r.returncode else None
 
-        failed = [e for e in ThreadPoolExecutor().map(compile_one, TUNED) if e]
+        failed = [e for e in ThreadPoolExecutor().map(compile_one, tuned) if e]
         failed += [e for name, to in GRADED.items() if (e := compile_one(name, ["NR_STYLE_GRADE=1"], to))]
         if failed:
             sys.exit("\n".join(failed))
-    print(f"{out}: {len(TUNED)} shaders tuned for the 8060S")
+    print(f"{out}: {len(tuned)} shaders tuned for the 8060S")
 
 
 if __name__ == "__main__":

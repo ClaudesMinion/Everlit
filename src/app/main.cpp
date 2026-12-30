@@ -212,11 +212,15 @@ public:
 
         section("Picture");
         row("Neural rendering", toggle(&s_.on));
-        row("Quality", quality_ = pills({"Native", "Quality", "Balanced", "Performance", "Ultra"}, [this] { return s_.quality; }, [this](int v) { s_.quality = v; }));
+        row("Quality", quality_ = pills({"Native", "Quality", "Balanced", "Performance", "Ultra"}, [this] { return level(); }, [this](int v) { s_.quality = v; }));
         row("Per frame", share_ = pills({"All", "1/2", "1/3", "1/4"}, [this] { return s_.spread - 1; }, [this](int v) { s_.spread = v + 1; }), "How much of the network runs each frame. Less costs less, and its light follows the game a few frames later.");
         fovea_ = row("Foveated", toggle(&s_.foveated), "Full detail in the middle, a little coarser towards the edges.");
         row("Steady lighting", toggle(&s_.steady), "Keeps the network's light from flickering.");
         row("Protect HUD", toggle(&s_.hud), "Keeps the game's own text, menus, maps and bars. Text and menus from the first frame, maps and bars once you move.");
+        const bool have = amdnr::full_here();
+        auto* const network = row("Network", pills({"Efficient", "Full"}, [this, have] { return have && s_.full ? 1 : 0; }, [this](int v) { s_.full = v == 1; }),
+            have ? "Full is NVIDIA's larger network: a stronger change for about 1.7 times the GPU time. For pictures, or games with a lot of frame rate to spare. Used from the game's next start." : "Run setup again to add the Full network.");
+        network->findChildren<QPushButton*>()[1]->setEnabled(have); full_ = have;
 
         section("Look");
         static const char* const kAbout[3] = {"The network's own look.", "Softer contrast. Detail starts at 60% to stay steady.", "The network's film-like grade."};
@@ -294,6 +298,7 @@ public:
         const auto now = s_.lines(), was = was_.lines(); amdnr::Changes c;
         const bool looks = s_.style != was_.style || s_.detail != was_.detail || s_.skin != was_.skin;   // where one is missing it follows from the others
         for (const auto& x : now) if (std::find(was.begin(), was.end(), x) == was.end() || (looks && (x.first == "style" || x.first == "detail" || x.first == "skin_detail"))) c.push_back(x);
+        if (s_.full != was_.full) c.push_back({"network", s_.full ? std::optional<std::string>("\"full\"") : std::nullopt});   // the game's menu never writes this one
         if (c.empty()) return;
         failed(!write(game_, c)); was_ = s_; stamp_ = stamp();
     }
@@ -456,14 +461,16 @@ private:
     }
     void stop_binding() { if (!bind_) return; bind_ = 0; qApp->removeEventFilter(this); refresh(); }
     void refresh() { for (auto& f : refresh_) f(); }
+    int level() const { return s_.quality == 4 && desk_.w && !amdnr::extent::offered(AMDNR_PRESET_FASTEST, desk_.w, full_ && s_.full) ? 3 : s_.quality; }   // the one that runs
     void dim() {   // the menu's own rules for what is greyed and what is shown
         refresh();
         static constexpr AmdnrPreset kPreset[5] = {AMDNR_PRESET_NATIVE, AMDNR_PRESET_HIGH, AMDNR_PRESET_BALANCED, AMDNR_PRESET_FASTER, AMDNR_PRESET_FASTEST};
         if (desk_.w) {
             const auto p = quality_->findChildren<QPushButton*>();
             for (int n = 0; n < 5; ++n) {
-                uint32_t w = 0, h = 0; const bool f = amdnr::extent::preset_extent(kPreset[n], s_.foveated, desk_.w, desk_.h, &w, &h);
-                p[n]->setToolTip(QString("%1%2×%3").arg(n == 4 ? "Ultra Performance\n" : "").arg(w).arg(h)); if (n == s_.quality) fovea_->setEnabled(f);
+                uint32_t w = 0, h = 0; const bool f = amdnr::extent::preset_extent(kPreset[n], s_.foveated, desk_.w, desk_.h, &w, &h, full_ && s_.full), good = amdnr::extent::offered(kPreset[n], desk_.w, full_ && s_.full);
+                p[n]->setEnabled(good);
+                p[n]->setToolTip(!good ? QString("Too small for the Full network.") : QString("%1%2×%3").arg(n == 4 ? "Ultra Performance\n" : "").arg(w).arg(h)); if (n == level()) fovea_->setEnabled(f);
             }
         }
         const auto shares = share_->findChildren<QPushButton*>();
@@ -483,6 +490,7 @@ private:
     std::string game_; std::vector<std::string> listed_; fs::file_time_type stamp_;
     Settings s_, was_, keys_; amdnr::Lsfg fg_; bool custom_ = false, file_used_ = false; int bind_ = 0;
     std::vector<std::function<void()>> refresh_; QList<QWidget*> passes_, fg_rows_;
+    bool full_ = false;   // the Full network's files are here
     QWidget *quality_ = nullptr, *share_ = nullptr, *model_ = nullptr, *fast_ = nullptr, *fovea_ = nullptr, *limit_ = nullptr, *custom_row_ = nullptr, *smooth_ = nullptr, *target_ = nullptr, *automatic_ = nullptr, *peak_ = nullptr, *paper_ = nullptr;
 };
 

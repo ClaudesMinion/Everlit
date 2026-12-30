@@ -111,10 +111,12 @@ static int quality_pills(const MenuInfo::Level* levels, int on, float k) {
         if (i) ImGui::SameLine(0, 0);
         const float x0 = std::round(float(i) * (w + gap)); ImGui::SetCursorPosX(left + x0);
         ImGui::PushFont(nullptr, px);
+        ImGui::BeginDisabled(!levels[i].offered);
         if (pill(brief && i == 4 ? "Ultra" : kNames[i], i == on, ImVec2(std::round(float(i) * (w + gap) + w) - x0, 38 * k), k, 0, pad)) hit = i;
+        ImGui::EndDisabled();
         ImGui::PopFont();
         char t[64]; std::snprintf(t, sizeof t, "%s%s%u×%u", brief && i == 4 ? kNames[4] : "", brief && i == 4 ? "\n" : "", levels[i].w, levels[i].h);
-        if (levels[i].w) tip(t, k);
+        if (!levels[i].offered) tip("Too small for the Full network.", k); else if (levels[i].w) tip(t, k);
     }
     return hit;
 }
@@ -315,7 +317,7 @@ bool Menu::frame(const InputFrame& in, const MenuInfo& info, Settings& s, float 
     ImGui_ImplVulkan_NewFrame();
     ImGui::NewFrame(); walk_.spots.clear();
     show = false;
-    tuning_ = tuning_ && open_ && info.hdr; if (tuning_) calibrate(info, s); else if (open_) window(info, s); else toast(s);
+    tuning_ = tuning_ && open_ && info.hdr; if (tuning_) calibrate(info, s); else if (open_) window(info, s); else toast(info, s);
     ImGui::Render();
     return true;
 }
@@ -395,7 +397,7 @@ void Menu::walk() {
     d->AddRectFilled(ImVec2(x + 7 * k, r.Min.y), ImVec2(x + 10 * k, r.Max.y), IM_COL32_WHITE, 1.5f * k);
 }
 
-void Menu::toast(const Settings& s) {
+void Menu::toast(const MenuInfo& i, const Settings& s) {
     const float k = scale_;
     ImGui::SetNextWindowPos(ImVec2(ImGui::GetIO().DisplaySize.x - kMargin, kMargin), ImGuiCond_Always, ImVec2(1, 0));
     ImGui::SetNextWindowBgAlpha(0.9f);
@@ -404,7 +406,7 @@ void Menu::toast(const Settings& s) {
     const ImVec2 p = ImGui::GetCursorScreenPos(); const float h = ImGui::GetTextLineHeight();
     ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(p.x + 5 * k, p.y + h / 2), 5 * k, s.on ? kAccent : kMuted, 20);
     ImGui::Dummy(ImVec2(10 * k, h)); ImGui::SameLine();
-    char t[64]; if (s.on) std::snprintf(t, sizeof t, "Neural rendering on, %s", kNames[s.quality]); else std::snprintf(t, sizeof t, "Neural rendering off");
+    char t[64]; if (s.on) std::snprintf(t, sizeof t, "Neural rendering on, %s", kNames[i.levels[s.quality].offered ? s.quality : 3]); else std::snprintf(t, sizeof t, "Neural rendering off");
     text(kText, t);
     ImGui::End(); ImGui::PopStyleVar();
 }
@@ -469,15 +471,15 @@ void Menu::window(const MenuInfo& i, Settings& s) {
     char line[160];
     const float top_fps = i.refresh > 0 ? std::round(i.refresh) : 240;   // more than the display shows is no use
     if (page_ == 0) {
-        text(kText, "Quality");
+        text(kText, "Quality"); const int level = i.levels[s.quality].offered ? s.quality : 3;   // the one that runs
         ImGui::PushID("quality");
-        if (const int hit = quality_pills(i.levels, s.quality, k); hit >= 0 && hit != s.quality) { s.quality = hit; changed(); }
+        if (const int hit = quality_pills(i.levels, level, k); hit >= 0 && hit != level) { s.quality = hit; changed(); }
         ImGui::PopID();
         if (!i.problem.empty()) { ImGui::PushFont(nullptr, small); ImGui::PushTextWrapPos(0); text(kWarn, i.problem.c_str()); ImGui::PopTextWrapPos(); ImGui::PopFont(); }
         else {
-            if (i.building) std::snprintf(line, sizeof line, "Preparing %s", kNames[s.quality]);
+            if (i.building) std::snprintf(line, sizeof line, "Preparing %s", kNames[level]);
             else if (!s.on) std::snprintf(line, sizeof line, "Off");
-            else std::snprintf(line, sizeof line, "%u×%u  ·  %.1f ms", i.work_w, i.work_h, i.gpu_ms);
+            else std::snprintf(line, sizeof line, "%s%u×%u  ·  %.1f ms", i.full ? "Full network  ·  " : "", i.work_w, i.work_h, i.gpu_ms);
             muted(line, small);
         }
         space(8);
@@ -685,7 +687,7 @@ void Menu::window(const MenuInfo& i, Settings& s) {
         for (int n = 0; n < 120; ++n) if (const float v = history_[(head_ + n) % 120]; v > 0)
             d->AddRectFilled(ImVec2(p.x + n * bar, p.y + gh - (gh - 6 * k) * v / peak), ImVec2(p.x + n * bar + std::max(1.0f, bar - 1), p.y + gh), kBars);
         ImGui::Dummy(ImVec2(gw, gh));
-        std::snprintf(line, sizeof line, "Network %.1f  ·  Enlarge %.1f  ·  Prepare %.1f  ·  Copies %.1f", i.split[2], i.split[3], i.split[1], i.split[0] + i.split[4]);
+        std::snprintf(line, sizeof line, "%s %.1f  ·  Enlarge %.1f  ·  Prepare %.1f  ·  Copies %.1f", i.full ? "Full network" : "Network", i.split[2], i.split[3], i.split[1], i.split[0] + i.split[4]);
         if (i.running && s.on) muted(line, small);
         if (i.game_data) { std::snprintf(line, sizeof line, "Game data: %s%s%s%s", i.depth ? "depth" : "", i.depth && i.motion ? ", " : "", i.motion ? "motion" : "", i.data_file ? " (file)" : i.depth || i.motion ? "  ·  " : ""); muted((std::string(line) + (i.data_file ? "" : i.data_word)).c_str(), small);
             if (i.data_learned[0] >= 0 || i.data_learned[1] >= 0) {

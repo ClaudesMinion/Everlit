@@ -78,7 +78,7 @@ struct Device {
 
     Settings settings; Menu menu; VkSwapchainKHR menu_on = VK_NULL_HANDLE; uint32_t menu_family = UINT32_MAX;
     Network now; std::vector<std::pair<Network, std::vector<VkFence>>> retired;
-    std::thread worker; std::atomic<bool> busy{false}, finished{false}; Network made; std::string made_problem;
+    std::thread worker; std::atomic<bool> busy{false}, finished{false}; Network made; std::string made_problem; std::string no_full;
     Network failed;           // the request that did not work: not tried again until it changes
     std::chrono::steady_clock::time_point last{};
 
@@ -336,8 +336,9 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice phys, const VkDevic
     if (d->ready && (d->probe = Probe::make(*out, phys, d->gdpa, next.handle, next.gipa)))
         d->probe->queue_lock([](void* u) { static_cast<Device*>(u)->queue_mutex.lock(); }, [](void* u) { static_cast<Device*>(u)->queue_mutex.unlock(); }, d.get());
     lsfg().load(d->settings);
+    if (d->settings.full && !full_here()) { d->settings.full = false; LOG("the Full network is not installed: Efficient runs. Run tools/setup.sh again to add it"); }
     if (d->probe) d->probe->remember(d->settings.depth_image, d->settings.motion_image, d->settings.game_data, d->settings.game_data_note);
-    if (d->ready) LOG("on in %s: quality %s, %s", game_name().c_str(), kQuality[d->settings.quality], d->settings.on ? "on" : "off");
+    if (d->ready) LOG("on in %s: quality %s, %s%s", game_name().c_str(), kQuality[d->settings.quality], d->settings.on ? "on" : "off", d->settings.full ? ", the Full network" : "");
     else LOG("not running in %s: %s", game_name().c_str(), problem.c_str());
     std::lock_guard g(g_lock); g_devices[key(*out)] = d;
     return r;
@@ -570,13 +571,14 @@ void retire(Device& d) {
 void networks(Device& d, const Swapchain& s, VkQueue q, uint32_t family) {
     if (d.finished) {
         d.worker.join(); d.finished = false; d.busy = false;
+        if (!d.no_full.empty()) { LOG("%s; Efficient runs", d.no_full.c_str()); d.no_full.clear(); d.settings.full = false; }
         if (d.made.ctx) {
             if (d.now.ctx) {
                 retire(d);
             }
             d.now = d.made; d.failed = {}; d.problem.clear();
             uint32_t w, h; amdnr_get_work_extent(d.now.ctx, &w, &h);
-            LOG("%s%s ready: %ux%u works at %ux%u", kQuality[d.now.quality], d.now.foveated ? ", foveated," : "", d.now.w, d.now.h, w, h);
+            LOG("%s%s%s ready: %ux%u works at %ux%u", d.settings.full ? "Full, " : "", kQuality[d.now.quality], d.now.foveated ? ", foveated," : "", d.now.w, d.now.h, w, h);
             if (d.now.passes > 1) { amdnr_get_pass2_extent(d.now.ctx, &w, &h); LOG("%d passes, the further ones work at %ux%u", d.now.passes, w, h); }
         } else { d.failed = d.made; d.problem = d.made_problem; LOG("cannot run: %s", d.problem.c_str()); }
         d.made = {};
@@ -593,13 +595,18 @@ void networks(Device& d, const Swapchain& s, VkQueue q, uint32_t family) {
     const auto is = [&](const Network& n) { return n.w == s.extent.width && n.h == s.extent.height && n.format == s.format && n.quality == t.quality && n.foveated == t.foveated && n.passes == t.passes && (n.passes == 1 || n.performance == t.pass2_performance); };
     if (!t.on || d.busy || (d.now.ctx && is(d.now)) || is(d.failed)) return;
     d.busy = true; d.made = {nullptr, s.extent.width, s.extent.height, t.quality, t.foveated, t.passes, t.pass2_performance, s.format};
-    d.worker = std::thread([&d, q, family] {
+    d.worker = std::thread([&d, q, family, full = d.settings.full] {
         const Probe::Own own;
         const std::string root = (data_dir() / "root").string(), weights = (data_dir() / "weights/310.9.16").string();
         AmdnrDevice v{}; v.instance = d.instance.handle; v.physical_device = d.physical; v.device = d.handle; v.queue = q; v.queue_family = family;
         v.get_instance_proc_addr = kept_proc;
         AmdnrConfig c{}; c.weights_dir = weights.c_str(); c.shaders_dir = root.c_str(); c.temporal_cadence = 1; c.preset = kPreset[d.made.quality]; c.foveated = d.made.foveated;
         c.passes = uint32_t(d.made.passes); c.pass2_performance = uint32_t(d.made.performance); c.frame_format = d.made.format; c.game_data = d.probe && Probe::on();
+        if (full) {
+            c.model_id = AMDNR_MODEL_FULL;
+            if (amdnr_create(&v, &c, d.made.w, d.made.h, &d.made.ctx) == AMDNR_OK) { d.finished = true; return; }
+            d.made.ctx = nullptr; d.no_full = amdnr_last_error(nullptr); c.model_id = AMDNR_MODEL_OPT_ULTRA;   // files damaged or of another version, no memory for it
+        }
         if (amdnr_create(&v, &c, d.made.w, d.made.h, &d.made.ctx) != AMDNR_OK) { d.made.ctx = nullptr; d.made_problem = amdnr_last_error(nullptr); }
         d.finished = true;
     });
@@ -651,15 +658,19 @@ bool process(Device& d, Swapchain& s, uint32_t index, VkQueue q, uint32_t family
             if (d.probe && Probe::on()) { const Probe::Status t = d.probe->status(); i.game_data = true; i.data_file = t.file; i.depth = t.depth; i.motion = t.motion; i.data_word = t.word; i.data_decided = t.decided; for (int k = 0; k < 2; ++k) i.data_learned[k] = t.learned[k]; i.data_cuts = t.cuts; i.data_cuts_needed = t.cuts_needed; i.carried = d.settings.spread > 1 || d.settings.steady || d.settings.sharpen > 0; }
             i.problem = !known ? "This game's colour format isn't supported." : d.problem;
             if (run) { i.gpu_ms = amdnr_get_last_gpu_time_ms(d.now.ctx); amdnr_get_last_gpu_split_ms(d.now.ctx, i.split); amdnr_get_work_extent(d.now.ctx, &i.work_w, &i.work_h); amdnr_get_pass2_extent(d.now.ctx, &i.pass2_w, &i.pass2_h); }
-            if (d.menu.open()) {   // what each quality works at here: once for a screen
-                static VkExtent2D of{}; static bool squeezed = false; static MenuInfo::Level levels[5];
-                if (of.width != s.extent.width || of.height != s.extent.height || squeezed != d.settings.foveated) {
-                    of = s.extent; squeezed = d.settings.foveated;
-                    for (int n = 0; n < 5; ++n) levels[n].fovea = amdnr_get_preset_extent(kPreset[n], squeezed, of.width, of.height, &levels[n].w, &levels[n].h);
+            if (d.menu.open() || d.settings.full) {   // what each quality works at here: once for a screen
+                static VkExtent2D of{}; static bool squeezed = false, full = false; static MenuInfo::Level levels[5];
+                if (of.width != s.extent.width || of.height != s.extent.height || squeezed != d.settings.foveated || full != d.settings.full) {
+                    of = s.extent; squeezed = d.settings.foveated; full = d.settings.full;
+                    for (int n = 0; n < 5; ++n) {
+                        uint32_t yes = 1; MenuInfo::Level& l = levels[n];
+                        l.fovea = full ? amdnr_get_full_extent(kPreset[n], squeezed, of.width, of.height, &l.w, &l.h, &yes) : amdnr_get_preset_extent(kPreset[n], squeezed, of.width, of.height, &l.w, &l.h);
+                        l.offered = yes;
+                    }
                 }
                 std::copy(levels, levels + 5, i.levels);
             }
-            i.spread = d.settings.spread;
+            i.spread = d.settings.spread; i.full = d.settings.full;
             menu = d.menu.frame(in, i, d.settings, dt); input().hold(s.surface, d.menu.open()); if (d.menu.take_search() && d.probe) d.probe->forget();
         }
     }

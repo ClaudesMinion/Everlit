@@ -32,15 +32,11 @@ root=$data/root/dlssnr-amd
 echo "== 3/5 weights, from your DLL"
 if [[ ! -f $W/CC_SMALL_FP8_OPTIMIZED_INT4_SINK.bin ]]; then
   tmp=$(mktemp -d); trap 'rm -rf -- "$tmp"' EXIT
-  mkdir -p "$W" "$tmp/x" "$tmp/int4/gen"
+  mkdir -p "$W" "$tmp/x" "$tmp/int4"
   bash "$up/linux/package/model-tools/extract_model.sh" "$dll" "$tmp/x"
   # upstream's tool that makes the int4 weights, and the tables it reads
   cd "$up"; B=$tmp/int4
-  python3 linux/build/generate_device_chain.py toolchain/Vulkan-Headers "$B/gen/nr_device_chain_sizes.hpp" >/dev/null
-  source linux/build/arch/rdna3.sh
-  inc=(-Itoolchain/Vulkan-Headers/include -Ilinux/src -Ilinux/src/core -Ilinux/src/layer "-I$B/gen")
-  g++ -std=c++17 -O2 -w -DNR_INT4=1 "${inc[@]}" "${NR_PRODUCT_DEFINES[@]}" linux/src/tools/nr_int4_weights.cpp linux/src/core/nr_native_plan.cpp \
-      -lvulkan -lpthread -o "$B/dlssnr-int4-weights"
+  bash "$here/tools/int4_tool.sh" "$B"
   e=$B/CC_SMALL_FP8_OPTIMIZED-ultra; s=build/linux/rdna3/network-CC_SMALL_FP8_OPTIMIZED-ultra
   mkdir -p "$e/shaders"; cp "$s"/g_* "$s"/*.txt "$e/shaders/"; cp -r "$s/temporal" "$e/shaders/temporal"
   cp -r linux/data/CC_SMALL_FP8_OPTIMIZED-ultra/rdna4/. "$e/"; mv "$e"/*.sha256 "$B/"
@@ -51,6 +47,8 @@ if [[ ! -f $W/CC_SMALL_FP8_OPTIMIZED_INT4_SINK.bin ]]; then
   [[ -f $W/CC_SMALL_FP8_OPTIMIZED_INT4_SINK.bin ]] || { echo "the weights were not made" >&2; exit 1; }
   cd "$here"
 fi
+# the Full network's, which an earlier setup did not make; without them only that choice is missing
+[[ -f $W/CC_SILVER_AARDWOLD_OPTIMIZED_INT4.bin ]] || bash "$here/tools/full_weights.sh" "$W" || echo "Note: the Full network's weights were not made. Efficient, the default, is not affected." >&2
 
 echo "== 4/5 build"
 cmake -S "$here" -B "$here/build" -G Ninja -DAMDNR_ROOT="$data/root" >/dev/null

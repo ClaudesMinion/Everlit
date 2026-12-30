@@ -1,6 +1,6 @@
 // headless_test: libamdnr_vk.so on its own device, one frame, no window.
 //   headless_test <in.rgba8> <W> <H> [--format f16|rgba8|srgb8|bgra8] [--preset native|high|balanced|fast|fastest]
-//                 [--model ultra|performance|quality|experimental|small] [--frames N] [--dump-ppm out.ppm]
+//                 [--model ultra|performance|quality|experimental|small|full] [--frames N] [--dump-ppm out.ppm]
 //                 [--dump-raw out.rgba8] [--root DIR] [--weights DIR]
 // Uploads the frame, records amdnr_record_dispatch once per frame (each submitted and waited for), then checks the
 // result: finite, changed, the frame's own alpha kept. Prints the work extent and GPU time. Exit 0 = pass.
@@ -84,7 +84,7 @@ int main(int argc, char** argv) try {
     cfg.weights_dir = weights.c_str();
     cfg.shaders_dir = root.c_str();
     cfg.model_id = model == "performance" ? AMDNR_MODEL_OPT_PERFORMANCE : model == "quality" ? AMDNR_MODEL_OPT_QUALITY
-                 : model == "experimental" ? AMDNR_MODEL_EXPERIMENTAL : model == "small" ? AMDNR_MODEL_SMALL : AMDNR_MODEL_OPT_ULTRA;
+                 : model == "experimental" ? AMDNR_MODEL_EXPERIMENTAL : model == "small" ? AMDNR_MODEL_SMALL : model == "full" ? AMDNR_MODEL_FULL : AMDNR_MODEL_OPT_ULTRA;
     cfg.temporal_cadence = 1;
     cfg.preset = preset == "native" ? AMDNR_PRESET_NATIVE : preset == "high" ? AMDNR_PRESET_HIGH
                : preset == "fast" ? AMDNR_PRESET_FAST : preset == "faster" ? AMDNR_PRESET_FASTER : preset == "fastest" ? AMDNR_PRESET_FASTEST : AMDNR_PRESET_BALANCED;

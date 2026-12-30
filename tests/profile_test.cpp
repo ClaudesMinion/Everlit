@@ -56,6 +56,9 @@ int main() {
     CHECK(Settings{}.edge_guard == 0 && Settings{}.game_motion);   // Edge guard is off until asked for
     s.sharpen = 0; s.grain = 0; s.keep_lights = false; s.edge_guard = 0; s.sky = s.distance = s.subject = 1; s.game_motion = true; CHECK(s.save_game("Keep.exe"));   // back at their defaults: gone again
     for (const char* k : {"sharpen", "grain", "keep_lights", "edge_guard", "sky", "distance", "subject", "game_motion"}) CHECK(!read_toml(p).count(k));
+    // The network is the desktop app's to set: the menu's save leaves the line as it is, there or not
+    CHECK(!s.full && !read_toml(p).count("network"));
+    file("Full.exe", "enabled = true\nnetwork = \"full\"   # for pictures\n"); { Settings a; a.load("Full.exe"); CHECK(a.full); a.quality = 1; a.full = false; CHECK(a.save_game("Full.exe")); CHECK(text(Settings::game_file("Full.exe")).find("network = \"full\"   # for pictures\n") != std::string::npos); }
     // The keys of every game beside the switch
     CHECK(s.save_keys()); CHECK(everywhere()); every(false); r.load("none"); CHECK(r.key_menu == s.key_menu && r.key_toggle == s.key_toggle);
     file("Auto.exe", "enabled = true\nframe_generation = true\nfg_multiplier = 3\nfg_auto = true\nfg_target = 160\n"); { Settings a; a.load("Auto.exe"); CHECK(a.fg_auto == kAutoFg && a.multiplier() == (kAutoFg ? a.fg_now : 3)); }   // shelved: at its fixed multiplier

@@ -2,6 +2,7 @@
 //   default_cost                    the default at 2560x1600, HDR10: GPU ms a frame, start to the first finished frame, GPU memory, against
 //                                   tests/default_cost.txt. More than 3 % over: fails. No figures for this machine: says what it measured.
 //   default_cost --pin              writes this machine's line
+//   default_cost --levels [WxH]    GPU memory and time of every level, of both networks where the Full one is there (EVERLIT_DATA: another folder with root and weights)
 //   default_cost --options [WxH] [SECONDS]   every option by itself, turn about with the default
 #include "amdnr_vk.h"
 #include "nrvk.hpp"
@@ -34,7 +35,7 @@ struct Bench {
         }
         VkImageViewCreateInfo v{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO}; v.image = image.handle; v.viewType = VK_IMAGE_VIEW_TYPE_2D; v.format = kFormat; v.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}; vkCreateImageView(ctx.device, &v, nullptr, &view);
         dev.instance = ctx.instance; dev.physical_device = ctx.physical; dev.device = ctx.device; dev.queue = ctx.queue; dev.queue_family = ctx.family;
-        const std::string home = std::getenv("HOME"); root = home + "/.local/share/everlit/root"; weights = home + "/.local/share/everlit/weights/310.9.16";
+        root = (amdnr::data_dir() / "root").string(); weights = (amdnr::data_dir() / "weights/310.9.16").string();
     }
     void game_data() {
         depth = ctx.image(W, H, VK_FORMAT_R32_SFLOAT, true); motion = ctx.image(W, H, VK_FORMAT_R16G16_SFLOAT, true); std::vector<float> d(size_t(W) * H); std::vector<uint16_t> m(2 * d.size());
@@ -48,7 +49,7 @@ struct Bench {
     Cost run(const Settings& s, bool data, int warm, int frames) {
         static constexpr AmdnrPreset kPreset[] = {AMDNR_PRESET_NATIVE, AMDNR_PRESET_HIGH, AMDNR_PRESET_BALANCED, AMDNR_PRESET_FASTER, AMDNR_PRESET_FASTEST};
         const double before = used(); const auto t0 = Clock::now(); AmdnrContext nr = nullptr; Cost c;
-        AmdnrConfig cfg{}; cfg.weights_dir = weights.c_str(); cfg.shaders_dir = root.c_str(); cfg.model_id = AMDNR_MODEL_OPT_ULTRA; cfg.temporal_cadence = 1; cfg.preset = kPreset[s.quality]; cfg.foveated = s.foveated; cfg.passes = uint32_t(s.passes); cfg.pass2_performance = s.pass2_performance; cfg.frame_format = kFormat; cfg.game_data = data;
+        AmdnrConfig cfg{}; cfg.weights_dir = weights.c_str(); cfg.shaders_dir = root.c_str(); cfg.model_id = s.full ? AMDNR_MODEL_FULL : AMDNR_MODEL_OPT_ULTRA; cfg.temporal_cadence = 1; cfg.preset = kPreset[s.quality]; cfg.foveated = s.foveated; cfg.passes = uint32_t(s.passes); cfg.pass2_performance = s.pass2_performance; cfg.frame_format = kFormat; cfg.game_data = data;
         if (amdnr_create(&dev, &cfg, W, H, &nr) != AMDNR_OK) throw std::runtime_error(amdnr_last_error(nullptr));
         const auto ok = [&](AmdnrResult r) { if (r != AMDNR_OK) throw std::runtime_error(amdnr_last_error(nr)); };
         const AmdnrControls k{s.strength, s.paper_white, s.steady ? 1.0f : 0.0f, uint32_t(s.spread), s.pass2_strength, s.pass2_colours ? 1.0f : 0.0f}; ok(amdnr_set_controls(nr, &k));
@@ -72,9 +73,18 @@ struct Bench {
 };
 
 int main(int argc, char** argv) try {
-    setenv("EVERLIT_DISABLE", "1", 1); const bool once = argc > 1 && !std::strcmp(argv[1], "--once"), pin = argc > 1 && !std::strcmp(argv[1], "--pin"), options = argc > 1 && !std::strcmp(argv[1], "--options");
-    std::FILE* const said = fdopen(dup(1), "w"); if (once || options) dup2(open("/dev/null", O_WRONLY), 1);   // the engine talks on stdout
+    setenv("EVERLIT_DISABLE", "1", 1); const bool once = argc > 1 && !std::strcmp(argv[1], "--once"), pin = argc > 1 && !std::strcmp(argv[1], "--pin"), options = argc > 1 && !std::strcmp(argv[1], "--options"), levels = argc > 1 && !std::strcmp(argv[1], "--levels");
+    std::FILE* const said = fdopen(dup(1), "w"); if (once || options || levels) dup2(open("/dev/null", O_WRONLY), 1);   // the engine talks on stdout
     if (once) { Bench b(2560, 1600); const Cost c = b.run(Settings(), false, 20, 120); std::fprintf(said, "%.4f %.2f %.2f\n", c.ms, c.start, c.mb); std::fflush(said); return 0; }
+    if (levels) {
+        uint32_t W = 2560, H = 1600; if (argc > 2) std::sscanf(argv[2], "%ux%u", &W, &H); Bench b(W, H);
+        for (const bool full : {false, true}) for (int q = 0; q < 5; ++q) {
+            uint32_t good = 1; if (full) amdnr_get_full_extent(q == 4 ? AMDNR_PRESET_FASTEST : AMDNR_PRESET_NATIVE, 0, W, H, nullptr, nullptr, &good);
+            if (!good || (full && !amdnr::full_here())) continue;
+            Settings s; s.quality = q; s.full = full; const Cost c = b.run(s, false, 8, 16); std::fprintf(said, "%-9s %-18s %7.0f MB %6.2f ms\n", full ? "Full" : "Efficient", amdnr::kQuality[q], c.mb, c.ms); std::fflush(said);
+        }
+        return 0;
+    }
     if (options) {
         uint32_t W = 2560, H = 1600; if (argc > 2) std::sscanf(argv[2], "%ux%u", &W, &H); const double seconds = argc > 3 ? atof(argv[3]) : 50; Bench b(W, H); b.game_data();
         struct Option { const char* name; std::function<void(Settings&)> set; bool data; }; const auto same = [](Settings&) {};

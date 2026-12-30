@@ -22,7 +22,8 @@ struct MenuInfo {              // what the layer tells the menu each frame
     bool expanding = false, hdr_offered = false;   // Auto HDR is at work; the display takes HDR10
     bool by_fg = false;        // set by Auto FG
     float work_ms = 0, gpu_busy = 0, missed = 0;   // the pacer's numbers: a frame's need, and shares 0..1
-    struct Level { uint32_t w = 0, h = 0; bool fovea = true; } levels[5];   // each quality's work size on this screen, and whether Foveated does anything for it
+    struct Level { uint32_t w = 0, h = 0; bool fovea = true, offered = true; } levels[5];   // each quality's work size on this screen, whether Foveated does anything for it, and whether the network is any use at it
+    bool full = false;   // the Full network runs, chosen in the desktop app
     bool game_data = false, data_file = false, depth = false, motion = false, carried = false;   // asked for (EVERLIT_GAME_DATA=1); found and trusted; the network's light is carried between frames, which both work on
     const char* data_word = "none";   // how it stands with them (Probe::Status)
     bool data_decided = false;   // the game has been learned, if only that it has none
@@ -56,7 +57,7 @@ public:
 private:
     void style(float scale);
     void window(const MenuInfo& i, Settings& s);
-    void toast(const Settings& s);
+    void toast(const MenuInfo& i, const Settings& s);
     void calibrate(const MenuInfo& i, Settings& s);
     void changed(bool keys = false);
     void pad(const InputFrame& in, Settings& s, float dt);

@@ -16,8 +16,10 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--res", default="1344x832")
     ap.add_argument("--rounds", type=int, default=5)
+    km.options(ap)
     ap.add_argument("folders", nargs="+", type=Path)
     a = ap.parse_args()
+    km.choose(a)
     km.build(); w, h = map(int, a.res.split("x"))
     run = {"installed": km.ULTRA / "shaders"} | {f.name: f for f in a.folders}
     got = {n: [] for n in run}

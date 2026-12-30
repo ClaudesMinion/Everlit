@@ -110,9 +110,15 @@ void snap_extent(uint32_t W, uint32_t H, float scale, uint32_t* ow, uint32_t* oh
 // Faster: the smallest extents that still answer like native as well as Fast, Foveated does. Fastest: the smallest that still does a
 // useful part of it; below, the time hardly falls (docs/GATES.md). The same on every screen they are at most half as wide as. Balanced and
 // High, on screens around 2560 wide and at 1920: even steps between Fast and Native. None is ever foveated: squeezing them further only loses. False: another preset or shape, or a small frame.
-bool fixed_extent(AmdnrPreset p, uint32_t W, uint32_t H, uint32_t* ow, uint32_t* oh) {
+bool fixed_extent(AmdnrPreset p, uint32_t W, uint32_t H, uint32_t* ow, uint32_t* oh, bool full) {
     const auto shape = [&](double s) { return std::fabs(double(W) / double(H) / s - 1.0) <= 0.015; };
     const bool tall = shape(1.6), wide = shape(16.0 / 9.0);
+    if (full && (tall || wide) && (W == 1920 || (W >= 2560 && W <= 2880))) {   // the Full network's own, against its own Native (docs/GATES.md); elsewhere the small network's
+        constexpr Extent own[2][2][3] = {{{{1600, 1000, 0}, {1344, 840, 0}, {992, 624, 0}}, {{1696, 952, 0}, {1424, 800, 0}, {1056, 592, 0}}},
+                                         {{{1344, 896, 0}, {1280, 800, 0}, {944, 592, 0}}, {{1440, 808, 0}, {1152, 640, 0}, {1024, 576, 0}}}};
+        const int n = p == AMDNR_PRESET_HIGH ? 0 : p == AMDNR_PRESET_BALANCED ? 1 : p == AMDNR_PRESET_FASTER ? 2 : -1;
+        if (n >= 0) { const Extent e = own[W == 1920][wide][n]; *ow = e.w; *oh = e.h; return true; }
+    }
     if ((p == AMDNR_PRESET_BALANCED || p == AMDNR_PRESET_HIGH) && (tall || wide) && W >= 2560 && W <= 2880) {
         const Extent e = p == AMDNR_PRESET_HIGH ? Extent{1472, 1040, 0} : Extent{1344, 832, 0};
         *ow = e.w; *oh = e.h;
@@ -131,6 +137,9 @@ bool fixed_extent(AmdnrPreset p, uint32_t W, uint32_t H, uint32_t* ow, uint32_t*
     *ow = e.w; *oh = e.h;
     return true;
 }
+
+// Full's smallest size keeps 49 to 52 % of its Native on screens 1920 wide and 35 to 37 % at 2560: under 45 % it is not worth its time
+bool offered(AmdnrPreset p, uint32_t W, bool full) { return !full || p != AMDNR_PRESET_FASTEST || W <= 1920; }
 
 // What the network runs at when the borders of w x h are squeezed, on a screen W wide; the middle has to stay pixel to pixel
 bool fovea_fits(uint32_t w, uint32_t h, uint32_t nw, uint32_t nh) { return !((w - nw) % 2 || (h - nh) % 2 || nw > w || nh > h); }
@@ -152,10 +161,11 @@ float preset_scale(AmdnrPreset p, float custom) {
     }
 }
 
-bool preset_extent(AmdnrPreset preset, bool foveated, uint32_t W, uint32_t H, uint32_t* width, uint32_t* height) {
+bool preset_extent(AmdnrPreset preset, bool foveated, uint32_t W, uint32_t H, uint32_t* width, uint32_t* height, bool full) {
+    if (!offered(preset, W, full)) preset = AMDNR_PRESET_FASTER;
     uint32_t w = W, h = H, nw = 0, nh = 0;
     try {
-        const bool least = fixed_extent(preset, W, H, &w, &h);
+        const bool least = fixed_extent(preset, W, H, &w, &h, full);
         if (!least) snap_extent(W, H, preset_scale(preset, 1.0f), &w, &h);
         nw = w; nh = h;
         if (foveated && !least) squeezed_extent(w, h, 0.85f, W, &nw, &nh);

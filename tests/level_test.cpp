@@ -1,6 +1,7 @@
 // level_test: working sizes and settings over pictures or a film, through the public interface only (tools/levels.py drives it).
 //   level_test <W> <H> sdr|pq <pictures.bin: W x H, 4 bytes a pixel, one after the other> match < lines "WxH [NWxNH]"
-//     each size's answer against the whole network at W x H (Steady off, every frame): the share of its change that is there, picture by picture
+//   both take model=full, the Full network against its own Native, and root=DIR; strength=0..1
+//     each size's answer against the whole network at W x H (Steady off, every frame): the share of its change that is there, picture by picture; out: the answers, raw
 //   level_test <W> <H> sdr|pq <film.bin> film [frames=48] [spread=2] [out=FILE] < the same lines
 //     the film to and fro with Steady on: mean GPU ms a frame and its parts; out: every frame after it, raw, for one time through the film
 #include "amdnr_vk.h"
@@ -31,16 +32,16 @@ int main(int argc, char** argv) try {
     auto image = ctx.image(W, H, fmt, true, true, true); std::vector<nrvk::Context::Image> src;
     for (const auto& b : in) { src.push_back(ctx.image(W, H, fmt, true, true, false)); ctx.upload(src.back(), b.data(), n); }
     VkImageView view = VK_NULL_HANDLE; VkImageViewCreateInfo v{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO}; v.image = image.handle; v.viewType = VK_IMAGE_VIEW_TYPE_2D; v.format = fmt; v.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}; vkCreateImageView(ctx.device, &v, nullptr, &view);
-    const std::string home = std::getenv("HOME"), root = home + "/.local/share/everlit/root", weights = home + "/.local/share/everlit/weights/310.9.16";
+    const std::string home = std::getenv("HOME"), root = o.count("root") ? o["root"] : home + "/.local/share/everlit/root", weights = home + "/.local/share/everlit/weights/310.9.16";
     AmdnrDevice dev{}; dev.instance = ctx.instance; dev.physical_device = ctx.physical; dev.device = ctx.device; dev.queue = ctx.queue; dev.queue_family = ctx.family;
     AmdnrFrame frame{}; frame.image = image.handle; frame.view = view; frame.format = fmt; frame.width = W; frame.height = H; frame.layout_before = frame.layout_after = image.layout; frame.colour_space = pq ? AMDNR_COLOUR_HDR10 : AMDNR_COLOUR_SDR;
 
     AmdnrContext nr = nullptr;
     const auto start = [&](uint32_t w, uint32_t h, uint32_t nw, uint32_t nh, float steady, uint32_t over) {
         setenv("EVERLIT_WORK_SIZE", (std::to_string(w) + "x" + std::to_string(h)).c_str(), 1); setenv("EVERLIT_FOVEA_SIZE", (std::to_string(nw) + "x" + std::to_string(nh)).c_str(), 1);
-        AmdnrConfig cfg{}; cfg.frame_format = fmt; cfg.weights_dir = weights.c_str(); cfg.shaders_dir = root.c_str(); cfg.model_id = AMDNR_MODEL_OPT_ULTRA; cfg.temporal_cadence = 1; cfg.preset = AMDNR_PRESET_NATIVE; cfg.foveated = nw != w || nh != h;
+        AmdnrConfig cfg{}; cfg.frame_format = fmt; cfg.weights_dir = weights.c_str(); cfg.shaders_dir = root.c_str(); cfg.model_id = o["model"] == "full" ? AMDNR_MODEL_FULL : AMDNR_MODEL_OPT_ULTRA; cfg.temporal_cadence = 1; cfg.preset = AMDNR_PRESET_NATIVE; cfg.foveated = nw != w || nh != h;
         if (amdnr_create(&dev, &cfg, W, H, &nr) != AMDNR_OK) throw std::runtime_error(amdnr_last_error(nullptr));
-        const AmdnrControls k{1.0f, 203.0f, steady, over, 0.8f, 1.0f}; if (amdnr_set_controls(nr, &k) != AMDNR_OK) throw std::runtime_error(amdnr_last_error(nr));
+        const AmdnrControls k{o.count("strength") ? float(atof(o["strength"].c_str())) : 1.0f, 203.0f, steady, over, 0.8f, 1.0f}; if (amdnr_set_controls(nr, &k) != AMDNR_OK) throw std::runtime_error(amdnr_last_error(nr));
         uint32_t gw = 0, gh = 0; amdnr_get_work_extent(nr, &gw, &gh); if (gw != nw || gh != nh) throw std::runtime_error("asked for " + std::to_string(nw) + "x" + std::to_string(nh) + ", runs at " + std::to_string(gw) + "x" + std::to_string(gh));
     };
     const auto show = [&](size_t i) {
@@ -66,7 +67,7 @@ int main(int argc, char** argv) try {
         uint32_t w = 0, h = 0, nw = 0, nh = 0; const int k = std::sscanf(line.c_str(), "%ux%u %ux%u", &w, &h, &nw, &nh); if (k < 2) continue; if (k < 4) { nw = w; nh = h; }
         std::fprintf(said, "%ux%u %ux%u", w, h, nw, nh);
         if (!film) {
-            const auto got = answers(w, h, nw, nh); std::vector<double> m(in.size()); std::vector<std::thread> work;
+            const auto got = answers(w, h, nw, nh); for (const auto& g : got) if (out.is_open()) out.write(reinterpret_cast<const char*>(g.data()), std::streamsize(n)); out.flush(); std::vector<double> m(in.size()); std::vector<std::thread> work;
             for (size_t i = 0; i < in.size(); ++i) work.emplace_back([&, i] {
                 double e = 0, b = 0; const auto px = [&](const std::vector<uint8_t>& p, size_t q, int c) { uint32_t x; std::memcpy(&x, &p[q], 4); return pq ? int(x >> (10 * c) & 1023) : int(x >> (8 * c) & 255); };
                 for (size_t q = 0; q < n; q += 4) for (int c = 0; c < 3; ++c) { const int a = px(ref[i], q, c), d = px(got[i], q, c) - a, r = px(in[i], q, c) - a; e += d * d; b += r * r; }

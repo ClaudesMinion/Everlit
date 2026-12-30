@@ -11,7 +11,7 @@ static void settle() { for (int i = 0; i < 6; ++i) { QCoreApplication::sendPoste
 
 int main(int argc, char** argv) {
     char dir[] = "/tmp/everlit-app-XXXXXX"; if (!mkdtemp(dir)) return 1;
-    setenv("XDG_CONFIG_HOME", dir, 1);
+    setenv("XDG_CONFIG_HOME", dir, 1); setenv("EVERLIT_DATA", (fs::path(dir) / "none").c_str(), 1);
     const fs::path games = fs::path(dir) / "everlit/games"; fs::create_directories(games);
     const auto file = [&](const char* g, const char* t, int age) { const fs::path p = games / (std::string(g) + ".toml"); std::ofstream(p) << t; fs::last_write_time(p, fs::file_time_type::clock::now() - std::chrono::hours(age)); };
     file("Old Game.exe", "enabled = true\nnr = false\n", 50);
@@ -48,6 +48,20 @@ int main(int argc, char** argv) {
     row("Custom")->findChild<QSlider*>()->setValue(75); CHECK(read("RDR.exe")["limit"] == "75");
     flip("Framerate smoothing"); CHECK(!row("Frame limit")->isEnabled() && row("Custom")->isHidden()); { auto t = read("RDR.exe"); CHECK(t["limit"] == "0" && t["smoothing"] == "true"); } flip("Framerate smoothing");
     { auto* s = row("Light")->findChild<QSlider*>(); s->setValue(123); CHECK(s->value() == 125); CHECK(read("RDR.exe")["light"] == "1.25"); }
+    {   // the Full network: greyed without its files; then chosen, its own sizes, and back
+        CHECK(!pill("Network", "Full")->isEnabled() && pill("Network", "Efficient")->isChecked() && row("Network")->toolTip() == "Run setup again to add the Full network.");
+        amdnr::edit_toml(Settings::game_file("RDR.exe"), "", {{"network", "\"full\""}}); open("RDR.exe"); CHECK(pill("Network", "Efficient")->isChecked() && pill("Quality", "Balanced")->toolTip() == "1344×832"); amdnr::edit_toml(Settings::game_file("RDR.exe"), "", {{"network", std::nullopt}});
+        const fs::path data = fs::path(dir) / "full", net = data / "root/dlssnr-amd"; for (const char* n : {"CC_SILVER_AARDWOLD_OPTIMIZED", "CC_SILVER_AARDWOLD_OPTIMIZED-ultra"}) fs::create_directories(net / n);
+        fs::create_directories(data / "weights/310.9.16"); for (const char* n : {"CC_SILVER_AARDWOLD_OPTIMIZED.bin", "CC_SILVER_AARDWOLD_OPTIMIZED_INT4.bin"}) std::ofstream(data / "weights/310.9.16" / n) << "x";
+        setenv("EVERLIT_DATA", data.c_str(), 1); open("RDR.exe"); CHECK(pill("Network", "Full")->isEnabled() && pill("Network", "Efficient")->isChecked() && !read("RDR.exe").count("network"));
+        pill("Quality", "Ultra")->click(); CHECK(read("RDR.exe")["quality"] == "ultra_performance");
+        pill("Network", "Full")->click(); shot("full"); { auto t = read("RDR.exe"); CHECK(t["network"] == "full" && t["quality"] == "ultra_performance"); }
+        CHECK(!pill("Quality", "Ultra")->isEnabled() && pill("Quality", "Ultra")->toolTip() == "Too small for the Full network." && pill("Quality", "Performance")->isChecked());   // what runs
+        CHECK(pill("Quality", "Performance")->toolTip() == "992×624" && pill("Quality", "Balanced")->toolTip() == "1344×840" && pill("Quality", "Quality")->toolTip() == "1600×1000");
+        open("RDR.exe"); CHECK(pill("Network", "Full")->isChecked()); pill("Network", "Efficient")->click(); CHECK(!read("RDR.exe").count("network"));   // absent again
+        CHECK(pill("Quality", "Ultra")->isEnabled() && pill("Quality", "Ultra")->isChecked() && pill("Quality", "Balanced")->toolTip() == "1344×832");
+        pill("Quality", "Native")->click(); setenv("EVERLIT_DATA", (fs::path(dir) / "none").c_str(), 1);
+    }
     amdnr::Lsfg f; f.look("RDR.exe");
     if (f.look_problem().empty()) {
         CHECK(!read("RDR.exe").count("frame_generation"));

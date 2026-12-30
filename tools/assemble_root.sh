@@ -4,6 +4,7 @@
 #   <out>/dlssnr-amd/shaders/wilsjo2/                  the composition stage (edge-aware enlargement)
 #   <out>/dlssnr-amd/experimental/shaders/             CC_SMALL_FP8_EXPERIMENTAL
 #   <out>/dlssnr-amd/CC_SMALL_FP8_OPTIMIZED[-performance|-ultra]/...
+#   <out>/dlssnr-amd/CC_SILVER_AARDWOLD_OPTIMIZED[-ultra]/...                 the Full network
 # Generic shaders only (the turbo profile loses fidelity on gfx1151, docs/GATES.md). Missing shader builds are made.
 # Weights are not copied: the library links them in from AmdnrConfig.weights_dir on first use.
 #   tools/assemble_root.sh [out]      default ~/.local/share/everlit/root
@@ -23,6 +24,8 @@ build() {   # build_network.py arguments...
 for n in CC_SMALL_FP8_OPTIMIZED CC_SMALL_FP8_OPTIMIZED-performance CC_SMALL_FP8_OPTIMIZED-ultra; do
     [ -d "$S/network-$n" ] || build --network "$n"
 done
+[ -d "$S/network-optimized" ] || build --network CC_SILVER_AARDWOLD_OPTIMIZED
+[ -d "$S/network-ultra" ] || build --network CC_SILVER_AARDWOLD_OPTIMIZED-ultra
 w2=$here/build/wilsjo2-shaders
 [ -f "$w2/wilsjo2_resolve.spv" ] || (cd "$up" && bash linux/build/build_wilsjo2.sh "$w2" | tail -1)
 ultra_data=$up/linux/data/CC_SMALL_FP8_OPTIMIZED-ultra/rdna4   # the only data set upstream ships for Ultra
@@ -45,6 +48,14 @@ cp "$U"/g_* "$U"/*.txt "$d/CC_SMALL_FP8_OPTIMIZED-ultra/shaders/"
 cp -r "$U/temporal" "$d/CC_SMALL_FP8_OPTIMIZED-ultra/shaders/"
 rm -rf -- "$U"
 cp -r "$ultra_data/." "$d/CC_SMALL_FP8_OPTIMIZED-ultra/"
+# the Full network: its Quality level, which the engine looks for first, and Ultra. Ultra's tables lie over Balanced's
+F=$d/CC_SILVER_AARDWOLD_OPTIMIZED; D=$up/linux/data/CC_SILVER_AARDWOLD_OPTIMIZED
+[ -f "$D-ultra/rdna4/settings.txt" ] || { echo "missing $D-ultra (the Full network's int4 tables)" >&2; exit 1; }
+mkdir -p "$F" "$F-ultra"
+cp -r "$S/network-optimized" "$F/shaders"
+python3 "$here/tools/tune_shaders.py" --full "$S/network-ultra" "$F-ultra/shaders"
+cp -r "$D-balanced/rdna4/." "$F-ultra/"; cp -r "$D-ultra/rdna4/." "$F-ultra/"
+rm -f "$F-ultra/"*.sha256
 bash "$here/tools/kernels_id.sh" > "$d/kernels.id"   # which kernels these are: setup.sh compiles again when it no longer fits
 rm -f "$d/CC_SMALL_FP8_OPTIMIZED-ultra/"*.sha256
 

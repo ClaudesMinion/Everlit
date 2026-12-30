@@ -16,6 +16,20 @@ UP, PROF = ROOT / "upstream", ROOT / "build/prof"
 DATA = Path.home() / ".local/share/everlit/root/dlssnr-amd"
 ULTRA = DATA / "CC_SMALL_FP8_OPTIMIZED-ultra"
 EXE = PROF / "nr_graph_ultra"
+FULL = False
+
+
+def options(ap):
+    ap.add_argument("--full", action="store_true", help="the Full network instead of Efficient")
+    ap.add_argument("--root", type=Path, help="another shader tree than the installed one")
+
+
+def choose(a):
+    global DATA, ULTRA, FULL
+    FULL = a.full
+    if a.root:
+        DATA = a.root / "dlssnr-amd"
+    ULTRA = DATA / ("CC_SILVER_AARDWOLD_OPTIMIZED-ultra" if FULL else "CC_SMALL_FP8_OPTIMIZED-ultra")
 
 
 def build():
@@ -30,9 +44,9 @@ def build():
 
 
 def inputs(w, h):
-    plan, blob = PROF / f"plan_{w}x{h}.txt", PROF / f"in_{w}x{h}.f32"
+    plan, blob = PROF / f"plan_{w}x{h}{'_full' if FULL else ''}.txt", PROF / f"in_{w}x{h}.f32"
     if not plan.exists():
-        plan.write_text(subprocess.run([str(PROF / "mkplan"), str(w), str(h), "small"], capture_output=True, text=True, check=True).stdout)
+        plan.write_text(subprocess.run([str(PROF / "mkplan"), str(w), str(h), "big" if FULL else "small"], capture_output=True, text=True, check=True).stdout)
     if not blob.exists():
         import numpy as np
         from PIL import Image
@@ -43,9 +57,15 @@ def inputs(w, h):
 
 def run(w, h, shaders, *more, env=None):
     plan, blob = inputs(w, h)
-    e = {**os.environ, "EVERLIT_DISABLE": "1", "NR_I4_DIR": str(ULTRA / "vit"), "NR_I4_WEIGHTS": str(DATA / "CC_SMALL_FP8_OPTIMIZED_INT4.bin"),
-         "NR_I4_DIR_SINK": str(ULTRA / "vit-sink"), "NR_I4_WEIGHTS_SINK": str(DATA / "CC_SMALL_FP8_OPTIMIZED_INT4_SINK.bin"), **(env or {})}
-    r = subprocess.run([str(EXE), "--plan", str(plan), "--model-pack", str(DATA / "CC_SMALL_FP8_OPTIMIZED.bin"), "--spv-dir", str(shaders), "--host-boundary",
+    name = "CC_SILVER_AARDWOLD_OPTIMIZED" if FULL else "CC_SMALL_FP8_OPTIMIZED"
+    e = {**os.environ, "EVERLIT_DISABLE": "1", "NR_I4_DIR": str(ULTRA / "vit"), "NR_I4_WEIGHTS": str(DATA / f"{name}_INT4.bin")}
+    if FULL:
+        e |= {"NR_SWI4_DIR": str(ULTRA / "swin"), "NR_SWI4_ROT": "8"}
+        more = ("--model-pack-variant", "performance", *more)
+    else:
+        e |= {"NR_I4_DIR_SINK": str(ULTRA / "vit-sink"), "NR_I4_WEIGHTS_SINK": str(DATA / f"{name}_INT4_SINK.bin")}
+    e |= env or {}
+    r = subprocess.run([str(EXE), "--plan", str(plan), "--model-pack", str(DATA / f"{name}.bin"), "--spv-dir", str(shaders), "--host-boundary",
                         "--reuse", "--source-width", str(w), "--source-height", str(h), "--in-image", str(blob), *more], capture_output=True, text=True, env=e, timeout=300)
     if r.returncode:
         sys.exit(f"nr_graph {w}x{h}: exit {r.returncode}\n{r.stdout[-1500:]}\n{r.stderr[-1500:]}")
@@ -95,10 +115,12 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--res", default="1344x832,832x528")
     ap.add_argument("--rounds", type=int, default=3)
-    ap.add_argument("--shaders", type=Path, default=ULTRA / "shaders")
+    ap.add_argument("--shaders", type=Path)
+    options(ap)
     ap.add_argument("--asm-only", action="store_true")
     ap.add_argument("--json", type=Path)
     a = ap.parse_args()
+    choose(a); a.shaders = a.shaders or ULTRA / "shaders"
     build()
     sizes = [tuple(map(int, r.split("x"))) for r in a.res.split(",")]
     if a.asm_only:

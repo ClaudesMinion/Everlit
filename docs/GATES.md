@@ -2338,3 +2338,63 @@ Network alone at 1344x832 without a pause, one run each (power is the driver's a
 
 Short tests read 9 to 11 % slower in Extreme, and about 4 % after 45 s. Performance was still drawing 98 W then, so what it does after minutes is not known, nor is a game with
 its CPU load. **`default_cost` keeps asking for the performance profile;** other timings compare only within one profile.
+
+## Two networks: Efficient and Full (2026-12-29)
+
+NVIDIA's larger network, trimmed by its author's method (`CC_SILVER_AARDWOLD_OPTIMIZED`, Ultra), as a choice in the desktop app: `AMDNR_MODEL_FULL`. The pinned engine
+(z1e.5) had all it needs. Efficient stays the default. All in the performance profile, HDR10.
+
+**Library.** Efficient's output is unchanged to the byte (23 stills, Performance and Native, old library against new) and its shader files equal the installed ones. Full's
+output equals the engine test's (23 stills, 896x560 and 2560x1600), so its 97.6 / 97.7 % against NVIDIA's own picture stands; that was not measured again.
+Validation with synchronization, 5 levels x All to 1/4, 1 to 3 passes, HDR10, SDR and scRGB, with Natural, Protect HUD, Sharpen and Grain: 29 runs, 0 messages. No broken values.
+What had assumed the small network: the working sizes, and the time estimate they are looked up by.
+
+**Tuning** (`tools/tune_shaders.py --full`): All per frame 20.03 -> 17.70 ms at 1344x832 (-11.6 %, +-0.7), 11.07 -> 10.04 ms at 896x560 (-9.2 %, +-0.5). 195 values, layer by layer,
+and 23 stills at five sizes are identical. Two variants gained nothing and were dropped.
+
+**Sizes**, against Full's own Native, 23 stills, 151 sizes tried at 2560x1600 and 57 at 1920x1200. As with the small network the match jumps with the exact size.
+Rule: near 1.7 times Efficient's time or under, and 45 % or more.
+
+| 2560x1600 | Size | GPU ms All, 1/2, 1/3, 1/4 | Match (RDR, Gears, Black Flag) | Flicker All, 1/2, 1/3, 1/4 | GPU memory |
+|---|---|---|---|---|---|
+| Efficient Native, Foveated | 2112x1328 | 28.7 16.7 12.6 10.2 | 85.8 (91, 79, 84) | 0.47 0.66 0.93 1.04 | 1511 MB |
+| Efficient Quality | 1472x1040 | 15.2 8.5 6.4 5.1 | 81.9 (86, 76, 81) | 0.51 0.67 0.93 1.03 | 942 MB |
+| Efficient Balanced | 1344x832 | 11.0 6.5 4.7 3.9 | 76.9 (81, 71, 76) | 0.48 0.62 0.86 0.97 | 786 MB |
+| Efficient Performance | 896x560 | 5.9 3.6 2.7 2.3 | 62.6 (66, 54, 64) | 0.57 0.69 0.88 1.00 | 595 MB |
+| Efficient Ultra Performance | 640x384 | 4.0 2.5 2.0 1.7 | 46.2 (50, 29, 52) | 0.68 0.77 0.93 1.05 | 498 MB |
+| Full Native, Foveated | 2112x1328 | 47.3 26.3 19.1 15.3 | 87.2 (90, 85, 85) | 0.56 0.77 1.09 1.21 | 1865 MB |
+| Full Quality | 1600x1000 | 26.0 14.2 10.4 8.0 | 81.2 (83, 78, 81) | 0.60 0.82 1.11 1.22 | 1189 MB |
+| Full Balanced | 1344x840 | 19.7 10.7 7.9 6.0 | 74.3 (77, 68, 74) | 0.64 0.83 1.13 1.24 | 1032 MB |
+| Full Performance | 992x624 | 11.6 6.4 4.7 3.8 | 58.4 (60, 53, 60) | 0.76 0.94 1.20 1.34 | 810 MB |
+| Full Ultra Performance | not offered | 640x384: 6.9 4.0 | 36.5 | | |
+
+| 1920x1200 | Size | GPU ms All, 1/2, 1/3, 1/4 | Match (RDR, Gears, Black Flag) | GPU memory |
+|---|---|---|---|---|
+| Efficient Native, Foveated | 1664x1184 | 18.7 10.9 7.9 6.3 | 90.6 (93, 88, 90) | 1123 MB |
+| Efficient Quality | 1344x896 | 11.4 6.4 4.8 3.8 | 83.9 (87, 81, 82) | 798 MB |
+| Efficient Balanced | 1152x816 | 9.5 5.3 3.9 3.2 | 80.4 (83, 77, 79) | 735 MB |
+| Efficient Performance | 960x576 | 6.0 3.4 2.5 2.1 | 71.2 (73, 69, 71) | 597 MB |
+| Efficient Ultra Performance | 640x384 | 3.9 2.2 1.6 1.4 | 53.8 (56, 44, 57) | 484 MB |
+| Full Native, Foveated | 1664x1184 | 32.4 17.6 12.7 9.9 | 92.3 (94, 92, 91) | 1406 MB |
+| Full Quality | 1344x896 | 19.6 10.7 7.5 6.0 | 87.2 (89, 88, 85) | 1018 MB |
+| Full Balanced | 1280x800 | 17.1 9.3 6.6 5.2 | 84.5 (86, 85, 83) | 952 MB |
+| Full Performance | 944x592 | 10.5 5.8 4.2 3.3 | 71.0 (72, 72, 70) | 790 MB |
+| Full Ultra Performance | 640x384 | 6.4 3.6 2.5 2.0 | 49.3 (52, 43, 50) | 633 MB |
+
+Flicker: the network's change followed along the picture's own motion, codes of 1023, six sections of the recorded clips. Full's is 16 to 36 % higher, no more than its change
+is: as a share of the change it is equal to Efficient's or lower at every level and rate (1/2: 9.4 to 10.4 % against 9.7 to 11.7 %). Flicker was not measured at 1920x1200.
+Times against Efficient's at 1/2: 1.57 to 1.78 at 2560x1600, 1.61 to 1.75 at 1920x1200. **Performance at 2560x1600 is 1.78 times, a little over the 1.7;** 960x600, 1.68 times, keeps 52.6 %.
+At 16:9 the same way with fewer sizes (the 16:10 stills cut): 2560x1440 1696x952 82.2 %, 1424x800 72.7 %, 1056x592 58.3 %; 1920x1080 1440x808 89.0 %, 1152x640 80.0 %, 1024x576 73.7 %,
+640x384 52.2 %. On other screens Full works at Efficient's sizes and Ultra Performance is offered up to 1920 wide; not measured there.
+
+**The choice.** `network = "full"` in the game's file, written by the app alone, read at the game's start. The overlay never writes it, names it on its Picture and Performance pages, and greys
+Ultra Performance where it is not offered; a file that asks for it there runs Performance and is left as it is. Files missing, damaged, or no memory: Efficient runs and the log says so.
+`tests/full.sh` does all of that in real windows under validation. It found two faults, both fixed: damaged weights left the game without NR instead of with Efficient, and two games
+starting at the same moment could stop each other over the links to the weights.
+The app has no Reset for a game; Remove, which deletes its settings, puts Efficient back. SDR to HDR10 with 500 frames at 2560x1600 with Full: no freeze, longest frame 63 ms at Native,
+29 at Balanced. Full's first start compiles its shaders for about 17 s, once; warm-up at install covers Efficient only.
+
+**For the eye** (six stills, two clips, local only). Mean change of Full at Native against Efficient's: 1.15 to 1.69 times. With Strength lowered to 59 to 86 % the means are equal, and
+what is left between the two is 36 to 58 % of that change: the look differs, not only its strength. Fine detail is then no higher than Efficient's in five of six pictures.
+
+The whole `ctest`, 56 of 56, with `default_cost`, so Efficient costs what it did: time, start and memory within 3 % of the pinned figures. `full_network` ran against the test copy (`EVERLIT_TEST_DATA`); it is skipped where Full is not installed. After the last change, two words in the overlay, only the six tests it touches ran again.

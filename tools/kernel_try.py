@@ -12,12 +12,12 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import kernel_map as km
 
-SHIPPED = km.ULTRA / "shaders"   # as installed; every tuned kernel is made anew from the sources
+
 
 
 def make(label, specs):
     out = km.PROF / "try" / label
-    r = subprocess.run([sys.executable, str(km.ROOT / "tools/tune_shaders.py"), str(SHIPPED), str(out), *specs], capture_output=True, text=True)
+    r = subprocess.run([sys.executable, str(km.ROOT / "tools/tune_shaders.py"), *(["--full"] if km.FULL else []), str(km.ULTRA / "shaders"), str(out), *specs], capture_output=True, text=True)
     return None if r.returncode else out, (r.stdout + r.stderr).strip()
 
 
@@ -35,8 +35,10 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--res", default="1344x832")
     ap.add_argument("--rounds", type=int, default=3)
+    km.options(ap)
     ap.add_argument("tries", nargs="+")
     a = ap.parse_args()
+    km.choose(a)   # the shaders as installed; every tuned kernel is made anew from the sources
     km.build(); w, h = map(int, a.res.split("x"))
     want = {"shipped": []} | {t.partition("=")[0]: t.partition("=")[2].split("+") for t in a.tries}
     with ThreadPoolExecutor(4) as ex:

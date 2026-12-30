@@ -100,7 +100,7 @@ void vk_check(VkResult r, const char* what) {
 
 const char* const kWeights[] = {"CC_SMALL_FP8.bin", "CC_SMALL_FP8_EXPERIMENTAL.bin", "CC_SMALL_FP8_OPTIMIZED.bin",
                                 "CC_SMALL_FP8_OPTIMIZED_INT4.bin", "CC_SMALL_FP8_OPTIMIZED_INT4_SINK.bin",
-                                "CC_SILVER_AARDWOLD.bin"};
+                                "CC_SILVER_AARDWOLD.bin", "CC_SILVER_AARDWOLD_OPTIMIZED.bin", "CC_SILVER_AARDWOLD_OPTIMIZED_INT4.bin"};
 
 bool is_srgb8(VkFormat f) { return f == VK_FORMAT_R8G8B8A8_SRGB || f == VK_FORMAT_B8G8R8A8_SRGB; }
 VkFormat unorm_twin(VkFormat f) { return f == VK_FORMAT_R8G8B8A8_SRGB ? VK_FORMAT_R8G8B8A8_UNORM : VK_FORMAT_B8G8R8A8_UNORM; }
@@ -1071,7 +1071,7 @@ struct AmdnrContext_T {
             if (fs::exists(at, ec) || !fs::exists(from, ec)) continue;
             if (fs::is_symlink(at, ec)) fs::remove(at, ec);   // a dangling link from another weights folder
             fs::create_symlink(fs::absolute(from), at, ec);
-            if (ec) throw Failure(AMDNR_ERROR_FILES, "cannot link " + from.string() + " into " + d.string() + ": " + ec.message());
+            if (ec && !fs::exists(at)) throw Failure(AMDNR_ERROR_FILES, "cannot link " + from.string() + " into " + d.string() + ": " + ec.message());   // there after all: another game starting at the same moment made it
         }
     }
 
@@ -1080,8 +1080,9 @@ struct AmdnrContext_T {
         runtime.reset();
         free_images();
         W = width; H = height;
-        const bool least = fixed_extent(config.preset, W, H, &w, &h);
-        if (!least) snap_extent(W, H, preset_scale(config.preset, config.internal_scale), &w, &h);
+        const bool full = config.model_id == AMDNR_MODEL_FULL; const AmdnrPreset preset = offered(config.preset, W, full) ? config.preset : AMDNR_PRESET_FASTER;
+        const bool least = fixed_extent(preset, W, H, &w, &h, full);
+        if (!least) snap_extent(W, H, preset_scale(preset, config.internal_scale), &w, &h);
         if (const char* x = amdnr::own_env("WORK_SIZE"); x && *x) std::sscanf(x, "%ux%u", &w, &h);   // exactly this size, for measuring
         nw = w; nh = h;
         if (config.foveated && !least) {
@@ -1092,7 +1093,7 @@ struct AmdnrContext_T {
             if (!fovea_fits(w, h, nw, nh)) { nw = w; nh = h; }
         }
 
-        static const int network[] = {2, 2, 2, 4, 1}, layers[] = {3, 2, 0, -1, -1};
+        static const int network[] = {2, 2, 2, 4, 1, 3}, layers[] = {3, 2, 0, -1, -1, 3};
         nr::RuntimeConfig rc;
         rc.root = root;
         rc.width = nw; rc.height = nh;
@@ -1106,6 +1107,9 @@ struct AmdnrContext_T {
             throw Failure(AMDNR_ERROR_FILES, "the optimized network did not load (CC_SMALL_FP8_OPTIMIZED*.bin or its shaders missing)");
         if (config.model_id == AMDNR_MODEL_EXPERIMENTAL && !runtime->small_fp8_experimental())
             throw Failure(AMDNR_ERROR_FILES, "the experimental network did not load (CC_SMALL_FP8_EXPERIMENTAL.bin or experimental/shaders missing)");
+        // the engine would go on with the big network untrimmed, or without its int4 layers: twice the time, another picture
+        if (config.model_id == AMDNR_MODEL_FULL && (!runtime->silver_aardwold_optimized() || runtime->layers() != 3))
+            throw Failure(AMDNR_ERROR_FILES, "the Full network did not load, its weights or shaders are missing: run tools/setup.sh again");
 
         frame = make_image(W, H, config.frame_format ? frame_format(config.frame_format) : kF16, kUsage);
         if (reduced()) need_network_images();
@@ -1197,7 +1201,7 @@ static AmdnrResult create(const AmdnrDevice* device, const AmdnrConfig* config, 
         g_create_error = "fp16_only_fastpath (z1-extreme-turbo shaders) is refused: 6-20 points less fidelity for 2-5 % time";
         return AMDNR_ERROR_UNSUPPORTED;
     }
-    if (unsigned(config->model_id) > AMDNR_MODEL_SMALL || unsigned(config->preset) > AMDNR_PRESET_FASTER ||
+    if (unsigned(config->model_id) > AMDNR_MODEL_FULL || unsigned(config->preset) > AMDNR_PRESET_FASTER ||
         (config->preset == AMDNR_PRESET_CUSTOM && !(config->internal_scale >= 0.40f && config->internal_scale <= 1.0f))) {
         g_create_error = "model_id, preset or internal_scale (0.40 .. 1.00) out of range";
         return AMDNR_ERROR_INVALID_ARGUMENT;
@@ -1824,6 +1828,11 @@ AMDNR_API void amdnr_get_last_gpu_split_ms(AmdnrContext ctx, float out[5]) {
 
 AMDNR_API uint32_t amdnr_get_preset_extent(AmdnrPreset preset, uint32_t foveated, uint32_t W, uint32_t H, uint32_t* width, uint32_t* height) {
     return preset_extent(preset, foveated != 0, W, H, width, height);
+}
+
+AMDNR_API uint32_t amdnr_get_full_extent(AmdnrPreset preset, uint32_t foveated, uint32_t W, uint32_t H, uint32_t* width, uint32_t* height, uint32_t* is_offered) {
+    if (is_offered) *is_offered = offered(preset, W, true);
+    return preset_extent(preset, foveated != 0, W, H, width, height, true);
 }
 
 AMDNR_API void amdnr_get_work_extent(AmdnrContext ctx, uint32_t* width, uint32_t* height) {

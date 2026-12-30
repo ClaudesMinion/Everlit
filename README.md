@@ -279,7 +279,39 @@ A game appears in the app's list once it has run with Everlit, the last played f
 opens its settings, the same as in the in-game menu. They apply from the game's next start. Programs that are neither Steam's nor Proton's, such as native
 games from elsewhere, are added by their file name.
 
-Without the app (it needs Qt 6), or for one game only:
+### Two networks: Efficient and Full
+
+NVIDIA's file holds a second, larger network. In a game's settings in the desktop app, the last row under Picture is **Network**: **Efficient**, the default
+and what everything else on this page is about, or **Full**.
+
+**Full is a stronger look, not a sharper Efficient.** It changes light, skin and dark places more, for about 1.7 times the GPU time, and it is no closer to what
+Efficient aims at. It is for pictures, or for games with a lot of frame rate to spare. The in-game menu does not offer it, only names it while it runs. The choice
+is read when the game starts; the first start with Full takes some seconds longer to show NR.
+
+GPU time a frame on the Radeon 8060S, HDR10. Match: how much of **its own** Native's change a size keeps, in 23 still pictures from three games, so the two
+networks' percentages can't be compared with each other.
+
+| 2560×1600 | Efficient, All | 1/2 | 1/3 | 1/4 | Match | Full, All | 1/2 | 1/3 | 1/4 | Match |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Native, Foveated | 28.7 ms | 16.7 ms | 12.6 ms | 10.2 ms | 86 % | 47.3 ms | 26.3 ms | 19.1 ms | 15.3 ms | 87 % |
+| Quality | 15.2 ms | 8.5 ms | 6.4 ms | 5.1 ms | 82 % | 26.0 ms | 14.2 ms | 10.4 ms | 8.0 ms | 81 % |
+| Balanced | 11.0 ms | 6.5 ms | 4.7 ms | 3.9 ms | 77 % | 19.7 ms | 10.7 ms | 7.9 ms | 6.0 ms | 74 % |
+| Performance | 5.9 ms | 3.6 ms | 2.7 ms | 2.3 ms | 63 % | 11.6 ms | 6.4 ms | 4.7 ms | 3.8 ms | 58 % |
+| Ultra Performance | 4.0 ms | 2.5 ms | 2.0 ms | 1.7 ms | 46 % | not offered: too small for it | | | | |
+
+| 1920×1200 | Efficient, All | 1/2 | 1/3 | 1/4 | Match | Full, All | 1/2 | 1/3 | 1/4 | Match |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Native, Foveated | 18.7 ms | 10.9 ms | 7.9 ms | 6.3 ms | 91 % | 32.4 ms | 17.6 ms | 12.7 ms | 9.9 ms | 92 % |
+| Quality | 11.4 ms | 6.4 ms | 4.8 ms | 3.8 ms | 84 % | 19.6 ms | 10.7 ms | 7.5 ms | 6.0 ms | 87 % |
+| Balanced | 9.5 ms | 5.3 ms | 3.9 ms | 3.2 ms | 80 % | 17.1 ms | 9.3 ms | 6.6 ms | 5.2 ms | 85 % |
+| Performance | 6.0 ms | 3.4 ms | 2.5 ms | 2.1 ms | 71 % | 10.5 ms | 5.8 ms | 4.2 ms | 3.3 ms | 71 % |
+| Ultra Performance | 3.9 ms | 2.2 ms | 1.6 ms | 1.4 ms | 54 % | 6.4 ms | 3.6 ms | 2.5 ms | 2.0 ms | 49 % |
+
+Full takes 150 to 360 MB more GPU memory, depending on the size. If its row is greyed, run `tools/setup.sh` again.
+
+### Without the app
+
+It needs Qt 6. Without it, or for one game only:
 
 - **Steam:** launch options `EVERLIT=1 %command%`
 - **Faugus, Lutris, Heroic:** the environment variable `EVERLIT` with the value `1`

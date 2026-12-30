@@ -379,6 +379,8 @@ target_include_directories(expand_test PRIVATE ${GEN})
 target_link_libraries(expand_test PRIVATE Vulkan::Vulkan)
 add_test(NAME auto_hdr_colours COMMAND expand_test)
 add_test(NAME auto_hdr COMMAND bash ${CMAKE_SOURCE_DIR}/tests/auto_hdr.sh ${CMAKE_BINARY_DIR})
+add_test(NAME full_network COMMAND bash ${CMAKE_SOURCE_DIR}/tests/full.sh ${CMAKE_BINARY_DIR})
+set_tests_properties(full_network PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300 RUN_SERIAL ON)
 add_test(NAME calibrate COMMAND bash ${CMAKE_SOURCE_DIR}/tests/calibrate.sh ${CMAKE_BINARY_DIR})
 set_tests_properties(auto_hdr calibrate PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120 RUN_SERIAL ON)
 # The file for a game's folder (src/gamefile), a Windows library: built only when asked for, by mingw-w64

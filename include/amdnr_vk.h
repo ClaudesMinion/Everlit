@@ -35,13 +35,16 @@ typedef enum AmdnrResult {
 } AmdnrResult;
 
 /* The network. OPT_ULTRA (CC_SMALL_FP8_OPTIMIZED, Ultra Performance level, int4 ViT layers) is the fastest and,
- * below 100 % scale, as good as the others; SMALL (CC_SMALL_FP8) is the closest to NVIDIA's own output at 100 %. */
+ * below 100 % scale, as good as the others; SMALL (CC_SMALL_FP8) is the closest to NVIDIA's own output at 100 %.
+ * FULL is NVIDIA's larger network, trimmed (CC_SILVER_AARDWOLD_OPTIMIZED, Ultra Performance level): another, stronger look for
+ * about 1.7 times the time. Its weights are made by tools/full_weights.sh; amdnr_create says AMDNR_ERROR_FILES without them. */
 typedef enum AmdnrModel {
     AMDNR_MODEL_OPT_ULTRA = 0,       /* default */
     AMDNR_MODEL_OPT_PERFORMANCE = 1,
     AMDNR_MODEL_OPT_QUALITY = 2,
     AMDNR_MODEL_EXPERIMENTAL = 3,    /* CC_SMALL_FP8_EXPERIMENTAL */
-    AMDNR_MODEL_SMALL = 4            /* CC_SMALL_FP8: the reference */
+    AMDNR_MODEL_SMALL = 4,           /* CC_SMALL_FP8: the reference */
+    AMDNR_MODEL_FULL = 5             /* CC_SILVER_AARDWOLD_OPTIMIZED */
 } AmdnrModel;
 
 /* Internal-scale presets; the times are in README.md. CUSTOM uses AmdnrConfig.internal_scale. Each is snapped to a safe
@@ -89,7 +92,7 @@ typedef struct AmdnrConfig {
  *   features: shaderInt16; storageBuffer16BitAccess (1.1); storageBuffer8BitAccess, shaderFloat16, shaderInt8,
  *   vulkanMemoryModel, vulkanMemoryModelDeviceScope (1.2); subgroupSizeControl, synchronization2 (1.3);
  *   cooperativeMatrix; and where present workgroupMemoryExplicitLayout (+8/16BitAccess), pipelineRobustness,
- *   pipelineBinaries + maintenance5 (OPT_ULTRA needs these last two; without them it runs as OPT_PERFORMANCE).
+ *   pipelineBinaries + maintenance5 (OPT_ULTRA and FULL need these last two; without them OPT_ULTRA runs as OPT_PERFORMANCE and FULL is refused).
  * amdnr_create names the first one missing. */
 typedef struct AmdnrDevice {
     VkInstance instance;
@@ -225,6 +228,9 @@ void amdnr_get_work_extent(AmdnrContext ctx, uint32_t* width, uint32_t* height);
 /* The size a preset would work at on a W x H frame, as amdnr_get_work_extent would give it; needs no context. Returns 1 when
  * `foveated` makes a difference for this preset and frame, 0 when it has no effect. */
 uint32_t amdnr_get_preset_extent(AmdnrPreset preset, uint32_t foveated, uint32_t frame_width, uint32_t frame_height, uint32_t* width, uint32_t* height);
+/* The same for AMDNR_MODEL_FULL, which has sizes of its own. offered 0: the preset is too small for that network on this frame and
+ * runs as FASTER, whose size this gives. */
+uint32_t amdnr_get_full_extent(AmdnrPreset preset, uint32_t foveated, uint32_t frame_width, uint32_t frame_height, uint32_t* width, uint32_t* height, uint32_t* offered);
 
 /* The second pass's work extent; 0 x 0 with one pass. */
 void amdnr_get_pass2_extent(AmdnrContext ctx, uint32_t* width, uint32_t* height);

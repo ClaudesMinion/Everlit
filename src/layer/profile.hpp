@@ -1,6 +1,6 @@
 // Settings on disk, TOML with plain `key = value` lines:
 //   ~/.config/everlit/config.toml          hotkeys (evdev key names); everywhere: on in every game (the desktop app's switch)
-//   ~/.config/everlit/games/<exe>.toml     enabled, nr, quality, strength, paper_white, limit, smoothing, auto_hdr, peak_nits; frame_generation, fg_* (fg_auto, fg_target: Auto FG) once set in the menu
+//   ~/.config/everlit/games/<exe>.toml     enabled, nr, network, quality, strength, paper_white, limit, smoothing, auto_hdr, peak_nits; frame_generation, fg_* (fg_auto, fg_target: Auto FG) once set in the menu
 #pragma once
 #include <algorithm>
 #include <cstdlib>
@@ -30,6 +30,13 @@ inline fs::path config_dir() {
 inline fs::path data_dir() {
     const char* x = own_env("DATA");
     return x && *x ? fs::path(x) : named(fs::path(env("HOME")) / ".local/share");
+}
+
+// Whether the Full network's files are all here
+inline bool full_here() {
+    std::error_code ec; const fs::path w = data_dir() / "weights/310.9.16", s = data_dir() / "root/dlssnr-amd";
+    for (const fs::path& p : {w / "CC_SILVER_AARDWOLD_OPTIMIZED.bin", w / "CC_SILVER_AARDWOLD_OPTIMIZED_INT4.bin", s / "CC_SILVER_AARDWOLD_OPTIMIZED", s / "CC_SILVER_AARDWOLD_OPTIMIZED-ultra"}) if (!fs::exists(p, ec)) return false;
+    return true;
 }
 
 // The game: under Wine the .exe of the command line, else the program itself.
@@ -123,6 +130,7 @@ struct Settings {
     bool enabled = true, on = false, steady = true, foveated = true, hud = false;
     int spread = 2;   // the frames a run of the network is spread over: 1 to 4
     int quality = 3;
+    bool full = false;   // network = "full": NVIDIA's larger one. Chosen in the desktop app alone and read when the game starts; lines() leaves it out, so the menu never writes it
     int passes = 1; bool pass2_performance = false; float pass2_strength = 0.8f; bool pass2_colours = true;   // the further passes
     float strength = 1.0f, paper_white = 203.0f;
     int style = 0; float light = 1.0f, detail = 1.0f, skin = 1.0f, colour = 1.0f;   // the Look page; detail: of all but skin
@@ -153,6 +161,7 @@ struct Settings {
         const auto flag = [&](const char* k, bool d) { const auto i = g.find(k); return i == g.end() ? d : i->second == "true"; };
         enabled = flag("enabled", true); on = flag("nr", on); steady = flag("steady_light", true); spread = flag("two_frames", true) ? 2 : 1; spread = int(number(g, "spread", float(spread), 1, 4)); foveated = flag("foveated", foveated); hud = flag("protect_hud", false);
         if (const auto i = g.find("quality"); i != g.end()) quality = quality_of(i->second, quality);
+        if (const auto i = g.find("network"); i != g.end()) full = i->second == "full";
         strength = number(g, "strength", 1.0f, 0.0f, 1.0f);
         if (const auto i = g.find("style"); i != g.end()) for (int q = 0; q < 3; ++q) if (i->second == kStyle[q]) style = q;
         light = number(g, "light", 1.0f, 0.0f, 2.0f); detail = number(g, "detail", kStyleDetail[style], 0.0f, 1.0f);
